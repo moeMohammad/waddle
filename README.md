@@ -1,1 +1,79 @@
-# waddle
+# Waddle
+
+A Wayland-native PDF reader for Linux, built with C++20, Qt 6 and MuPDF.
+
+- **Tabs.** Opening a file from the file manager adds a tab to the running window.
+- **Sharp on every monitor**, including fractional scaling. Pages re-render when the window moves to another screen.
+- **Viewing.** Continuous scroll, fit width, fit page, zoom at the cursor (Ctrl+wheel or pinch), rotation, dark pages, thumbnails, outline and clickable links.
+- **Text.** Select, copy, and search with highlighted results.
+- **Annotations.** Highlight, underline, strike-out, sticky notes, text boxes, freehand pen with stylus pressure, and an eraser, with undo/redo. They are saved as standard PDF annotations, so other readers show them too.
+- **Presentation mode** on a monitor you choose, with clicker support and black/white screen.
+- Also opens EPUB, XPS, CBZ and FB2 files, read-only.
+
+## Install (per user, no root)
+
+```bash
+./packaging/install-local.sh
+```
+
+This builds MuPDF as a static library under `third_party/`, then builds Waddle and installs it to `~/.local`. It also registers the `.desktop` file and icons, so Waddle shows up in the app menu and in "Open With" for PDFs.
+
+To make it the default PDF viewer, run:
+
+```bash
+xdg-mime default io.github.moeMohammad.Waddle.desktop application/pdf
+```
+
+You can also pick it in *System Settings → Default Applications → File Associations*.
+
+### Build dependencies (Fedora)
+
+```bash
+sudo dnf install gcc-c++ cmake qt6-qtbase-devel qt6-qtwayland rpm-build
+```
+
+If you can't install `qt6-qtbase-devel`, run `packaging/qt-sysroot.sh`. It unpacks the matching Qt headers into `third_party/qt-sysroot` without root, and CMake uses them automatically when the system headers are missing.
+
+Contributors and coding agents: see [AGENTS.md](AGENTS.md) for the architecture and the rebuild/install routine.
+
+## Development
+
+```bash
+./packaging/build-mupdf.sh
+cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build -j
+./build/waddle file.pdf
+(cd build && ctest --output-on-failure)     # headless Qt Test suite
+```
+
+To build the `.rpm` (and the `.deb`, if an `ubuntu-build` distrobox exists), run `./packaging/build-packages.sh`. The packages land in `dist/`.
+
+`waddle-implementation-guide.md` explains the architecture: threading model, render pipeline, HiDPI handling and annotations.
+
+## Shortcuts
+
+| Action | Shortcut |
+|---|---|
+| Open / Save / Save as | `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` |
+| Close tab / Reopen closed tab | `Ctrl+W` / `Ctrl+Shift+T` |
+| Next / previous tab, jump to tab | `Ctrl+Tab` / `Ctrl+Shift+Tab`, `Alt+1..9` |
+| Find / next / previous | `Ctrl+F` / `F3` / `Shift+F3` |
+| Undo / redo | `Ctrl+Z` / `Ctrl+Shift+Z` |
+| Zoom in / out / 100% | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` |
+| Fit width / fit page | `Ctrl+1` / `Ctrl+2` |
+| Rotate right / left | `Ctrl+R` / `Ctrl+Shift+R` |
+| Go to page | `Ctrl+G` |
+| Dark pages | `Ctrl+D` |
+| Sidebar / full screen | `F4` / `F11` |
+| Present from start / current page | `F5` / `Shift+F5` |
+| Tools: select, highlight, underline, strike, note, text, pen, eraser | `S` `H` `U` `K` `N` `T` `P` `E` |
+
+In Select mode, click an annotation to select it. Drag it to move it, and press `Delete` to remove it. Click a sticky note to edit it.
+
+## Notes
+
+- Saving writes a temporary file next to the original and atomically renames it over the original. Saves are incremental unless you used undo/redo since opening the file. In that case Waddle rewrites the whole file, working around a MuPDF 1.26 issue with incremental saves after redo. Undo history resets after each save.
+
+## License
+
+AGPL-3.0-or-later, because MuPDF is AGPL. Waddle uses MuPDF © Artifex Software and Qt (LGPL-3.0).

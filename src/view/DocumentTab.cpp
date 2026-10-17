@@ -1,0 +1,246 @@
+#include "DocumentTab.h"
+
+#include "DocumentView.h"
+#include "SearchBar.h"
+#include "Sidebar.h"
+#include "mupdf/Document.h"
+#include "mupdf/MuError.h"
+#include "render/PageCache.h"
+#include "tools/SearchController.h"
+
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFileSystemWatcher>
+#include <QInputDialog>
+#include <QMessageBox>
+#include <QSplitter>
+#include <QTimer>
+#include <QVBoxLayout>
+
+DocumentTab* DocumentTab::open(const QString& path, QWidget* parent)
+{
+    std::shared_ptr<Document> doc;
+    try {
+        doc = Document::open(path);
+        if (doc->needsPassword()) {
+            QString prompt = tr("“%1” is protected. Enter the password:").arg(QFileInfo(path).fileName());
+            for (;;) {
+                bool ok = false;
+                const QString pw = QInputDialog::getText(parent, tr("Password Required"), prompt,
+                                                         QLineEdit::Password, QString(), &ok);
+                if (!ok) return nullptr;
+                if (doc->authenticate(pw)) break;
+                prompt = tr("Wrong password. Try again:");
+            }
+        }
+        doc->finishOpen();
+    } catch (const std::exception& e) {
+        QMessageBox::warning(parent, tr("Cannot Open File"),
+                             tr("“%1” could not be opened.\n\n%2").arg(QFileInfo(path).fileName(),
+                                                                       QString::fromUtf8(e.what())));
+        return nullptr;
+    }
+    return new DocumentTab(std::move(doc), parent);
+}
+
+DocumentTab::DocumentTab(std::shared_ptr<Document> doc, QWidget* parent)
+    : QWidget(parent), m_doc(std::move(doc))
+{
+    m_splitter = new QSplitter(Qt::Horizontal, this);
+    m_sidebar = new Sidebar(m_doc, m_splitter);
+
+    auto* right = new QWidget(m_splitter);
+    auto* rlayout = new QVBoxLayout(right);
+    rlayout->setContentsMargins(0, 0, 0, 0);
+    rlayout->setSpacing(0);
+    m_searchBar = new SearchBar(right);
+    m_searchBar->hide();
+    m_view = new DocumentView(m_doc, right);
+    rlayout->addWidget(m_searchBar);
+    rlayout->addWidget(m_view);
+
+    m_splitter->addWidget(m_sidebar);
+    m_splitter->addWidget(right);
+    m_splitter->setStretchFactor(0, 0);
+    m_splitter->setStretchFactor(1, 1);
+    m_splitter->setSizes({190, 900});
+    m_splitter->setCollapsible(1, false);
+
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(m_splitter);
+
+    m_searchBar->setController(m_view->search(), [this] { return m_view->currentPage(); });
+    connect(m_searchBar, &SearchBar::closed, m_view, qOverload<>(&QWidget::setFocus));
+    connect(m_sidebar, &Sidebar::pageActivated, m_view, &DocumentView::goToPage);
+    connect(m_sidebar, &Sidebar::locationActivated, m_view, &DocumentView::goToLocation);
+    connect(m_view, &DocumentView::currentPageChanged, m_sidebar, &Sidebar::setCurrentPage);
+    connect(m_view, &DocumentView::statusMessage, this, &DocumentTab::statusMessage);
+    connect(m_doc.get(), &Document::modifiedChanged, this, &DocumentTab::titleChanged);
+
+    m_watcher = new QFileSystemWatcher(this);
+    m_reloadTimer = new QTimer(this);
+    m_reloadTimer->setSingleShot(true);
+    m_reloadTimer->setInterval(400);   // the writer may still be busy
+    connect(m_watcher, &QFileSystemWatcher::fileChanged, m_reloadTimer, qOverload<>(&QTimer::start));
+    connect(m_reloadTimer, &QTimer::timeout, this, &DocumentTab::onFileChanged);
+    watchFile();
+
+    setFocusProxy(m_view);
+}
+
+DocumentTab::~DocumentTab()
+{
+    PageCache::instance().removeDocument(m_doc->uid());
+}
+
+QString DocumentTab::path() const { return m_doc->path(); }
+
+QString DocumentTab::displayName() const
+{
+    return QFileInfo(m_doc->path()).fileName();
+}
+
+bool DocumentTab::isModified() const { return m_doc->isModified(); }
+
+void DocumentTab::watchFile()
+{
+    if (!m_watcher->files().isEmpty()) m_watcher->removePaths(m_watcher->files());
+    m_watcher->addPath(m_doc->path());
+}
+
+void DocumentTab::onFileChanged()
+{
+    // Our own save also touches the file; ignore that.
+    if (m_lastSave.isValid() && m_lastSave.elapsed() < 2000) {
+        watchFile();
+        return;
+    }
+    if (!QFileInfo::exists(m_doc->path())) {
+        // Deleted or replaced via rename; try again shortly (editors save atomically).
+        QTimer::singleShot(1000, this, [this] {
+            if (QFileInfo::exists(m_doc->path())) onFileChanged();
+        });
+        return;
+    }
+    watchFile();
+    if (m_doc->isModified()) {
+        emit statusMessage(tr("The file changed on disk; it was not reloaded because you have unsaved annotations."));
+        return;
+    }
+    const auto st = state();
+    try {
+        m_doc->reload();
+        applyState(st);
+        emit statusMessage(tr("Reloaded %1").arg(displayName()));
+    } catch (const std::exception& e) {
+        emit statusMessage(tr("Could not reload: %1").arg(QString::fromUtf8(e.what())));
+    }
+}
+
+bool DocumentTab::save()
+{
+    if (!m_doc->isPdf()) {
+        QMessageBox::information(this, tr("Save"), tr("Only PDF documents can be saved."));
+        return false;
+    }
+    const auto st = state();
+    m_lastSave.start();
+    try {
+        m_doc->save();
+    } catch (const std::exception& e) {
+        QMessageBox::critical(this, tr("Save Failed"),
+                              tr("“%1” could not be saved.\n\n%2").arg(displayName(), QString::fromUtf8(e.what())));
+        return false;
+    }
+    m_lastSave.start();
+    watchFile();
+    applyState(st);
+    emit titleChanged();
+    emit statusMessage(tr("Saved %1").arg(displayName()));
+    return true;
+}
+
+bool DocumentTab::saveAs()
+{
+    if (!m_doc->isPdf()) {
+        QMessageBox::information(this, tr("Save As"), tr("Only PDF documents can be saved."));
+        return false;
+    }
+    const QString target = QFileDialog::getSaveFileName(this, tr("Save As"), m_doc->path(), tr("PDF documents (*.pdf)"));
+    if (target.isEmpty()) return false;
+    const auto st = state();
+    m_lastSave.start();
+    try {
+        m_doc->saveAs(target);
+    } catch (const std::exception& e) {
+        QMessageBox::critical(this, tr("Save Failed"),
+                              tr("The document could not be saved.\n\n%1").arg(QString::fromUtf8(e.what())));
+        return false;
+    }
+    m_lastSave.start();
+    watchFile();
+    applyState(st);
+    emit titleChanged();
+    Settings::addRecentFile(m_doc->path());
+    return true;
+}
+
+bool DocumentTab::maybeSave()
+{
+    if (!m_doc->isModified()) return true;
+    const auto answer = QMessageBox::warning(
+        this, tr("Unsaved Annotations"),
+        tr("“%1” has unsaved annotations. Save them before closing?").arg(displayName()),
+        QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
+    if (answer == QMessageBox::Cancel) return false;
+    if (answer == QMessageBox::Save) return save();
+    return true;
+}
+
+bool DocumentTab::sidebarVisible() const { return !m_sidebar->isHidden(); }
+
+void DocumentTab::setSidebarVisible(bool on) { m_sidebar->setVisible(on); }
+
+void DocumentTab::showSearch() { m_searchBar->activate(); }
+
+void DocumentTab::findNext()
+{
+    if (!m_searchBar->isVisible()) return showSearch();
+    m_searchBar->next();
+}
+
+void DocumentTab::findPrevious()
+{
+    if (!m_searchBar->isVisible()) return showSearch();
+    m_searchBar->previous();
+}
+
+Settings::FileState DocumentTab::state() const
+{
+    Settings::FileState s;
+    s.valid = true;
+    s.page = m_view->currentPage();
+    s.zoomMode = int(m_view->zoomMode());
+    s.zoom = m_view->zoom();
+    s.rotation = m_view->rotation();
+    s.sidebarVisible = !m_sidebar->isHidden();
+    return s;
+}
+
+void DocumentTab::applyState(const Settings::FileState& s)
+{
+    if (!s.valid) return;
+    m_view->setRotation(s.rotation);
+    if (s.zoomMode == int(DocumentView::ZoomMode::Custom))
+        m_view->setZoom(s.zoom);
+    else
+        m_view->setZoomMode(DocumentView::ZoomMode(s.zoomMode));
+    m_view->goToPage(s.page);
+    setSidebarVisible(s.sidebarVisible);
+}
+
+void DocumentTab::saveState() const
+{
+    Settings::setFileState(m_doc->path(), state());
+}

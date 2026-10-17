@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3D8BDB"/>
+      <stop offset="1" stop-color="#1E5FAF"/>
+    </linearGradient>
+    <linearGradient id="duck" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFD84D"/>
+      <stop offset="1" stop-color="#FFB627"/>
+    </linearGradient>
+    <clipPath id="tile">
+      <rect x="8" y="8" width="112" height="112" rx="26"/>
+    </clipPath>
+  </defs>
+
+  <!-- tile -->
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#bg)"/>
+
+  <g clip-path="url(#tile)">
+    <!-- page -->
+    <g transform="rotate(-7 52 56)">
+      <path d="M24 20 H68 L82 34 V94 H24 Z" fill="#FFFFFF"/>
+      <path d="M68 20 V34 H82 Z" fill="#C9D9EE"/>
+      <g fill="#B4C6DE">
+        <rect x="32" y="32" width="28" height="4" rx="2"/>
+        <rect x="32" y="42" width="40" height="4" rx="2"/>
+        <rect x="32" y="52" width="36" height="4" rx="2"/>
+        <rect x="32" y="62" width="40" height="4" rx="2"/>
+      </g>
+      <rect x="32" y="42" width="24" height="4" rx="2" fill="#FFC93C" opacity="0.9"/>
+    </g>
+
+    <!-- water -->
+    <path d="M0 104 Q 12 98 24 104 T 48 104 T 72 104 T 96 104 T 120 104 T 144 104 V128 H0 Z"
+          fill="#6FB6F2" opacity="0.55"/>
+
+    <!-- duck -->
+    <g>
+      <!-- body with tail -->
+      <path d="M58 92
+               C 58 80, 70 76, 82 78
+               C 92 79, 98 76, 104 70
+               C 106 80, 104 88, 100 94
+               C 96 104, 84 108, 74 108
+               C 64 108, 58 102, 58 92 Z"
+            fill="url(#duck)"/>
+      <!-- head -->
+      <circle cx="66" cy="70" r="13" fill="url(#duck)"/>
+      <!-- beak -->
+      <path d="M54 70 C 48 70, 44 73, 44 75 C 46 78, 52 78, 56 76 Z" fill="#F07A1E"/>
+      <!-- eye -->
+      <circle cx="63" cy="66" r="2.6" fill="#1B2A3A"/>
+      <circle cx="62.2" cy="65.2" r="0.9" fill="#FFFFFF"/>
+      <!-- wing -->
+      <path d="M72 90 C 78 84, 90 84, 94 90 C 90 96, 80 98, 72 90 Z" fill="#F2A31B"/>
+    </g>
+
+    <!-- front water ripple -->
+    <path d="M0 110 Q 12 105 24 110 T 48 110 T 72 110 T 96 110 T 120 110 T 144 110 V128 H0 Z"
+          fill="#9FD0F7" opacity="0.7"/>
+  </g>
+</svg>

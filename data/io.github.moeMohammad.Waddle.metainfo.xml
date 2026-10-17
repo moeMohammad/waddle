@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.moeMohammad.Waddle</id>
+  <name>Waddle</name>
+  <summary>Read, annotate and present PDF documents</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-or-later</project_license>
+  <developer id="io.github.moemohammad"><name>Mohammad Mohammad</name></developer>
+  <description>
+    <p>Waddle is a fast, Wayland-native PDF reader with tabs. It stays sharp on every monitor, including fractional scaling, and saves annotations as standard PDF annotations that other readers can display.</p>
+    <ul>
+      <li>Open many documents as tabs in one window</li>
+      <li>Search, select and copy text</li>
+      <li>Highlight, add notes and text, and draw with a pen or stylus</li>
+      <li>Present slides full-screen, one page at a time</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.moeMohammad.Waddle.desktop</launchable>
+  <url type="homepage">https://github.com/moeMohammad/waddle</url>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/moeMohammad/waddle/main/data/screenshots/main.png</image>
+      <caption>Reading with tabs and highlights</caption>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+  <provides>
+    <mediatype>application/pdf</mediatype>
+  </provides>
+  <releases>
+    <release version="0.1.0" date="2026-10-17"/>
+  </releases>
+</component>
