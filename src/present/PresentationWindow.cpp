@@ -148,6 +148,9 @@ void PresentationWindow::setPage(int page)
         return;
     }
     m_page = page;
+    // Show "n / total" on every page change; m_idleTimer hides it again after 2 s.
+    m_showOverlay = true;
+    m_idleTimer.start();
     update();
 }
 

@@ -115,8 +115,9 @@ final class PresentationPDFView: PDFView {
 
     override func mouseMoved(with e: NSEvent) { showCounter() }
 
+    /// Show "n / total" on every page change; it fades out again after 2 s.
     @objc private func pageChanged(_ note: Notification) {
-        updateCounter()
+        showCounter()
     }
 
     private func updateCounter() {
