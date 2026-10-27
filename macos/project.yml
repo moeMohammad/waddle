@@ -1,0 +1,73 @@
+name: Waddle
+options:
+  bundleIdPrefix: io.github.moeMohammad
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    MARKETING_VERSION: "0.1.0"        # user-facing version; bump for every release
+    CURRENT_PROJECT_VERSION: "1"      # build number; bump for every release
+    SWIFT_VERSION: "6.0"
+
+targets:
+  Waddle:
+    type: application
+    platform: macOS
+    sources:
+      - Waddle
+    info:
+      path: Waddle/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Waddle
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.productivity
+        NSHumanReadableCopyright: "© 2026 moeMohammad"
+        NSPrincipalClass: NSApplication
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: PDF Document
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Default
+            LSItemContentTypes: [com.adobe.pdf]
+            NSDocumentClass: $(PRODUCT_MODULE_NAME).WaddleDocument
+    entitlements:
+      path: Waddle/Resources/Waddle.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.files.user-selected.read-write: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.moeMohammad.Waddle
+        PRODUCT_NAME: Waddle
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"          # ad-hoc = "Sign to Run Locally"
+        DEVELOPMENT_TEAM: ""
+        ENABLE_HARDENED_RUNTIME: YES
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+
+  WaddleTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - WaddleTests
+    dependencies:
+      - target: Waddle
+    settings:
+      base:
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: "-"
+        DEVELOPMENT_TEAM: ""
+        GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  Waddle:
+    build:
+      targets:
+        Waddle: all
+    test:
+      targets:
+        - WaddleTests

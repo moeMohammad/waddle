@@ -1,0 +1,147 @@
+import AppKit
+import PDFKit
+
+/// Search from the toolbar field: all matches highlighted, Return / ⌘G next, ⇧Return / ⇧⌘G previous.
+final class SearchController: NSObject, NSSearchFieldDelegate, PDFDocumentDelegate {
+    private unowned let pdfView: PDFView
+    private unowned let field: NSSearchField
+    var pdf: PDFDocument? {
+        didSet {
+            oldValue?.cancelFindString()
+            NotificationCenter.default.removeObserver(self)
+            if let pdf {
+                NotificationCenter.default.addObserver(self, selector: #selector(didEndFind(_:)),
+                                                       name: .PDFDocumentDidEndFind, object: pdf)
+            }
+        }
+    }
+
+    private var matches: [PDFSelection] = []
+    private var current = -1
+    private var searching = false
+    private var finished = false
+    private var query = ""
+    private var highlightPending = false
+
+    var onStatusChanged: (() -> Void)?
+    var hasMatches: Bool { !matches.isEmpty }
+
+    init(pdfView: PDFView, field: NSSearchField) {
+        self.pdfView = pdfView
+        self.field = field
+        super.init()
+        field.delegate = self
+        // The field sends its action while typing, after its own short pause (the debounce).
+        field.target = self
+        field.action = #selector(fieldChanged(_:))
+        field.sendsSearchStringImmediately = false
+        field.sendsWholeSearchString = false
+    }
+
+    /// "Match 3 of 47", "No matches", or "" when not searching.
+    var status: String {
+        if query.isEmpty { return "" }
+        if matches.isEmpty { return finished ? "No matches" : "Searching…" }
+        let n = current >= 0 ? current + 1 : 0
+        return "Match \(n) of \(matches.count)\(finished ? "" : "…")"
+    }
+
+    // MARK: Field
+
+    @objc private func fieldChanged(_ sender: NSSearchField) {
+        if sender.stringValue != query { search(sender.stringValue) }
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
+        switch sel {
+        case #selector(NSResponder.insertNewline(_:)):
+            if field.stringValue != query {
+                search(field.stringValue)
+            } else if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
+                previous()
+            } else {
+                next()
+            }
+            return true
+        case #selector(NSResponder.cancelOperation(_:)):
+            field.stringValue = ""
+            search("")
+            pdfView.window?.makeFirstResponder(pdfView)
+            return true
+        default:
+            return false
+        }
+    }
+
+    // MARK: Search
+
+    func search(_ text: String) {
+        guard let pdf else { return }
+        pdf.cancelFindString()
+        matches.removeAll()
+        current = -1
+        finished = false
+        query = text
+        pdfView.highlightedSelections = nil
+        guard !text.isEmpty else { searching = false; onStatusChanged?(); return }
+        searching = true
+        pdf.delegate = self
+        pdf.beginFindString(text, withOptions: [.caseInsensitive, .diacriticInsensitive])
+        onStatusChanged?()
+    }
+
+    func cancel() {
+        pdf?.cancelFindString()
+        searching = false
+    }
+
+    func next() { select(current + 1) }
+    func previous() { select(current - 1) }
+
+    private func select(_ i: Int) {
+        guard !matches.isEmpty else { NSSound.beep(); return }
+        current = (i + matches.count) % matches.count
+        let m = matches[current]
+        pdfView.setCurrentSelection(m, animate: true)
+        pdfView.go(to: m)
+        onStatusChanged?()
+    }
+
+    nonisolated func didMatchString(_ instance: PDFSelection) {
+        nonisolated(unsafe) let sel = instance
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { add(sel) }
+        } else {
+            DispatchQueue.main.async { self.add(sel) }
+        }
+    }
+
+    private func add(_ sel: PDFSelection) {
+        guard searching else { return }
+        sel.color = NSColor.systemYellow.withAlphaComponent(0.45)
+        matches.append(sel)
+        if current < 0 { select(0) }
+        scheduleHighlight()
+    }
+
+    /// Redraws the highlights at most ~10×/s, so large documents stay responsive.
+    private func scheduleHighlight() {
+        guard !highlightPending else { return }
+        highlightPending = true
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(100))
+            guard let self else { return }
+            self.highlightPending = false
+            self.pdfView.highlightedSelections = self.matches
+            self.onStatusChanged?()
+        }
+    }
+
+    @objc private func didEndFind(_ note: Notification) {
+        guard searching else { return }
+        searching = false
+        finished = true
+        pdfView.highlightedSelections = matches
+        onStatusChanged?()
+    }
+}

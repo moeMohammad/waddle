@@ -6,6 +6,11 @@ The owner uses the installed build every day as their PDF viewer. **Any change y
 
 `waddle-implementation-guide.md` is the original design spec: features, threading model, MuPDF API usage, milestones and pitfalls. Read the relevant section before changing a subsystem.
 
+**macOS app.** `macos/` is a separate Swift/AppKit/PDFKit app that shares no code with the Linux app, only the features and file format. It follows `waddle-macos-implementation-guide.md`. Everything below this section is about the Linux app. On a Mac, do this instead:
+- Build with `macos/scripts/build.sh`, test with `macos/scripts/test.sh`, and install into `/Applications` with `macos/scripts/install.sh`. `Waddle.xcodeproj` is generated from `macos/project.yml` by XcodeGen, so edit the YAML, not the project.
+- After installing, `pgrep -x Waddle` shows whether an old copy is running. Don't kill it, because it may have unsaved annotations. Tell the user to quit it (⌘Q) and reopen it.
+- PDFKit quirks that the code works around: highlight QuadPoints and ink paths are relative to the bounds. A FreeText `/DA` that starts with `/` is written as a name, so it starts with the colour. Moving an ink annotation read from a file needs its paths and colour set again (`AnnotationEditor.refreshAfterMove`). A note's popup must be removed before the note. `AnnotationRoundTripTests` covers each of these; `mutool` (`brew install mupdf-tools`) is handy for checking saved files the way the Linux app sees them.
+
 ---
 
 ## Machine facts (read first)

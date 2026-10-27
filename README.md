@@ -74,6 +74,16 @@ In Select mode, click an annotation to select it. Drag it to move it, and press 
 
 - Saving writes a temporary file next to the original and atomically renames it over the original. Saves are incremental unless you used undo/redo since opening the file. In that case Waddle rewrites the whole file, working around a MuPDF 1.26 issue with incremental saves after redo. Undo history resets after each save.
 
+## macOS
+
+`macos/` holds a separate native Mac app (Swift, AppKit, PDFKit) with the same features, shortcuts and annotation format, so files annotated on one platform open correctly on the other. Build and install it on a Mac with Xcode, `xcodegen` and `librsvg` (`brew install xcodegen librsvg`):
+
+```bash
+macos/scripts/install.sh
+```
+
+This builds `Waddle.app` and installs it into `/Applications`. Run the tests with `macos/scripts/test.sh`. To make it the default PDF app, select any PDF in Finder, choose Get Info, set Open with to Waddle and click **Change All…**. `waddle-macos-implementation-guide.md` describes the design.
+
 ## License
 
 AGPL-3.0-or-later, because MuPDF is AGPL. Waddle uses MuPDF © Artifex Software and Qt (LGPL-3.0).

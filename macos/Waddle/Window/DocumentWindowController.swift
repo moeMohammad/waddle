@@ -1,0 +1,204 @@
+import AppKit
+import PDFKit
+
+final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMenuItemValidation {
+    private let split: DocumentSplitViewController
+    private var toolbarController: ToolbarController!
+    private var search: SearchController!
+    private var presentation: PresentationController?
+
+    private var reader: ReaderViewController { split.reader }
+    var pdfView: WaddlePDFView { split.reader.pdfView }
+    var tool: ToolMode { pdfView.tool }
+    /// Kept from init: `document` is only set after NSDocument adds this controller.
+    private unowned let waddleDocument: WaddleDocument
+
+    init(document: WaddleDocument) {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1100, height: 800),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false)
+        window.tabbingIdentifier = "WaddleDocumentWindow"
+        window.tabbingMode = Preferences.openInTabs ? .preferred : .automatic
+        window.toolbarStyle = .unified
+        window.titlebarSeparatorStyle = .automatic
+        window.minSize = NSSize(width: 480, height: 360)
+        split = DocumentSplitViewController(document: document)
+        waddleDocument = document
+        super.init(window: window)
+        window.delegate = self
+        contentViewController = split
+        window.setContentSize(NSSize(width: 1100, height: 800))
+        window.center()
+        window.setFrameAutosaveName("WaddleDocumentWindow")   // restores the last frame, if any
+
+        toolbarController = ToolbarController(owner: self)
+        window.toolbar = toolbarController.makeToolbar()
+        search = SearchController(pdfView: pdfView, field: toolbarController.searchItem.searchField)
+        search.onStatusChanged = { [weak self] in self?.updateSubtitle() }
+        reader.onPageChanged = { [weak self] in self?.updateSubtitle() }
+        pdfView.onToolChanged = { [weak self] in self?.toolChanged() }
+
+        if let pdf = document.pdf, pdf.isLocked {
+            // Wait until the window is on screen, then ask for the password as a sheet.
+            DispatchQueue.main.async { [weak self] in self?.askPassword(retry: false) }
+        } else {
+            showDocument()
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func showDocument() {
+        split.showDocument()
+        search.pdf = waddleDocument.pdf
+        toolChanged()
+        updateSubtitle()
+        window?.makeFirstResponder(pdfView)
+    }
+
+    // MARK: Password
+
+    private func askPassword(retry: Bool) {
+        let doc = waddleDocument
+        guard let window, let pdf = doc.pdf else { return }
+        let alert = NSAlert()
+        alert.messageText = "“\(doc.displayName ?? "")” is password protected"
+        alert.informativeText = retry ? "The password was wrong. Try again." : "Enter the password to open it."
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Open")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard let self else { return }
+            if response != .alertFirstButtonReturn {
+                doc.close()
+            } else if pdf.unlock(withPassword: field.stringValue) {
+                doc.password = field.stringValue
+                self.showDocument()
+            } else {
+                DispatchQueue.main.async { self.askPassword(retry: true) }
+            }
+        }
+    }
+
+    // MARK: Status
+
+    func updateSubtitle() {
+        let parts = [search?.status ?? "", reader.pageStatus].filter { !$0.isEmpty }
+        window?.subtitle = parts.joined(separator: " · ")
+    }
+
+    func setTool(_ t: ToolMode) {
+        pdfView.tool = t
+        window?.makeFirstResponder(pdfView)
+    }
+
+    private func toolChanged() {
+        toolbarController.update(tool: pdfView.tool, commentingAllowed: pdfView.commentingAllowed)
+    }
+
+    // MARK: Actions
+
+    @objc func showFind(_ sender: Any?) { toolbarController.searchItem.beginSearchInteraction() }
+    @objc func findNext(_ sender: Any?) { search.next() }
+    @objc func findPrevious(_ sender: Any?) { search.previous() }
+
+    @objc func zoomActualSize(_ sender: Any?) { pdfView.zoomMode = .actualSize }
+    @objc func zoomInView(_ sender: Any?) { pdfView.zoomIn(sender) }
+    @objc func zoomOutView(_ sender: Any?) { pdfView.zoomOut(sender) }
+    @objc func zoomFitWidth(_ sender: Any?) { pdfView.zoomMode = .fitWidth }
+    @objc func zoomFitPage(_ sender: Any?) { pdfView.zoomMode = .fitPage }
+
+    /// Edit ▸ Delete: removes the selected annotation.
+    @objc func delete(_ sender: Any?) { pdfView.deleteSelectedAnnotation() }
+
+    @objc func toggleDarkPages(_ sender: Any?) { pdfView.darkPages.toggle() }
+
+    @objc func selectTool(_ sender: NSMenuItem) {
+        guard let t = ToolMode(rawValue: sender.tag) else { return }
+        setTool(t)
+    }
+
+    @objc func goToPagePrompt(_ sender: Any?) {
+        guard let window, let pdf = pdfView.document, pdf.pageCount > 0 else { return }
+        let alert = NSAlert()
+        alert.messageText = "Go to Page"
+        alert.informativeText = "Enter a page number from 1 to \(pdf.pageCount)."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 120, height: 24))
+        field.placeholderString = reader.currentPageIndex.map { "\($0 + 1)" } ?? ""
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Go")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn, let self else { return }
+            let text = field.stringValue.trimmingCharacters(in: .whitespaces)
+            guard let n = Int(text), n >= 1, n <= pdf.pageCount, let page = pdf.page(at: n - 1) else {
+                NSSound.beep(); return
+            }
+            self.pdfView.go(to: page)
+            self.window?.makeFirstResponder(self.pdfView)
+        }
+    }
+
+    @objc func presentFromCurrentPage(_ sender: Any?) { present(fromStart: false) }
+    @objc func presentFromStart(_ sender: Any?) { present(fromStart: true) }
+
+    private func present(fromStart: Bool) {
+        guard presentation == nil, let window, let pdf = pdfView.document, pdf.pageCount > 0,
+              let page = fromStart ? pdf.page(at: 0) : (pdfView.currentPage ?? pdf.page(at: 0))
+        else { return }
+        let screen = PresentationController.screen(named: Preferences.presentationScreen)
+            ?? window.screen ?? NSScreen.main
+        guard let screen else { return }
+        let p = PresentationController()
+        p.onExit = { [weak self] page in
+            guard let self else { return }
+            self.presentation = nil
+            if let page { self.pdfView.go(to: page) }
+            self.window?.makeKeyAndOrderFront(nil)
+            self.window?.makeFirstResponder(self.pdfView)
+        }
+        presentation = p
+        p.start(document: pdf, at: page, on: screen)
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        let hasPDF = pdfView.document != nil
+        switch item.action {
+        case #selector(selectTool(_:)):
+            let t = ToolMode(rawValue: item.tag) ?? .select
+            item.state = t == pdfView.tool ? .on : .off
+            // Never let a letter key equivalent eat typing in a text field.
+            if window?.firstResponder is NSText { return false }
+            return hasPDF && (pdfView.commentingAllowed || !t.editsAnnotations)
+        case #selector(toggleDarkPages(_:)):
+            item.state = pdfView.darkPages ? .on : .off
+            return hasPDF
+        case #selector(zoomFitWidth(_:)):
+            item.state = pdfView.zoomMode == .fitWidth ? .on : .off
+            return hasPDF
+        case #selector(zoomFitPage(_:)):
+            item.state = pdfView.zoomMode == .fitPage ? .on : .off
+            return hasPDF
+        case #selector(delete(_:)):
+            return pdfView.selected != nil
+        case #selector(findNext(_:)), #selector(findPrevious(_:)):
+            return search.hasMatches
+        case #selector(presentFromCurrentPage(_:)), #selector(presentFromStart(_:)):
+            return hasPDF && presentation == nil
+        default:
+            return hasPDF
+        }
+    }
+
+    // MARK: NSWindowDelegate
+
+    func windowWillClose(_ notification: Notification) {
+        presentation?.stop()
+        search.cancel()
+        reader.saveLastPage()
+    }
+}

@@ -1,0 +1,262 @@
+import AppKit
+import PDFKit
+import XCTest
+@testable import Waddle
+
+// XCTestCase's initializers are nonisolated, so isolate the tests, not the class.
+final class AnnotationRoundTripTests: XCTestCase {
+    /// PDFKit adds a Popup for every note; count only the annotations we made.
+    @MainActor private func annotations(_ doc: PDFDocument, page: Int = 0) -> [PDFAnnotation] {
+        own(doc.page(at: page)!)
+    }
+
+    @MainActor private func own(_ page: PDFPage) -> [PDFAnnotation] {
+        page.annotations.filter { AnnotationFactory.subtype($0) != "Popup" }
+    }
+
+    @MainActor func testBlankPageSize() {
+        let doc = TestPDF.blank()
+        XCTAssertEqual(doc.pageCount, 2)
+        let b = doc.page(at: 0)!.bounds(for: .mediaBox)
+        XCTAssertEqual(b.width, 612, accuracy: 0.5)
+        XCTAssertEqual(b.height, 792, accuracy: 0.5)
+    }
+
+    @MainActor func testInkRoundTrip() throws {
+        let doc = TestPDF.blank()
+        let pts = [NSPoint(x: 100, y: 100), NSPoint(x: 150, y: 180), NSPoint(x: 220, y: 120)]
+        let ink = try XCTUnwrap(AnnotationFactory.ink(points: pts, width: 2, color: .red))
+        XCTAssertEqual(ink.paths?.count, 1)
+        doc.page(at: 0)!.addAnnotation(ink)
+
+        let back = try TestPDF.roundTrip(doc)
+        let annots = annotations(back)
+        XCTAssertEqual(annots.count, 1)
+        let a = try XCTUnwrap(annots.first)
+        XCTAssertEqual(AnnotationFactory.subtype(a), "Ink")
+        XCTAssertEqual(a.bounds.minX, ink.bounds.minX, accuracy: 0.5)
+        XCTAssertEqual(a.bounds.minY, ink.bounds.minY, accuracy: 0.5)
+        XCTAssertEqual(a.bounds.width, ink.bounds.width, accuracy: 0.5)
+        XCTAssertEqual(a.bounds.height, ink.bounds.height, accuracy: 0.5)
+        // The reopened stroke is still where it was drawn (paths are bounds-relative).
+        XCTAssertTrue(AnnotationFactory.inkHit(a, at: NSPoint(x: 150, y: 180), tolerance: 1.5))
+        XCTAssertFalse(AnnotationFactory.inkHit(a, at: NSPoint(x: 100, y: 170), tolerance: 1.5))
+    }
+
+    @MainActor func testHighlightKeepsQuadPoints() throws {
+        let doc = TestPDF.blank()
+        let rect = NSRect(x: 72, y: 600, width: 200, height: 18)
+        let h = AnnotationFactory.markup(bounds: rect, type: .highlight, color: .yellow)
+        doc.page(at: 0)!.addAnnotation(h)
+
+        let back = try TestPDF.roundTrip(doc)
+        let a = try XCTUnwrap(annotations(back).first)
+        XCTAssertEqual(AnnotationFactory.subtype(a), "Highlight")
+        XCTAssertEqual(a.quadrilateralPoints?.count, 4)
+        XCTAssertEqual(a.bounds.minX, rect.minX, accuracy: 0.5)
+        XCTAssertEqual(a.bounds.minY, rect.minY, accuracy: 0.5)
+    }
+
+    @MainActor func testMarkupFromSelectionCoversText() throws {
+        let doc = TestPDF.withText(["The quick brown fox", "jumps over the lazy dog"])
+        let page = try XCTUnwrap(doc.page(at: 0))
+        let sel = try XCTUnwrap(doc.findString("quick brown", withOptions: []).first)
+        let items = AnnotationFactory.markup(for: sel, type: .underline, color: .red)
+        XCTAssertEqual(items.count, 1)
+        let a = items[0].1
+        let textBounds = sel.bounds(for: page)
+        XCTAssertEqual(a.bounds.midX, textBounds.midX, accuracy: 0.5)
+        XCTAssertEqual(a.bounds.midY, textBounds.midY, accuracy: 0.5)
+
+        let multi = try XCTUnwrap(doc.findString("fox", withOptions: []).first)
+        multi.extend(atEnd: 10)
+        XCTAssertEqual(AnnotationFactory.markup(for: multi, type: .highlight, color: .yellow).count, 2)
+    }
+
+    @MainActor func testFreeTextRoundTrip() throws {
+        let doc = TestPDF.blank()
+        let ft = AnnotationFactory.freeText("Hello Waddle", in: NSRect(x: 72, y: 500, width: 200, height: 40),
+                                            color: .blue)
+        doc.page(at: 0)!.addAnnotation(ft)
+        let a = try XCTUnwrap(annotations(try TestPDF.roundTrip(doc)).first)
+        XCTAssertEqual(AnnotationFactory.subtype(a), "FreeText")
+        XCTAssertEqual(a.contents, "Hello Waddle")
+        XCTAssertEqual(a.font?.fontName, "Helvetica")
+        // A string, not a name, so MuPDF can parse it.
+        let da = try XCTUnwrap(a.value(forAnnotationKey: .defaultAppearance) as? String)
+        XCTAssertTrue(da.contains("Tf"), da)
+        XCTAssertTrue(da.contains("rg"), da)
+    }
+
+    /// Documents are loaded from data, where PDFKit used to write /DA as a name (unreadable by MuPDF).
+    @MainActor func testFreeTextDefaultAppearanceIsAString() throws {
+        let loaded = try XCTUnwrap(PDFDocument(data: try XCTUnwrap(TestPDF.blank().dataRepresentation())))
+        loaded.page(at: 0)!.addAnnotation(
+            AnnotationFactory.freeText("Hi", in: NSRect(x: 72, y: 500, width: 100, height: 30), color: .blue))
+        let url = TestPDF.tempURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertTrue(loaded.write(to: url))
+        let raw = String(decoding: try Data(contentsOf: url), as: UTF8.self)
+        XCTAssertTrue(raw.contains("/DA ("), "DA must be a string")
+        XCTAssertFalse(raw.contains("/DA /"), "DA must not be a name")
+        let back = try XCTUnwrap(PDFDocument(url: url)?.page(at: 0)?.annotations.first)
+        XCTAssertEqual(back.font?.fontName, "Helvetica")
+        XCTAssertEqual(back.fontColor?.usingColorSpace(.sRGB)?.blueComponent ?? 0, 1, accuracy: 0.01)
+    }
+
+    @MainActor func testNoteRoundTrip() throws {
+        let doc = TestPDF.blank()
+        doc.page(at: 0)!.addAnnotation(AnnotationFactory.note(at: NSPoint(x: 300, y: 300), color: .yellow,
+                                                              contents: "Remember this"))
+        let a = try XCTUnwrap(annotations(try TestPDF.roundTrip(doc)).first)
+        XCTAssertEqual(AnnotationFactory.subtype(a), "Text")
+        XCTAssertEqual(a.contents, "Remember this")
+    }
+
+    @MainActor func testUndoRedo() {
+        let doc = TestPDF.blank()
+        let page = doc.page(at: 0)!
+        let um = UndoManager()
+        um.groupsByEvent = false
+        let editor = AnnotationEditor(pdfView: nil, undoManager: um)
+
+        um.beginUndoGrouping()
+        editor.add(AnnotationFactory.note(at: NSPoint(x: 50, y: 50), color: .yellow), to: page, name: "Note")
+        um.endUndoGrouping()
+        XCTAssertEqual(own(page).count, 1)
+        um.undo()
+        XCTAssertEqual(own(page).count, 0)
+        um.redo()
+        XCTAssertEqual(own(page).count, 1)
+
+        // Move, then undo the move.
+        let a = own(page)[0]
+        let old = a.bounds
+        um.beginUndoGrouping()
+        editor.setBounds(a, old.offsetBy(dx: 30, dy: 0), from: old, on: page)
+        um.endUndoGrouping()
+        um.undo()
+        XCTAssertEqual(a.bounds, old)
+    }
+
+    @MainActor func testEraseDragIsOneUndoStep() {
+        let doc = TestPDF.blank()
+        let page = doc.page(at: 0)!
+        let um = UndoManager()
+        um.groupsByEvent = false
+        let editor = AnnotationEditor(pdfView: nil, undoManager: um)
+        let a1 = AnnotationFactory.note(at: NSPoint(x: 50, y: 50), color: .yellow)
+        let a2 = AnnotationFactory.note(at: NSPoint(x: 90, y: 50), color: .yellow)
+        page.addAnnotation(a1)
+        page.addAnnotation(a2)
+        let removed = [editor.detach(a1, from: page), editor.detach(a2, from: page)]
+        XCTAssertEqual(own(page).count, 0)
+        um.beginUndoGrouping()
+        editor.registerRemoved(removed, name: "Erase")
+        um.endUndoGrouping()
+        um.undo()
+        XCTAssertEqual(own(page).count, 2)
+        um.redo()
+        XCTAssertEqual(own(page).count, 0)
+    }
+
+    @MainActor func testIsEditable() {
+        let r = NSRect(x: 0, y: 0, width: 20, height: 20)
+        for t: PDFAnnotationSubtype in [.highlight, .underline, .strikeOut, .text, .freeText, .ink] {
+            XCTAssertTrue(AnnotationFactory.isEditable(PDFAnnotation(bounds: r, forType: t, withProperties: nil)),
+                          t.rawValue)
+        }
+        for t: PDFAnnotationSubtype in [.link, .widget, .popup] {
+            XCTAssertFalse(AnnotationFactory.isEditable(PDFAnnotation(bounds: r, forType: t, withProperties: nil)),
+                           t.rawValue)
+        }
+    }
+
+    @MainActor func testEncryptedSaveKeepsPassword() throws {
+        let encrypted = try TestPDF.roundTrip(TestPDF.blank(), options: WaddleDocument.writeOptions(password: "pw"))
+        XCTAssertTrue(encrypted.isLocked)
+        XCTAssertTrue(encrypted.unlock(withPassword: "pw"))
+        encrypted.page(at: 0)!.addAnnotation(AnnotationFactory.note(at: NSPoint(x: 50, y: 50), color: .yellow))
+        let again = try TestPDF.roundTrip(encrypted, options: WaddleDocument.writeOptions(password: "pw"))
+        XCTAssertTrue(again.isEncrypted)
+        XCTAssertTrue(again.isLocked)
+        XCTAssertTrue(again.unlock(withPassword: "pw"))
+        XCTAssertEqual(annotations(again).count, 1)
+    }
+
+    @MainActor func testSmoothingAndPressure() {
+        let pts = [NSPoint(x: 0, y: 0), NSPoint(x: 3, y: 3), NSPoint(x: 6, y: 0)]
+        XCTAssertEqual(AnnotationFactory.smooth(pts).count, 3)
+        XCTAssertEqual(AnnotationFactory.smooth(pts)[1].y, 1, accuracy: 0.001)
+        XCTAssertEqual(AnnotationFactory.penWidth(base: 2, pressures: [0.1]), 1)
+        XCTAssertEqual(AnnotationFactory.penWidth(base: 2, pressures: [1]), 2)
+        XCTAssertEqual(AnnotationFactory.penWidth(base: 2, pressures: [3]), 3)
+    }
+
+    @MainActor func testHexColors() {
+        XCTAssertEqual(NSColor(hex: "#FFD84D")?.hexString, "#FFD84D")
+        XCTAssertNil(NSColor(hex: "nope"))
+    }
+
+    /// Writes one file with every annotation type, for checking in other readers (MuPDF, Firefox).
+    @MainActor func testWriteCrossPlatformSample() throws {
+        let doc = TestPDF.withText(["Highlighted words here", "Underlined words here", "Struck words here"])
+        let page = try XCTUnwrap(doc.page(at: 0))
+        let specs: [(String, PDFAnnotationSubtype, NSColor)] = [
+            ("Highlighted", .highlight, NSColor(hex: "#FFD84D")!),
+            ("Underlined", .underline, NSColor(hex: "#E5484D")!),
+            ("Struck", .strikeOut, NSColor(hex: "#E5484D")!),
+        ]
+        for (word, type, color) in specs {
+            let sel = try XCTUnwrap(doc.findString(word, withOptions: []).first)
+            for (p, a) in AnnotationFactory.markup(for: sel, type: type, color: color) { p.addAnnotation(a) }
+        }
+        page.addAnnotation(AnnotationFactory.note(at: NSPoint(x: 400, y: 700), color: .yellow, contents: "Note"))
+        page.addAnnotation(AnnotationFactory.freeText("Text box", in: NSRect(x: 72, y: 500, width: 200, height: 30),
+                                                      color: .blue))
+        let ink = AnnotationFactory.ink(points: [NSPoint(x: 100, y: 300), NSPoint(x: 200, y: 400),
+                                                NSPoint(x: 300, y: 300)], width: 4, color: .red)!
+        page.addAnnotation(ink)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("waddle-crossplatform.pdf")
+        XCTAssertTrue(doc.write(to: url))
+        print("WADDLE_SAMPLE \(url.path)")
+    }
+
+    /// Annotations made by MuPDF (the Linux app's engine) can be found, erased and moved.
+    /// Needs `mupdf-annots.pdf` in the test's temp directory (made with `mutool run`); skipped otherwise.
+    @MainActor func testMuPDFAnnotationsAreEditable() throws {
+        let dir = FileManager.default.temporaryDirectory
+        let url = dir.appendingPathComponent("mupdf-annots.pdf")
+        guard let data = try? Data(contentsOf: url) else { throw XCTSkip("no MuPDF sample") }
+        let doc = try XCTUnwrap(PDFDocument(data: data))
+        let page = try XCTUnwrap(doc.page(at: 0))
+        let editable = page.annotations.filter(AnnotationFactory.isEditable)
+        XCTAssertEqual(Set(editable.map(AnnotationFactory.subtype)), ["Ink", "Highlight", "Text", "FreeText"])
+
+        let ink = try XCTUnwrap(editable.first { AnnotationFactory.subtype($0) == "Ink" })
+        // MuPDF drew the peak at (200, 300) in top-down space = (200, 492) in PDF space.
+        XCTAssertTrue(AnnotationFactory.inkHit(ink, at: NSPoint(x: 200, y: 492), tolerance: 3))
+        let hl = try XCTUnwrap(editable.first { AnnotationFactory.subtype($0) == "Highlight" })
+        XCTAssertEqual(hl.quadrilateralPoints?.count, 4)
+
+        let editor = AnnotationEditor(pdfView: nil, undoManager: nil)
+        editor.setBounds(ink, ink.bounds.offsetBy(dx: 50, dy: 0), from: ink.bounds, on: page)
+        XCTAssertTrue(AnnotationFactory.inkHit(ink, at: NSPoint(x: 250, y: 492), tolerance: 3))
+        let note = try XCTUnwrap(editable.first { AnnotationFactory.subtype($0) == "Text" })
+        let um = UndoManager()
+        um.groupsByEvent = false
+        let undoable = AnnotationEditor(pdfView: nil, undoManager: um)
+        um.beginUndoGrouping()
+        undoable.remove(note, from: page, name: "Erase")
+        um.endUndoGrouping()
+        // MuPDF's popup goes with its note, and comes back on undo.
+        XCTAssertFalse(page.annotations.contains { AnnotationFactory.subtype($0) == "Popup" })
+        um.undo()
+        XCTAssertTrue(page.annotations.contains { AnnotationFactory.subtype($0) == "Popup" })
+        um.redo()
+        XCTAssertFalse(page.annotations.contains { AnnotationFactory.subtype($0) == "Text" })
+        XCTAssertFalse(page.annotations.contains { AnnotationFactory.subtype($0) == "Popup" },
+                       "\(page.annotations.map { AnnotationFactory.subtype($0) })")
+        XCTAssertTrue(doc.write(to: dir.appendingPathComponent("mupdf-annots-edited.pdf")))
+    }
+}
