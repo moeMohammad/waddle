@@ -45,6 +45,7 @@ final class ReaderViewController: NSViewController {
         guard let pdf = document.pdf else { return }
         pdfView.undoManagerForEdits = document.undoManager
         pdfView.document = pdf
+        pdfView.documentChanged()
         pdfView.minScaleFactor = 0.1
         pdfView.maxScaleFactor = 8.0
         var start = 0

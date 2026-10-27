@@ -59,13 +59,13 @@ final class WaddlePDFView: PDFView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override var document: PDFDocument? {
-        didSet {
-            if !commentingAllowed { tool = .select }
-            observeScrolling()
-            applyDarkPages()
-            onToolChanged?()
-        }
+    /// Call after setting `document`. Don't override `document` instead: PDFKit reads it on a
+    /// background queue (form-field detection), where a main-actor override traps.
+    func documentChanged() {
+        if !commentingAllowed { tool = .select }
+        observeScrolling()
+        applyDarkPages()
+        onToolChanged?()
     }
 
     // Keep the overlay above PDFKit's own subviews.
