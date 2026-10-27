@@ -4,13 +4,14 @@ import PDFKit
 /// Thumbnails | Outline, switched by a segmented control.
 final class SidebarViewController: NSViewController {
     private unowned let pdfView: PDFView
-    private let thumbnails = PDFThumbnailView()
+    private let thumbnails: ThumbnailViewController
     private let outline: OutlineViewController
     private let picker = NSSegmentedControl(labels: ["Thumbnails", "Outline"],
                                             trackingMode: .selectOne, target: nil, action: nil)
 
     init(pdfView: PDFView) {
         self.pdfView = pdfView
+        thumbnails = ThumbnailViewController(pdfView: pdfView)
         outline = OutlineViewController(pdfView: pdfView)
         super.init(nibName: nil, bundle: nil)
     }
@@ -24,13 +25,12 @@ final class SidebarViewController: NSViewController {
         picker.selectedSegment = 0
         picker.segmentDistribution = .fillEqually
         picker.controlSize = .small
-        thumbnails.pdfView = pdfView
-        thumbnails.thumbnailSize = NSSize(width: 120, height: 160)
-        thumbnails.backgroundColor = .clear
+        addChild(thumbnails)
         addChild(outline)
+        let thumbnailView = thumbnails.view
         let outlineView = outline.view
         outlineView.isHidden = true
-        for sub in [picker, thumbnails, outlineView] {
+        for sub in [picker, thumbnailView, outlineView] {
             sub.translatesAutoresizingMaskIntoConstraints = false
             v.addSubview(sub)
         }
@@ -39,7 +39,7 @@ final class SidebarViewController: NSViewController {
             picker.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 10),
             picker.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -10),
         ])
-        for pane in [thumbnails, outlineView] {
+        for pane in [thumbnailView, outlineView] {
             NSLayoutConstraint.activate([
                 pane.topAnchor.constraint(equalTo: picker.bottomAnchor, constant: 6),
                 pane.bottomAnchor.constraint(equalTo: v.bottomAnchor),
@@ -51,7 +51,7 @@ final class SidebarViewController: NSViewController {
     }
 
     func reload() {
-        thumbnails.pdfView = pdfView
+        thumbnails.reload()
         outline.reload()
         // No table of contents: default to thumbnails.
         if !outline.hasOutline { picker.selectedSegment = 0 }
@@ -60,7 +60,7 @@ final class SidebarViewController: NSViewController {
 
     @objc private func switchPane(_ sender: NSSegmentedControl) {
         let showOutline = sender.selectedSegment == 1
-        thumbnails.isHidden = showOutline
+        thumbnails.view.isHidden = showOutline
         outline.view.isHidden = !showOutline
     }
 }

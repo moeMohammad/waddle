@@ -24,4 +24,20 @@ final class ViewThreadingTests: XCTestCase {
         XCTAssertFalse(wasMain)
         XCTAssertTrue(seen === doc)
     }
+
+    /// Landscape slides stored as portrait pages with /Rotate get landscape thumbnails.
+    @MainActor func testThumbnailSizeFollowsRotation() {
+        let page = TestPDF.blank(pages: 1).page(at: 0)!
+        let portrait = ThumbnailViewController.thumbnailSize(for: page)
+        XCTAssertLessThanOrEqual(portrait.height, ThumbnailViewController.box.height)
+        XCTAssertLessThan(portrait.width, portrait.height)
+        for rotation in [90, 270] {
+            page.rotation = rotation
+            let s = ThumbnailViewController.thumbnailSize(for: page)
+            XCTAssertEqual(s.width, ThumbnailViewController.box.width, "rotation \(rotation)")
+            XCTAssertGreaterThan(s.width, s.height, "rotation \(rotation)")
+            let img = page.thumbnail(of: s, for: .cropBox)
+            XCTAssertGreaterThan(img.size.width, img.size.height, "rotation \(rotation)")
+        }
+    }
 }
