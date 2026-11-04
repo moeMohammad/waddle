@@ -52,8 +52,10 @@ add_library(waddle_core STATIC
   src/mupdf/MuContext.cpp src/mupdf/Document.cpp
   src/render/RenderQueue.cpp src/render/PageCache.cpp
   src/view/DocumentTab.cpp src/view/DocumentView.cpp src/view/Sidebar.cpp src/view/SearchBar.cpp
-  src/tools/AnnotationController.cpp src/tools/SelectionController.cpp src/tools/SearchController.cpp
-  src/present/PresentationWindow.cpp
+  src/view/AnnotationPane.cpp
+  src/tools/AnnotationController.cpp src/tools/AnnotationExport.cpp
+  src/tools/SelectionController.cpp src/tools/SearchController.cpp
+  src/present/PresentationWindow.cpp src/present/PresenterWindow.cpp
 )
 target_include_directories(waddle_core PUBLIC src)
 target_link_libraries(waddle_core PUBLIC Qt6::Widgets Qt6::Network Qt6::DBus)

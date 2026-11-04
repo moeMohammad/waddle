@@ -1,0 +1,183 @@
+import AppKit
+import PDFKit
+import XCTest
+@testable import Waddle
+
+final class FeatureTests: XCTestCase {
+    // MARK: View rotation
+
+    @MainActor func testViewRotationIsNotSaved() throws {
+        let data = try XCTUnwrap(TestPDF.blank(pages: 2).dataRepresentation())
+        let doc = WaddleDocument()
+        try doc.read(from: data, ofType: "com.adobe.pdf")
+        doc.setViewRotation(90)
+        XCTAssertEqual(doc.pdf?.page(at: 1)?.rotation, 90)
+
+        let url = TestPDF.tempURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        try doc.write(to: url, ofType: "com.adobe.pdf")
+        XCTAssertEqual(doc.pdf?.page(at: 1)?.rotation, 90, "the open document stays rotated")
+        let saved = try XCTUnwrap(PDFDocument(data: Data(contentsOf: url)))
+        XCTAssertEqual(saved.page(at: 1)?.rotation, 0)
+    }
+
+    @MainActor func testReloadKeepsViewRotationAndPassword() throws {
+        let url = TestPDF.tempURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertTrue(TestPDF.blank(pages: 1).write(to: url, withOptions: WaddleDocument.writeOptions(password: "duck")))
+        let data = try Data(contentsOf: url)
+        let doc = WaddleDocument()
+        doc.password = "duck"
+        try doc.read(from: data, ofType: "com.adobe.pdf")
+        doc.setViewRotation(270)
+        try doc.read(from: data, ofType: "com.adobe.pdf")       // what a reload from disk does
+        XCTAssertEqual(doc.pdf?.isLocked, false)
+        XCTAssertEqual(doc.pdf?.page(at: 0)?.rotation, 270)
+    }
+
+    // MARK: Remembered state
+
+    @MainActor func testFileStateRoundTrip() {
+        var state = Preferences.FileState()
+        state.page = 12
+        state.zoomMode = WaddlePDFView.ZoomMode.custom.rawValue
+        state.scale = 1.75
+        state.rotation = 180
+        state.twoUp = true
+        XCTAssertEqual(Preferences.FileState(dictionary: state.dictionary), state)
+    }
+
+    @MainActor func testBookmarksToggleAndStaySorted() {
+        XCTAssertEqual(Preferences.toggled(3, in: [1, 5]), [1, 3, 5])
+        XCTAssertEqual(Preferences.toggled(5, in: [1, 3, 5]), [1, 3])
+    }
+
+    // MARK: Page labels
+
+    @MainActor func testPageLabels() throws {
+        let doc = TestPDF.withPageLabels()
+        let first = try XCTUnwrap(doc.page(at: 0))
+        XCTAssertEqual(PageLabels.label(of: first, index: 0), "i")
+        XCTAssertEqual(PageLabels.label(of: try XCTUnwrap(doc.page(at: 2)), index: 2), "1")
+        XCTAssertTrue(PageLabels.page(matching: "II", in: doc) === doc.page(at: 1))
+        XCTAssertTrue(PageLabels.page(matching: "1", in: doc) === doc.page(at: 2), "a printed label wins")
+        XCTAssertTrue(PageLabels.page(matching: "3", in: doc) === doc.page(at: 2), "a position still works")
+        XCTAssertNil(PageLabels.page(matching: "nine", in: doc))
+
+        let plain = try TestPDF.roundTrip(TestPDF.blank(pages: 2))
+        XCTAssertNil(PageLabels.label(of: try XCTUnwrap(plain.page(at: 1)), index: 1))
+    }
+
+    // MARK: Search
+
+    @MainActor func testWholeWordFilter() {
+        let doc = TestPDF.withText(["The cat sat on a concatenated caterpillar.", "A line ending in cat", "and more"])
+        let matches = doc.findString("cat", withOptions: [.caseInsensitive])
+        XCTAssertEqual(matches.count, 4)
+        XCTAssertEqual(matches.filter(SearchController.isWholeWord).count, 2, "also at the end of a line")
+    }
+
+    // MARK: Annotation list and export
+
+    @MainActor func testAnnotationListAndMarkdown() throws {
+        let doc = TestPDF.withText(["Highlighted words here"])
+        let page = try XCTUnwrap(doc.page(at: 0))
+        let sel = try XCTUnwrap(doc.findString("Highlighted", withOptions: []).first)
+        for (p, a) in AnnotationFactory.markup(for: sel, type: .highlight, color: .yellow) { p.addAnnotation(a) }
+        page.addAnnotation(AnnotationFactory.note(at: NSPoint(x: 400, y: 700), color: .yellow, contents: "Check  this"))
+        page.addAnnotation(try XCTUnwrap(AnnotationFactory.ink(points: [NSPoint(x: 100, y: 100), NSPoint(x: 200, y: 200)],
+                                                               width: 2, color: .red)))
+
+        let items = AnnotationIndex.items(in: doc)
+        XCTAssertEqual(items.map(\.kind), ["Highlight", "Note", "Drawing"])
+        XCTAssertTrue(items[0].quoted.contains("Highlighted"))
+        XCTAssertEqual(items[1].note, "Check this")
+
+        let markdown = AnnotationIndex.markdown(title: "paper.pdf", items: items)
+        XCTAssertTrue(markdown.hasPrefix("# Annotations: paper.pdf\n"))
+        XCTAssertTrue(markdown.contains("## Page 1\n"))
+        XCTAssertTrue(markdown.contains("- **Note:** Check this\n"))
+        XCTAssertTrue(markdown.contains("- **Drawing**\n"))
+        XCTAssertEqual(AnnotationIndex.speakerNotes(on: page), "Check  this")
+    }
+
+    // MARK: Editing existing annotations
+
+    @MainActor func testChangeColourWidthAndFontSizeSurviveSaving() throws {
+        let doc = try XCTUnwrap(PDFDocument(data: try XCTUnwrap(TestPDF.blank(pages: 1).dataRepresentation())))
+        let page = try XCTUnwrap(doc.page(at: 0))
+        let ink = try XCTUnwrap(AnnotationFactory.ink(points: [NSPoint(x: 100, y: 100), NSPoint(x: 200, y: 200)],
+                                                      width: 2, color: .red))
+        let text = AnnotationFactory.freeText("Hello", in: NSRect(x: 72, y: 500, width: 200, height: 40), color: .black)
+        page.addAnnotation(ink)
+        page.addAnnotation(text)
+
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        let editor = AnnotationEditor(pdfView: nil, undoManager: undo)
+        func step(_ body: () -> Void) {
+            undo.beginUndoGrouping()
+            body()
+            undo.endUndoGrouping()
+        }
+        step { editor.setColor(ink, NSColor(hex: "#4D9DE0")!, on: page) }
+        step { editor.setLineWidth(ink, 6, on: page) }
+        step { editor.setFontSize(text, 18, on: page) }
+        step { editor.setColor(text, NSColor(hex: "#E5484D")!, on: page) }
+
+        let url = TestPDF.tempURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertTrue(doc.write(to: url))
+        // The string other readers use. (PDFKit converts colours and fonts when it reads them back.)
+        let raw = String(decoding: try Data(contentsOf: url), as: UTF8.self)
+        XCTAssertTrue(raw.contains("/DA (0.898 0.282 0.302 rg /Helv 18 Tf)"))
+
+        let again = try XCTUnwrap(PDFDocument(url: url))
+        let saved = try XCTUnwrap(again.page(at: 0)).annotations
+        let savedInk = try XCTUnwrap(saved.first { AnnotationFactory.subtype($0) == "Ink" })
+        let savedText = try XCTUnwrap(saved.first { AnnotationFactory.subtype($0) == "FreeText" })
+        XCTAssertEqual(AnnotationFactory.lineWidth(of: savedInk), 6, accuracy: 0.01)
+        XCTAssertEqual(savedInk.color.hexString, "#4D9DE0")
+        XCTAssertEqual(AnnotationFactory.fontSize(of: savedText), 18, accuracy: 0.01)
+
+        undo.undo()   // colour
+        undo.undo()   // font size
+        XCTAssertEqual(AnnotationFactory.fontSize(of: text), AnnotationFactory.textFontSize, accuracy: 0.01)
+        XCTAssertEqual(text.fontColor?.hexString, "#000000")
+    }
+
+    // MARK: Files changing on disk
+
+    @MainActor func testFileWatcherSeesChangesAndSlowRebuilds() async throws {
+        let url = TestPDF.tempURL()
+        try Data("one".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        var changes = 0
+        var waiting: XCTestExpectation?
+        let watcher = FileWatcher(url: url) {
+            changes += 1
+            waiting?.fulfill()
+            waiting = nil
+        }
+        watcher.start()
+        defer { watcher.stop() }
+
+        let modified = expectation(description: "modified")
+        waiting = modified
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data("two".utf8))
+        try handle.close()
+        await fulfillment(of: [modified], timeout: 5)
+
+        // Gone for longer than one poll, like a clean build.
+        let rebuilt = expectation(description: "rebuilt")
+        waiting = rebuilt
+        try FileManager.default.removeItem(at: url)
+        try await Task.sleep(for: .seconds(2.5))
+        try Data("three".utf8).write(to: url)
+        await fulfillment(of: [rebuilt], timeout: 5)
+        XCTAssertGreaterThanOrEqual(changes, 2)
+    }
+}

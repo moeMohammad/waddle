@@ -4,6 +4,7 @@
 #include "app/PreferencesDialog.h"
 #include "mupdf/Document.h"
 #include "present/PresentationWindow.h"
+#include "present/PresenterWindow.h"
 #include "tools/AnnotationController.h"
 #include "view/DocumentTab.h"
 #include "view/DocumentView.h"
@@ -18,7 +19,6 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QInputDialog>
-#include <QIntValidator>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenuBar>
@@ -34,8 +34,12 @@
 #include <QToolButton>
 #include <QWindow>
 
+#include <algorithm>
+
 namespace {
 QList<MainWindow*> g_windows;
+bool g_saveSessions = true;
+bool g_quitting = false;   // Quit already asked about unsaved work and saved the session
 
 QIcon themeIcon(std::initializer_list<const char*> names)
 {
@@ -86,6 +90,7 @@ MainWindow::~MainWindow()
 {
     g_windows.removeAll(this);
     if (m_presentation) m_presentation->close();
+    if (m_presenter) m_presenter->close();
 }
 
 // ---------------------------------------------------------------- actions & menus
@@ -120,8 +125,18 @@ void MainWindow::createActions()
                          [this] { closeTab(m_tabs->currentIndex()); });
     m_reopenAct = make(tr("&Reopen Closed Tab"), {"tab-new", "edit-undo"},
                        QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T), &MainWindow::reopenClosedTab);
+    m_exportAnnots = make(tr("&Export Annotations…"), {"document-export"}, QKeySequence(), [this] {
+        if (auto* t = currentTab()) t->exportAnnotations();
+    });
     m_quit = make(tr("&Quit"), {"application-exit"}, QKeySequence::Quit, [] {
-        for (MainWindow* w : g_windows) w->close();
+        // Ask first, so Cancel leaves every window open, and save the session
+        // while all the windows still exist.
+        const QList<MainWindow*> all = g_windows;
+        for (MainWindow* w : all)
+            if (!w->maybeSaveTabs()) return;
+        saveSession();
+        g_quitting = true;
+        for (MainWindow* w : all) w->close();
     });
 
     m_undo = make(tr("&Undo"), {"edit-undo"}, QKeySequence::Undo, [this] {
@@ -183,22 +198,42 @@ void MainWindow::createActions()
     m_presentCurrent = make(tr("Present from &Current Page"), {"media-playback-start"},
                             QKeySequence(Qt::SHIFT | Qt::Key_F5), [this] { startPresentation(true); });
 
+    m_twoPage = make(tr("&Two Pages"), {"view-pages-facing"}, QKeySequence(Qt::CTRL | Qt::Key_3), [this](bool on) {
+        if (auto* t = currentTab()) t->view()->setTwoPage(on);
+    });
+    m_twoPage->setCheckable(true);
+    m_rehearse = make(tr("&Rehearse with Presenter View"), {"view-presentation"}, QKeySequence(), [this] {
+        auto* t = currentTab();
+        if (!t || m_presentation || m_presenter) return;
+        openPresenter(t, t->view()->currentPage(), nullptr, nullptr);
+    });
+
     m_goTo = make(tr("&Go to Page…"), {"go-jump"}, QKeySequence(Qt::CTRL | Qt::Key_G), [this] {
         auto* t = currentTab();
         if (!t) return;
         bool ok = false;
-        const int n = t->document()->pageCount();
-        const int p = QInputDialog::getInt(this, tr("Go to Page"), tr("Page (1–%1):").arg(n),
-                                           t->view()->currentPage() + 1, 1, n, 1, &ok);
-        if (ok) t->view()->goToPage(p - 1);
+        Document* doc = t->document();
+        const QString text = QInputDialog::getText(this, tr("Go to Page"),
+                                                   tr("Printed page number, or a position from 1 to %1:").arg(doc->pageCount()),
+                                                   QLineEdit::Normal, doc->pageLabel(t->view()->currentPage()), &ok);
+        if (!ok) return;
+        const int page = doc->pageForLabel(text);
+        if (page >= 0) t->view()->jumpToPage(page);
+    });
+    m_goBack = make(tr("&Back"), {"go-previous-view", "go-previous"}, QKeySequence(Qt::ALT | Qt::Key_Left),
+                    withView([](DocumentView* v) { v->goBack(); }));
+    m_goForward = make(tr("&Forward"), {"go-next-view", "go-next"}, QKeySequence(Qt::ALT | Qt::Key_Right),
+                       withView([](DocumentView* v) { v->goForward(); }));
+    m_bookmark = make(tr("Toggle &Bookmark"), {"bookmark-new"}, QKeySequence(Qt::CTRL | Qt::Key_B), [this] {
+        if (auto* t = currentTab()) t->toggleBookmark();
     });
     m_nextPage = make(tr("&Next Page"), {"go-next"}, QKeySequence(), withView([](DocumentView* v) { v->nextPage(); }));
     m_prevPage = make(tr("&Previous Page"), {"go-previous"}, QKeySequence(),
                       withView([](DocumentView* v) { v->previousPage(); }));
     m_firstPage = make(tr("&First Page"), {"go-first"}, QKeySequence(Qt::CTRL | Qt::Key_Home),
-                       withView([](DocumentView* v) { v->goToPage(0); }));
+                       withView([](DocumentView* v) { v->jumpToPage(0); }));
     m_lastPage = make(tr("&Last Page"), {"go-last"}, QKeySequence(Qt::CTRL | Qt::Key_End),
-                      withView([](DocumentView* v) { v->goToPage(v->document()->pageCount() - 1); }));
+                      withView([](DocumentView* v) { v->jumpToPage(v->document()->pageCount() - 1); }));
     m_nextTab = make(tr("Next &Tab"), {}, QKeySequence(Qt::CTRL | Qt::Key_Tab), [this] {
         if (m_tabs->count()) m_tabs->setCurrentIndex((m_tabs->currentIndex() + 1) % m_tabs->count());
     });
@@ -270,6 +305,8 @@ void MainWindow::createMenus()
     file->addAction(m_closeTabAct);
     file->addAction(m_reopenAct);
     file->addSeparator();
+    file->addAction(m_exportAnnots);
+    file->addSeparator();
     file->addAction(m_quit);
 
     QMenu* edit = menuBar()->addMenu(tr("&Edit"));
@@ -292,6 +329,7 @@ void MainWindow::createMenus()
     view->addAction(m_zoomReset);
     view->addAction(m_fitWidth);
     view->addAction(m_fitPage);
+    view->addAction(m_twoPage);
     view->addSeparator();
     view->addAction(m_rotateCw);
     view->addAction(m_rotateCcw);
@@ -302,9 +340,15 @@ void MainWindow::createMenus()
     view->addSeparator();
     view->addAction(m_presentStart);
     view->addAction(m_presentCurrent);
+    view->addAction(m_rehearse);
 
     QMenu* go = menuBar()->addMenu(tr("&Go"));
+    go->addAction(m_goBack);
+    go->addAction(m_goForward);
+    go->addSeparator();
     go->addAction(m_goTo);
+    go->addAction(m_bookmark);
+    go->addSeparator();
     go->addAction(m_prevPage);
     go->addAction(m_nextPage);
     go->addAction(m_firstPage);
@@ -333,16 +377,20 @@ void MainWindow::createToolBar()
     tb->addSeparator();
     tb->addAction(m_sidebar);
     tb->addSeparator();
+    tb->addAction(m_goBack);
+    tb->addAction(m_goForward);
+    tb->addSeparator();
 
     m_pageEdit = new QLineEdit(tb);
     m_pageEdit->setFixedWidth(52);
     m_pageEdit->setAlignment(Qt::AlignRight);
-    m_pageEdit->setValidator(new QIntValidator(1, 999999, m_pageEdit));
     m_pageEdit->setToolTip(tr("Current page (Ctrl+G)"));
     connect(m_pageEdit, &QLineEdit::returnPressed, this, [this] {
         if (auto* t = currentTab()) {
-            t->view()->goToPage(m_pageEdit->text().toInt() - 1);
+            const int page = t->document()->pageForLabel(m_pageEdit->text());
+            if (page >= 0) t->view()->jumpToPage(page);
             t->view()->setFocus();
+            updatePageWidgets();
         }
     });
     tb->addWidget(m_pageEdit);
@@ -482,6 +530,9 @@ bool MainWindow::openFile(const QString& path, const Settings::FileState& state)
     connect(v, &DocumentView::zoomChanged, this, [this, tab] {
         if (tab == currentTab()) updateZoomWidgets();
     });
+    connect(v, &DocumentView::historyChanged, this, [this, tab] {
+        if (tab == currentTab()) updateActions();
+    });
     connect(tab->document(), &Document::pageSizesChanged, this, [this, tab] {
         if (tab == currentTab()) updatePageWidgets();
     });
@@ -554,12 +605,16 @@ void MainWindow::updateActions()
     const bool pdf = has && t->document()->isPdf();
     for (QAction* a : {m_saveAs, m_closeTabAct, m_copy, m_selectAll, m_find, m_findNext, m_findPrev, m_zoomIn,
                        m_zoomOut, m_zoomReset, m_fitWidth, m_fitPage, m_rotateCw, m_rotateCcw, m_presentStart,
-                       m_presentCurrent, m_goTo, m_nextPage, m_prevPage, m_firstPage, m_lastPage, m_sidebar})
+                       m_presentCurrent, m_goTo, m_nextPage, m_prevPage, m_firstPage, m_lastPage, m_sidebar,
+                       m_twoPage, m_bookmark, m_rehearse})
         a->setEnabled(has);
-    m_save->setEnabled(pdf && t->isModified());
+    m_save->setEnabled(pdf && t->hasUnsavedWork());
     m_saveAs->setEnabled(pdf);
     m_undo->setEnabled(pdf && t->document()->canUndo());
     m_redo->setEnabled(pdf && t->document()->canRedo());
+    m_goBack->setEnabled(has && t->view()->canGoBack());
+    m_goForward->setEnabled(has && t->view()->canGoForward());
+    m_exportAnnots->setEnabled(pdf);
     m_deleteAnnot->setEnabled(pdf);
     m_reopenAct->setEnabled(!m_closed.isEmpty());
     for (QAction* a : m_toolGroup->actions()) {
@@ -586,13 +641,20 @@ void MainWindow::updatePageWidgets()
         m_pageCount->clear();
         return;
     }
-    if (!m_pageEdit->hasFocus()) m_pageEdit->setText(QString::number(t->view()->currentPage() + 1));
-    m_pageCount->setText(tr("of %1").arg(t->document()->pageCount()));
+    Document* doc = t->document();
+    const int page = t->view()->currentPage();
+    if (!m_pageEdit->hasFocus()) m_pageEdit->setText(doc->pageLabel(page));
+    // A printed number says little without the page's position in the file.
+    if (doc->pageLabel(page) == QString::number(page + 1))
+        m_pageCount->setText(tr("of %1").arg(doc->pageCount()));
+    else
+        m_pageCount->setText(tr("(%1 of %2)").arg(page + 1).arg(doc->pageCount()));
 }
 
 void MainWindow::updateZoomWidgets()
 {
     auto* t = currentTab();
+    if (t) m_twoPage->setChecked(t->view()->twoPage());
     if (!t || m_zoomBox->lineEdit()->hasFocus()) return;
     const auto mode = t->view()->zoomMode();
     if (mode == DocumentView::ZoomMode::FitWidth) m_zoomBox->setEditText(tr("Fit Width"));
@@ -672,6 +734,7 @@ void MainWindow::startPresentation(bool fromCurrent)
     auto* t = currentTab();
     if (!t) return;
     if (m_presentation) m_presentation->close();
+    if (m_presenter) m_presenter->close();
     QScreen* screen = nullptr;
     const QString wanted = Settings::presentationScreen();
     for (QScreen* s : QGuiApplication::screens())
@@ -687,6 +750,31 @@ void MainWindow::startPresentation(bool fromCurrent)
     w->showFullScreen();
     w->raise();
     w->activateWindow();
+
+    // The presenter needs a screen the audience doesn't see, preferably this window's.
+    QScreen* other = nullptr;
+    for (QScreen* s : QGuiApplication::screens())
+        if (s != screen && (!other || s == this->screen())) other = s;
+    if (other && Settings::presenterView()) openPresenter(t, start, w, other);
+}
+
+void MainWindow::openPresenter(DocumentTab* tab, int page, PresentationWindow* audience, QScreen* screen)
+{
+    auto* p = new PresenterWindow(tab->sharedDocument(), page, audience, screen);
+    m_presenter = p;
+    if (audience) {
+        connect(audience, &PresentationWindow::pageChanged, p, &PresenterWindow::showPage);
+        connect(audience, &PresentationWindow::finished, p, &QWidget::close);
+    } else {
+        QPointer<DocumentTab> t(tab);
+        connect(p, &PresenterWindow::finished, this, [t](int page) {
+            if (t) t->view()->goToPage(page);   // back to the tab at the rehearsed page
+        });
+    }
+    if (screen) p->showFullScreen();   // on Wayland, full screen is how a window picks its output
+    else p->show();
+    p->raise();
+    p->activateWindow();
 }
 
 void MainWindow::toggleFullScreen()
@@ -744,25 +832,51 @@ void MainWindow::restoreSession()
 
 void MainWindow::saveSession()
 {
+    if (!g_saveSessions) return;
+    const auto* active = qobject_cast<MainWindow*>(QApplication::activeWindow());
     QVector<Settings::SessionEntry> entries;
-    for (int i = 0; i < m_tabs->count(); ++i) entries.append({tabAt(i)->path(), tabAt(i)->state()});
-    Settings::setSession(entries, m_tabs->currentIndex());
+    int current = 0;
+    for (MainWindow* w : std::as_const(g_windows)) {
+        if (!w->isVisible()) continue;   // closed, waiting for deletion
+        for (int i = 0; i < w->m_tabs->count(); ++i) {
+            if (i == w->m_tabs->currentIndex() && (!active || w == active)) current = int(entries.size());
+            entries.append({w->tabAt(i)->path(), w->tabAt(i)->state()});
+        }
+    }
+    Settings::setSession(entries, current);
+}
+
+void MainWindow::setSessionSavingEnabled(bool on) { g_saveSessions = on; }
+
+bool MainWindow::maybeSaveTabs()
+{
+    const int current = m_tabs->currentIndex();
+    for (int i = 0; i < m_tabs->count(); ++i) {
+        if (!tabAt(i)->hasUnsavedWork()) continue;
+        m_tabs->setCurrentIndex(i);   // show the document the prompt is about
+        if (!tabAt(i)->maybeSave()) return false;
+    }
+    m_tabs->setCurrentIndex(current);
+    return true;
 }
 
 void MainWindow::closeEvent(QCloseEvent* e)
 {
-    for (int i = 0; i < m_tabs->count(); ++i) {
-        m_tabs->setCurrentIndex(i);
-        if (!tabAt(i)->maybeSave()) {
-            e->ignore();
-            return;
-        }
+    if (!g_quitting && !maybeSaveTabs()) {
+        e->ignore();
+        return;
     }
     for (int i = 0; i < m_tabs->count(); ++i) tabAt(i)->saveState();
-    saveSession();
+    // Without Quit, the last window writes the session. A window closed
+    // earlier is gone for good, so its tabs don't belong in it.
+    const bool lastWindow = std::none_of(g_windows.cbegin(), g_windows.cend(), [this](MainWindow* w) {
+        return w != this && w->isVisible();
+    });
+    if (!g_quitting && lastWindow) saveSession();
     if (isFullScreen()) showNormal();
     Settings::setWindowGeometry(saveGeometry(), saveState());
     if (m_presentation) m_presentation->close();
+    if (m_presenter) m_presenter->close();
     e->accept();
 }
 

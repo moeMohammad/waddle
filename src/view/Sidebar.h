@@ -6,8 +6,10 @@
 #include <atomic>
 #include <memory>
 
+class AnnotationPane;
 class Document;
 class QListView;
+class QListWidget;
 class QTreeView;
 class QStandardItemModel;
 
@@ -41,10 +43,14 @@ public:
     void setCurrentPage(int page);
     void setDarkMode(bool on);
     void reloadOutline();
+    void reloadBookmarks();
 
 signals:
     void pageActivated(int page);
     void locationActivated(int page, QPointF pos);
+    void annotationActivated(int page, int index);
+    void annotationDeleteRequested(int page, int index);
+    void exportAnnotationsRequested();
 
 private:
     std::shared_ptr<Document> m_doc;
@@ -52,5 +58,7 @@ private:
     ThumbnailModel* m_thumbModel;
     QTreeView* m_outline;
     QStandardItemModel* m_outlineModel;
+    QListWidget* m_bookmarks;
+    AnnotationPane* m_annotations = nullptr;
     bool m_updatingSelection = false;
 };

@@ -6,6 +6,8 @@
 #include <QFileInfo>
 #include <QSettings>
 
+#include <algorithm>
+
 namespace Settings {
 
 namespace {
@@ -24,6 +26,7 @@ void writeState(QSettings& s, const FileState& st)
     s.setValue("zoom", st.zoom);
     s.setValue("rotation", st.rotation);
     s.setValue("sidebar", st.sidebarVisible);
+    s.setValue("twoPage", st.twoPage);
 }
 
 FileState readState(QSettings& s)
@@ -35,6 +38,7 @@ FileState readState(QSettings& s)
     st.zoom = s.value("zoom", 1.0).toDouble();
     st.rotation = s.value("rotation", 0).toInt();
     st.sidebarVisible = s.value("sidebar", true).toBool();
+    st.twoPage = s.value("twoPage", false).toBool();
     return st;
 }
 }
@@ -51,6 +55,32 @@ void setFileState(const QString& path, const FileState& st)
     QSettings s;
     s.beginGroup(fileKey(path));
     writeState(s, st);
+}
+
+QVector<int> bookmarks(const QString& path)
+{
+    QSettings s;
+    s.beginGroup(fileKey(path));
+    QVector<int> pages;
+    for (const QVariant& v : s.value("bookmarks").toList()) pages.append(v.toInt());
+    return pages;
+}
+
+void setBookmarks(const QString& path, const QVector<int>& pages)
+{
+    QSettings s;
+    s.beginGroup(fileKey(path));
+    QVariantList list;
+    for (int page : pages) list.append(page);
+    s.setValue("bookmarks", list);
+}
+
+QVector<int> toggledBookmark(QVector<int> pages, int page)
+{
+    if (pages.removeAll(page) > 0) return pages;
+    pages.append(page);
+    std::sort(pages.begin(), pages.end());
+    return pages;
 }
 
 QStringList recentFiles()
@@ -111,6 +141,14 @@ void setOpenInNewWindow(bool on) { QSettings().setValue("openInNewWindow", on); 
 
 QString presentationScreen() { return QSettings().value("presentationScreen").toString(); }
 void setPresentationScreen(const QString& name) { QSettings().setValue("presentationScreen", name); }
+
+bool presenterView() { return QSettings().value("presenterView", true).toBool(); }
+void setPresenterView(bool on) { QSettings().setValue("presenterView", on); }
+
+bool searchMatchCase() { return QSettings().value("searchMatchCase", false).toBool(); }
+void setSearchMatchCase(bool on) { QSettings().setValue("searchMatchCase", on); }
+bool searchWholeWord() { return QSettings().value("searchWholeWord", false).toBool(); }
+void setSearchWholeWord(bool on) { QSettings().setValue("searchWholeWord", on); }
 
 bool darkMode() { return QSettings().value("darkMode", false).toBool(); }
 void setDarkMode(bool on) { QSettings().setValue("darkMode", on); }

@@ -2,8 +2,10 @@
 
 #include "view/DocumentView.h"
 
+#include <QColorDialog>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QInputDialog>
 #include <QKeyEvent>
 #include <QMessageBox>
 #include <QPainter>
@@ -142,6 +144,7 @@ void AnnotationController::endTextBox()
     ed->show();
     ed->setFocus();
     emit changed();
+    emit textBoxEditingChanged();
 }
 
 void AnnotationController::positionEditor()
@@ -171,6 +174,7 @@ void AnnotationController::commitTextBox()
     }
     m_view->setFocus();
     emit changed();
+    emit textBoxEditingChanged();
 }
 
 void AnnotationController::cancelTextBox()
@@ -183,6 +187,7 @@ void AnnotationController::cancelTextBox()
     ed->deleteLater();
     m_view->setFocus();
     emit changed();
+    emit textBoxEditingChanged();
 }
 
 bool AnnotationController::eventFilter(QObject* watched, QEvent* event)
@@ -302,6 +307,40 @@ void AnnotationController::deleteSelected()
     const int page = m_selPage, index = m_selIndex;
     clearSelection();
     if (!m_doc->deleteAnnot(page, index)) reportFailure(m_view, m_doc.get());
+}
+
+void AnnotationController::changeSelectedColor()
+{
+    if (!hasSelection()) return;
+    const int page = m_selPage, index = m_selIndex;
+    const QColor c = QColorDialog::getColor(m_selInfo.color, m_view, tr("Annotation Color"));
+    if (!c.isValid()) return;
+    if (!m_doc->setAnnotColor(page, index, c)) reportFailure(m_view, m_doc.get());
+    selectAnnotation(page, index);   // refresh bounds and values
+}
+
+void AnnotationController::changeSelectedLineWidth()
+{
+    if (!hasSelection()) return;
+    const int page = m_selPage, index = m_selIndex;
+    bool ok = false;
+    const double w = QInputDialog::getDouble(m_view, tr("Line Width"), tr("Width in points:"), m_selInfo.lineWidth,
+                                             0.25, 48, 2, &ok);
+    if (!ok) return;
+    if (!m_doc->setAnnotLineWidth(page, index, float(w))) reportFailure(m_view, m_doc.get());
+    selectAnnotation(page, index);
+}
+
+void AnnotationController::changeSelectedFontSize()
+{
+    if (!hasSelection()) return;
+    const int page = m_selPage, index = m_selIndex;
+    bool ok = false;
+    const double s = QInputDialog::getDouble(m_view, tr("Font Size"), tr("Size in points:"), m_selInfo.fontSize,
+                                             4, 96, 1, &ok);
+    if (!ok) return;
+    if (!m_doc->setAnnotFontSize(page, index, float(s))) reportFailure(m_view, m_doc.get());
+    selectAnnotation(page, index);
 }
 
 void AnnotationController::beginMove(QPointF pt)

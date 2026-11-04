@@ -9,10 +9,18 @@ final class AnnotationEditor {
 
     weak var pdfView: PDFView?
     let undoManager: UndoManager?
+    /// Called after every change, for the annotation list.
+    var onChange: (() -> Void)?
 
     init(pdfView: PDFView?, undoManager: UndoManager?) {
         self.pdfView = pdfView
         self.undoManager = undoManager
+    }
+
+    /// Redraws the page and tells the annotation list.
+    func refresh(_ page: PDFPage) {
+        pdfView?.annotationsChanged(on: page)
+        onChange?()
     }
 
     func add(_ a: PDFAnnotation, to page: PDFPage, name: String) {
@@ -24,6 +32,7 @@ final class AnnotationEditor {
         let item: Removed = ([a], page)
         undoManager?.registerUndo(withTarget: self) { $0.detachAll([item], name: name) }
         undoManager?.setActionName(name)
+        onChange?()
     }
 
     func remove(_ a: PDFAnnotation, from page: PDFPage, name: String) {
@@ -40,7 +49,7 @@ final class AnnotationEditor {
             removed.append(popup)
         }
         page.removeAnnotation(a)
-        pdfView?.annotationsChanged(on: page)
+        refresh(page)
         return (removed, page)
     }
 
@@ -53,7 +62,7 @@ final class AnnotationEditor {
     private func attachAll(_ items: [Removed], name: String) {
         for (annots, page) in items {
             for a in annots where !page.annotations.contains(where: { $0 === a }) { page.addAnnotation(a) }
-            pdfView?.annotationsChanged(on: page)
+            refresh(page)
         }
         undoManager?.registerUndo(withTarget: self) { $0.detachAll(items, name: name) }
         undoManager?.setActionName(name)
@@ -63,7 +72,7 @@ final class AnnotationEditor {
         if !alreadyDetached {
             for (annots, page) in items {
                 for a in annots.reversed() { page.removeAnnotation(a) }      // popups first
-                pdfView?.annotationsChanged(on: page)
+                refresh(page)
             }
         }
         registerRemoved(items, name: name)
@@ -72,7 +81,7 @@ final class AnnotationEditor {
     func setBounds(_ a: PDFAnnotation, _ new: NSRect, from old: NSRect, on page: PDFPage) {
         a.bounds = new
         Self.refreshAfterMove(a)
-        pdfView?.annotationsChanged(on: page)
+        refresh(page)
         undoManager?.registerUndo(withTarget: self) { $0.setBounds(a, old, from: new, on: page) }
         undoManager?.setActionName("Move")
     }
@@ -93,9 +102,35 @@ final class AnnotationEditor {
     func setContents(_ a: PDFAnnotation, _ text: String, on page: PDFPage, name: String = "Edit Note") {
         let old = a.contents ?? ""
         a.contents = text
-        pdfView?.annotationsChanged(on: page)
+        refresh(page)
         undoManager?.registerUndo(withTarget: self) { $0.setContents(a, old, on: page, name: name) }
         undoManager?.setActionName(name)
+    }
+
+    func setColor(_ a: PDFAnnotation, _ color: NSColor, on page: PDFPage) {
+        let old = AnnotationFactory.color(of: a)
+        AnnotationFactory.setColor(color, on: a)
+        if AnnotationFactory.subtype(a) == "Ink" { Self.refreshAfterMove(a) }
+        refresh(page)
+        undoManager?.registerUndo(withTarget: self) { $0.setColor(a, old, on: page) }
+        undoManager?.setActionName("Change Colour")
+    }
+
+    func setLineWidth(_ a: PDFAnnotation, _ width: CGFloat, on page: PDFPage) {
+        let old = AnnotationFactory.lineWidth(of: a)
+        AnnotationFactory.setLineWidth(width, on: a)
+        Self.refreshAfterMove(a)
+        refresh(page)
+        undoManager?.registerUndo(withTarget: self) { $0.setLineWidth(a, old, on: page) }
+        undoManager?.setActionName("Change Line Width")
+    }
+
+    func setFontSize(_ a: PDFAnnotation, _ size: CGFloat, on page: PDFPage) {
+        let old = AnnotationFactory.fontSize(of: a)
+        AnnotationFactory.setFontSize(size, on: a)
+        refresh(page)
+        undoManager?.registerUndo(withTarget: self) { $0.setFontSize(a, old, on: page) }
+        undoManager?.setActionName("Change Font Size")
     }
 
     /// Changes made outside undo (live previews, throwaway notes).

@@ -21,7 +21,7 @@ public:
     explicit SearchController(std::shared_ptr<Document> doc, QObject* parent = nullptr);
     ~SearchController() override;
 
-    void start(const QString& needle, int fromPage);
+    void start(const QString& needle, int fromPage, SearchOptions options = {});
     void cancel();
     void clear();
 
@@ -29,6 +29,7 @@ public:
     void previous();
 
     QString needle() const { return m_needle; }
+    SearchOptions options() const { return m_options; }
     int count() const { return m_matches.size(); }
     int currentIndex() const { return m_current; }
     bool isRunning() const { return m_running; }
@@ -49,6 +50,7 @@ private:
     std::shared_ptr<std::atomic<bool>> m_cancel;
     quint64 m_run = 0;
     QString m_needle;
+    SearchOptions m_options;
     int m_fromPage = 0;
     bool m_running = false;
     QVector<Match> m_matches;

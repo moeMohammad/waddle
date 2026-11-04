@@ -1,5 +1,6 @@
 #include "SearchBar.h"
 
+#include "app/Settings.h"
 #include "tools/SearchController.h"
 
 #include <QGuiApplication>
@@ -27,6 +28,16 @@ SearchBar::SearchBar(QWidget* parent) : QWidget(parent)
     auto* nextButton = new QToolButton(this);
     nextButton->setIcon(QIcon::fromTheme("go-down"));
     nextButton->setToolTip(tr("Next match (F3)"));
+    m_matchCase = new QToolButton(this);
+    m_matchCase->setText(QStringLiteral("Aa"));
+    m_matchCase->setToolTip(tr("Match case"));
+    m_matchCase->setCheckable(true);
+    m_matchCase->setChecked(Settings::searchMatchCase());
+    m_wholeWord = new QToolButton(this);
+    m_wholeWord->setText(tr("Word"));
+    m_wholeWord->setToolTip(tr("Whole words only"));
+    m_wholeWord->setCheckable(true);
+    m_wholeWord->setChecked(Settings::searchWholeWord());
     auto* closeButton = new QToolButton(this);
     closeButton->setIcon(QIcon::fromTheme("window-close"));
     closeButton->setToolTip(tr("Close (Esc)"));
@@ -35,6 +46,8 @@ SearchBar::SearchBar(QWidget* parent) : QWidget(parent)
     layout->addWidget(m_edit);
     layout->addWidget(prevButton);
     layout->addWidget(nextButton);
+    layout->addWidget(m_matchCase);
+    layout->addWidget(m_wholeWord);
     layout->addWidget(m_label);
     layout->addStretch();
     layout->addWidget(closeButton);
@@ -52,6 +65,14 @@ SearchBar::SearchBar(QWidget* parent) : QWidget(parent)
         } else {
             next();
         }
+    });
+    connect(m_matchCase, &QToolButton::toggled, this, [this](bool on) {
+        Settings::setSearchMatchCase(on);
+        if (!m_edit->text().isEmpty()) startSearch();
+    });
+    connect(m_wholeWord, &QToolButton::toggled, this, [this](bool on) {
+        Settings::setSearchWholeWord(on);
+        if (!m_edit->text().isEmpty()) startSearch();
     });
     connect(prevButton, &QToolButton::clicked, this, &SearchBar::previous);
     connect(nextButton, &QToolButton::clicked, this, &SearchBar::next);
@@ -79,7 +100,10 @@ void SearchBar::activate()
 void SearchBar::startSearch()
 {
     if (!m_controller) return;
-    m_controller->start(m_edit->text(), m_currentPage ? m_currentPage() : 0);
+    SearchOptions options;
+    options.matchCase = m_matchCase->isChecked();
+    options.wholeWord = m_wholeWord->isChecked();
+    m_controller->start(m_edit->text(), m_currentPage ? m_currentPage() : 0, options);
 }
 
 void SearchBar::next()

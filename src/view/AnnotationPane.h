@@ -1,0 +1,45 @@
+#pragma once
+
+#include <QVector>
+#include <QWidget>
+
+#include <atomic>
+#include <memory>
+
+class Document;
+class QListWidget;
+class QListWidgetItem;
+class QTimer;
+struct AnnotInfo;
+
+// The sidebar's list of every annotation in a document. Listing means loading
+// every page, so it happens on a worker thread, and only while the list is visible.
+class AnnotationPane : public QWidget {
+    Q_OBJECT
+public:
+    explicit AnnotationPane(std::shared_ptr<Document> doc, QWidget* parent = nullptr);
+    ~AnnotationPane() override;
+
+signals:
+    void activated(int page, int index);
+    void deleteRequested(int page, int index);
+    void exportRequested();
+
+protected:
+    void showEvent(QShowEvent* e) override;
+
+private:
+    void scheduleRefresh();
+    void refresh();
+    void cancel();
+    void addPage(quint64 run, int page, const QVector<AnnotInfo>& annots);
+    void finished(quint64 run);
+    void showContextMenu(const QPoint& pos);
+
+    std::shared_ptr<Document> m_doc;
+    QListWidget* m_list;
+    QTimer* m_timer;
+    std::shared_ptr<std::atomic<bool>> m_cancel;
+    quint64 m_run = 0;
+    bool m_stale = true;
+};

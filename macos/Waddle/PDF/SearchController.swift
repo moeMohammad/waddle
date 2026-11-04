@@ -36,6 +36,55 @@ final class SearchController: NSObject, NSSearchFieldDelegate, PDFDocumentDelega
         field.action = #selector(fieldChanged(_:))
         field.sendsSearchStringImmediately = false
         field.sendsWholeSearchString = false
+        updateFieldMenu()
+    }
+
+    // MARK: Options
+
+    var matchCase: Bool {
+        get { Preferences.searchMatchCase }
+        set { Preferences.searchMatchCase = newValue; optionsChanged() }
+    }
+
+    var wholeWord: Bool {
+        get { Preferences.searchWholeWord }
+        set { Preferences.searchWholeWord = newValue; optionsChanged() }
+    }
+
+    private func optionsChanged() {
+        updateFieldMenu()
+        if !query.isEmpty { search(query) }
+    }
+
+    /// The menu behind the magnifying glass in the search field.
+    private func updateFieldMenu() {
+        let menu = NSMenu()
+        let items: [(String, Selector, Bool)] = [("Match Case", #selector(toggleMatchCase(_:)), matchCase),
+                                                 ("Whole Words", #selector(toggleWholeWord(_:)), wholeWord)]
+        for (title, action, on) in items {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.state = on ? .on : .off
+            menu.addItem(item)
+        }
+        (field.cell as? NSSearchFieldCell)?.searchMenuTemplate = menu
+    }
+
+    @objc func toggleMatchCase(_ sender: Any?) { matchCase.toggle() }
+    @objc func toggleWholeWord(_ sender: Any?) { wholeWord.toggle() }
+
+    /// Whether the characters on either side of a match are not part of a word.
+    static func isWholeWord(_ sel: PDFSelection) -> Bool {
+        guard let text = sel.string, let before = sel.copy() as? PDFSelection,
+              let after = sel.copy() as? PDFSelection else { return true }
+        before.extend(atStart: 1)
+        after.extend(atEnd: 1)
+        // Extending past the end of a line reaches into the next one, which isn't the same word.
+        let lines = sel.selectionsByLine().count
+        let leading = before.selectionsByLine().count > lines ? nil : before.string?.dropLast(text.count).last
+        let trailing = after.selectionsByLine().count > lines ? nil : after.string?.dropFirst(text.count).first
+        let inWord: (Character?) -> Bool = { $0.map { $0.isLetter || $0.isNumber } ?? false }
+        return !inWord(leading) && !inWord(trailing)
     }
 
     /// "Match 3 of 47", "No matches", or "" when not searching.
@@ -86,7 +135,9 @@ final class SearchController: NSObject, NSSearchFieldDelegate, PDFDocumentDelega
         guard !text.isEmpty else { searching = false; onStatusChanged?(); return }
         searching = true
         pdf.delegate = self
-        pdf.beginFindString(text, withOptions: [.caseInsensitive, .diacriticInsensitive])
+        var options: NSString.CompareOptions = [.diacriticInsensitive]
+        if !matchCase { options.insert(.caseInsensitive) }
+        pdf.beginFindString(text, withOptions: options)
         onStatusChanged?()
     }
 
@@ -118,6 +169,7 @@ final class SearchController: NSObject, NSSearchFieldDelegate, PDFDocumentDelega
 
     private func add(_ sel: PDFSelection) {
         guard searching else { return }
+        if wholeWord, !Self.isWholeWord(sel) { return }
         sel.color = NSColor.systemYellow.withAlphaComponent(0.45)
         matches.append(sel)
         if current < 0 { select(0) }

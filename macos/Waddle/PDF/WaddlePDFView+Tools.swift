@@ -63,6 +63,103 @@ extension WaddlePDFView {
         }
     }
 
+    // MARK: Changing an existing annotation
+
+    private static let swatches = [("Yellow", "#FFD84D"), ("Green", "#5CC46B"), ("Blue", "#4D9DE0"),
+                                   ("Pink", "#F06FA4"), ("Red", "#E5484D"), ("Black", "#000000")]
+
+    func annotationMenu(for a: PDFAnnotation) -> NSMenu {
+        let menu = NSMenu()
+        let subtype = AnnotationFactory.subtype(a)
+        if subtype == "Text" || subtype == "FreeText" {
+            menu.addItem(action("Edit Text…", #selector(editSelectedAnnotation(_:))))
+        }
+        let colours = NSMenu()
+        for (name, hex) in Self.swatches {
+            let item = action(name, #selector(setSelectedColor(_:)), value: hex)
+            item.image = swatch(hex)
+            colours.addItem(item)
+        }
+        addSubmenu("Colour", colours, to: menu)
+        if subtype == "Ink" {
+            let widths = NSMenu()
+            for w in [1.0, 2.0, 3.0, 4.0, 6.0, 8.0] {
+                let item = action("\(w.formatted()) pt", #selector(setSelectedLineWidth(_:)), value: w)
+                item.state = abs(AnnotationFactory.lineWidth(of: a) - w) < 0.01 ? .on : .off
+                widths.addItem(item)
+            }
+            addSubmenu("Line Width", widths, to: menu)
+        }
+        if subtype == "FreeText" {
+            let sizes = NSMenu()
+            for s in [9.0, 10.0, 12.0, 14.0, 18.0, 24.0, 36.0] {
+                let item = action("\(s.formatted()) pt", #selector(setSelectedFontSize(_:)), value: s)
+                item.state = abs(AnnotationFactory.fontSize(of: a) - s) < 0.01 ? .on : .off
+                sizes.addItem(item)
+            }
+            addSubmenu("Font Size", sizes, to: menu)
+        }
+        menu.addItem(.separator())
+        menu.addItem(action("Delete Annotation", #selector(deleteFromMenu(_:))))
+        return menu
+    }
+
+    private func action(_ title: String, _ selector: Selector, value: Any? = nil) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: selector, keyEquivalent: "")
+        item.target = self
+        item.representedObject = value
+        return item
+    }
+
+    private func addSubmenu(_ title: String, _ submenu: NSMenu, to menu: NSMenu) {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.submenu = submenu
+        menu.addItem(item)
+    }
+
+    private func swatch(_ hex: String) -> NSImage {
+        NSImage(size: NSSize(width: 12, height: 12), flipped: false) { r in
+            (NSColor(hex: hex) ?? .black).setFill()
+            NSBezierPath(ovalIn: r.insetBy(dx: 1, dy: 1)).fill()
+            return true
+        }
+    }
+
+    @objc func editSelectedAnnotation(_ sender: Any?) {
+        guard let s = selected else { return }
+        if AnnotationFactory.subtype(s.annotation) == "FreeText" {
+            editTextBox(s.annotation, on: s.page)
+        } else {
+            noteEditor.show(s.annotation, on: s.page, isNew: false)
+        }
+    }
+
+    @objc func setSelectedColor(_ sender: NSMenuItem) {
+        guard let s = selected, let hex = sender.representedObject as? String,
+              let color = NSColor(hex: hex) else { return }
+        editor.setColor(s.annotation, color, on: s.page)
+        onSelectionChanged?()
+    }
+
+    @objc func setSelectedLineWidth(_ sender: NSMenuItem) {
+        guard let s = selected, let width = sender.representedObject as? Double else { return }
+        editor.setLineWidth(s.annotation, CGFloat(width), on: s.page)
+    }
+
+    @objc func setSelectedFontSize(_ sender: NSMenuItem) {
+        guard let s = selected, let size = sender.representedObject as? Double else { return }
+        editor.setFontSize(s.annotation, CGFloat(size), on: s.page)
+    }
+
+    @objc func deleteFromMenu(_ sender: Any?) { deleteSelectedAnnotation() }
+
+    /// Scrolls to an annotation from the list and selects it.
+    func reveal(_ a: PDFAnnotation, on page: PDFPage) {
+        tool = .select
+        go(to: a.bounds, on: page)
+        selected = (a, page)
+    }
+
     // MARK: Highlight, underline, strike-out
 
     func commitMarkup() {

@@ -62,6 +62,7 @@ int main(int argc, char** argv)
 
     if (!independent && SingleInstance::forwardToRunningInstance(files)) return 0;
 
+    MainWindow::setSessionSavingEnabled(!independent);
     MuContext::init();
     RenderQueue::instance();   // create on the UI thread
     Settings::loadToolOptions();

@@ -4,7 +4,7 @@ import PDFKit
 /// PDFView with Waddle's tools. Mouse input goes to PDFKit (text selection, links) unless the
 /// current tool needs it. The tool handlers live in WaddlePDFView+Tools.swift.
 final class WaddlePDFView: PDFView {
-    enum ZoomMode { case fitWidth, fitPage, actualSize, custom }
+    enum ZoomMode: String { case fitWidth, fitPage, actualSize, custom }
 
     var tool: ToolMode = .select {
         didSet {
@@ -18,13 +18,19 @@ final class WaddlePDFView: PDFView {
         }
     }
     var onToolChanged: (() -> Void)?
+    /// An annotation was added, changed or removed.
+    var onAnnotationsChanged: (() -> Void)?
+    /// The selected annotation changed.
+    var onSelectionChanged: (() -> Void)?
 
     var commentingAllowed: Bool { document?.allowsCommenting ?? false }
 
     /// The document's undo manager; set by the reader before the document is shown.
     var undoManagerForEdits: UndoManager? {
         didSet {
+            guard undoManagerForEdits !== oldValue else { return }           // a reload keeps it
             editor = AnnotationEditor(pdfView: self, undoManager: undoManagerForEdits)
+            editor.onChange = { [weak self] in self?.onAnnotationsChanged?() }
             for name in [NSNotification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
                 NotificationCenter.default.addObserver(self, selector: #selector(undoChanged(_:)),
                                                        name: name, object: undoManagerForEdits)
@@ -38,7 +44,12 @@ final class WaddlePDFView: PDFView {
     var textBoxEditor: TextBoxEditor?
 
     // Tool state (used by the extension).
-    var selected: (annotation: PDFAnnotation, page: PDFPage)? { didSet { refreshOverlay() } }
+    var selected: (annotation: PDFAnnotation, page: PDFPage)? {
+        didSet {
+            refreshOverlay()
+            onSelectionChanged?()
+        }
+    }
     var drag: (start: NSPoint, original: NSRect, moved: Bool)?
     var stroke: (page: PDFPage, points: [NSPoint], pressures: [CGFloat])?
     var band: (page: PDFPage, start: NSPoint)?
@@ -127,6 +138,7 @@ final class WaddlePDFView: PDFView {
             guard let page = currentPage else { break }
             var r = page.bounds(for: displayBox).size
             if page.rotation % 180 != 0 { r = NSSize(width: r.height, height: r.width) }
+            if twoUp { r.width *= 2 }
             let s = bounds.size
             guard r.width > 0, r.height > 0 else { break }
             scaleFactor = min(s.width / r.width, s.height / r.height) * 0.97
@@ -169,7 +181,7 @@ final class WaddlePDFView: PDFView {
 
     // MARK: Dark pages
 
-    var darkPages = false { didSet { applyDarkPages() } }
+    var darkPages = Preferences.darkPages { didSet { applyDarkPages() } }
 
     private func applyDarkPages() {
         guard let pages = documentView else { return }
@@ -181,6 +193,21 @@ final class WaddlePDFView: PDFView {
             pages.contentFilters = []
         }
     }
+
+    // MARK: Two pages
+
+    var twoUp = false {
+        didSet {
+            guard twoUp != oldValue else { return }
+            let page = currentPage
+            displayMode = twoUp ? .twoUpContinuous : .singlePageContinuous
+            applyZoom()
+            if let page { go(to: page) }
+        }
+    }
+
+    /// Re-applies a fit mode after the page size changed.
+    func refreshZoom() { applyZoom() }
 
     // MARK: Keys
 
@@ -296,7 +323,16 @@ final class WaddlePDFView: PDFView {
         }
     }
 
-    /// Commits a text box being edited (before tool changes, saves, scrolling).
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let p = convert(event.locationInWindow, from: nil)
+        guard tool == .select, commentingAllowed, let hit = editableAnnotation(at: p) else {
+            return super.menu(for: event)
+        }
+        selected = hit
+        return annotationMenu(for: hit.annotation)
+    }
+
+    /// Commits a text box being edited (before tool changes, saves, closing, scrolling).
     func endEditing() {
         textBoxEditor?.commit()
     }

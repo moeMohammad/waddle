@@ -31,6 +31,7 @@ public:
     void endTextBox();
     void commitTextBox();
     void cancelTextBox();
+    bool isEditingTextBox() const { return !m_editor.isNull(); }
 
     // Pen
     void beginStroke(int page, QPointF pt, double pressure);
@@ -60,9 +61,13 @@ public:
 public slots:
     void editSelectedNote();
     void deleteSelected();
+    void changeSelectedColor();
+    void changeSelectedLineWidth();
+    void changeSelectedFontSize();
 
 signals:
     void changed();
+    void textBoxEditingChanged();   // an overlay editor opened or closed
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;

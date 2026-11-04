@@ -13,6 +13,8 @@
 // placeholder while the sharp version renders.
 class PageCache {
 public:
+    static constexpr qint64 kFallbackBudget = 128ll << 20;
+
     static PageCache& instance();
 
     QImage get(const QString& key);
@@ -22,6 +24,7 @@ public:
     // Placeholder images keyed by RenderQueue::pageKey()
     QImage fallback(const QString& pageKey);
     void setFallback(const QString& pageKey, const QImage& img);
+    qint64 fallbackBytes();
 
     void removeDocument(quint64 docUid);
     void setBudget(qint64 bytes) { m_budget = bytes; }
@@ -34,6 +37,8 @@ private:
     QHash<QString, QImage> m_images;
     QList<QString> m_order;        // LRU: front = oldest
     QHash<QString, QImage> m_fallbacks;
+    QList<QString> m_fallbackOrder;   // LRU: front = oldest
+    qint64 m_fallbackBytes = 0;
     qint64 m_bytes = 0;
     qint64 m_budget = 300ll << 20;
 };

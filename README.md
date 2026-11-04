@@ -4,10 +4,11 @@ A Wayland-native PDF reader for Linux, built with C++20, Qt 6 and MuPDF.
 
 - **Tabs.** Opening a file from the file manager adds a tab to the running window.
 - **Sharp on every monitor**, including fractional scaling. Pages re-render when the window moves to another screen.
-- **Viewing.** Continuous scroll, fit width, fit page, zoom at the cursor (Ctrl+wheel or pinch), rotation, dark pages, thumbnails, outline and clickable links.
-- **Text.** Select, copy, and search with highlighted results.
-- **Annotations.** Highlight, underline, strike-out, sticky notes, text boxes, freehand pen with stylus pressure, and an eraser, with undo/redo. They are saved as standard PDF annotations, so other readers show them too.
-- **Presentation mode** on a monitor you choose, with clicker support and black/white screen.
+- **Viewing.** Continuous scroll, one or two pages side by side, fit width, fit page, zoom at the cursor (Ctrl+wheel or pinch), rotation, dark pages, thumbnails, outline, printed page numbers and clickable links. Links that aren't web or mail addresses ask first.
+- **Navigation.** Back and forward after following a link or jumping to a page, and bookmarks per file.
+- **Text.** Select, copy, and search with highlighted results, optionally matching case or whole words.
+- **Annotations.** Highlight, underline, strike-out, sticky notes, text boxes, freehand pen with stylus pressure, and an eraser, with undo/redo. Change the colour, line width or font size of existing ones from their context menu. A sidebar lists them all and exports them to Markdown. They are saved as standard PDF annotations, so other readers show them too.
+- **Presentation mode** on a monitor you choose, with clicker support and black/white screen. Presenter view on the other monitor shows the current and next slide, the time and your notes (the sticky notes on the page), and also works alone for rehearsing.
 - Also opens EPUB, XPS, CBZ and FB2 files, read-only.
 
 ## Install (per user, no root)
@@ -63,6 +64,9 @@ To build the `.rpm` (and the `.deb`, if an `ubuntu-build` distrobox exists), run
 | Fit width / fit page | `Ctrl+1` / `Ctrl+2` |
 | Rotate right / left | `Ctrl+R` / `Ctrl+Shift+R` |
 | Go to page | `Ctrl+G` |
+| Back / forward | `Alt+Left` / `Alt+Right` |
+| Two pages | `Ctrl+3` |
+| Toggle bookmark | `Ctrl+B` |
 | Dark pages | `Ctrl+D` |
 | Sidebar / full screen | `F4` / `F11` |
 | Present from start / current page | `F5` / `Shift+F5` |
@@ -76,7 +80,7 @@ In Select mode, click an annotation to select it. Drag it to move it, and press 
 
 ## macOS
 
-`macos/` holds a separate native Mac app (Swift, AppKit, PDFKit) with the same features, shortcuts and annotation format, so files annotated on one platform open correctly on the other. Build and install it on a Mac with Xcode, `xcodegen` and `librsvg` (`brew install xcodegen librsvg`):
+`macos/` holds a separate native Mac app (Swift, AppKit, PDFKit) with the same features and annotation format, and Mac shortcuts (⌘[ and ⌘] for back and forward, ⌘D for a bookmark, ⌘L and ⌘R to rotate, ⌘3 for two pages), so files annotated on one platform open correctly on the other. Build and install it on a Mac with Xcode, `xcodegen` and `librsvg` (`brew install xcodegen librsvg`):
 
 ```bash
 macos/scripts/install.sh

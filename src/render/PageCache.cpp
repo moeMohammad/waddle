@@ -53,13 +53,29 @@ QImage PageCache::fallback(const QString& pageKey)
 
 void PageCache::setFallback(const QString& pageKey, const QImage& img)
 {
-    std::lock_guard lk(m_mutex);
-    // Placeholders are small: keep at most ~1.5 MP so they don't eat the budget.
+    // Placeholders are small: keep at most ~1.5 MP each. Scaled outside the
+    // lock, because the UI thread needs it to paint.
+    QImage small = img;
     if (qint64(img.width()) * img.height() > 1500000)
-        m_fallbacks.insert(pageKey, img.scaled(img.size() * std::sqrt(1500000.0 / (qint64(img.width()) * img.height())),
-                                               Qt::KeepAspectRatio, Qt::SmoothTransformation));
-    else
-        m_fallbacks.insert(pageKey, img);
+        small = img.scaled(img.size() * std::sqrt(1500000.0 / (qint64(img.width()) * img.height())),
+                           Qt::KeepAspectRatio, Qt::SmoothTransformation);
+
+    std::lock_guard lk(m_mutex);
+    if (auto it = m_fallbacks.find(pageKey); it != m_fallbacks.end()) {
+        m_fallbackBytes -= it->sizeInBytes();
+        m_fallbackOrder.removeOne(pageKey);
+    }
+    m_fallbacks.insert(pageKey, small);
+    m_fallbackOrder.append(pageKey);
+    m_fallbackBytes += small.sizeInBytes();
+    while (m_fallbackBytes > kFallbackBudget && m_fallbackOrder.size() > 1)
+        m_fallbackBytes -= m_fallbacks.take(m_fallbackOrder.takeFirst()).sizeInBytes();
+}
+
+qint64 PageCache::fallbackBytes()
+{
+    std::lock_guard lk(m_mutex);
+    return m_fallbackBytes;
 }
 
 void PageCache::removeDocument(quint64 docUid)
@@ -75,6 +91,13 @@ void PageCache::removeDocument(quint64 docUid)
             ++it;
         }
     }
-    for (auto it = m_fallbacks.begin(); it != m_fallbacks.end();)
-        it = it.key().startsWith(prefix) ? m_fallbacks.erase(it) : std::next(it);
+    for (auto it = m_fallbacks.begin(); it != m_fallbacks.end();) {
+        if (it.key().startsWith(prefix)) {
+            m_fallbackBytes -= it->sizeInBytes();
+            m_fallbackOrder.removeOne(it.key());
+            it = m_fallbacks.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }

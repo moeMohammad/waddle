@@ -1,11 +1,15 @@
 #include "Sidebar.h"
 
+#include "AnnotationPane.h"
+#include "app/Settings.h"
 #include "mupdf/Document.h"
 #include "render/PageCache.h"
 #include "render/RenderQueue.h"
 
 #include <QHeaderView>
 #include <QListView>
+#include <QListWidget>
+#include <QMenu>
 #include <QPainter>
 #include <QPointer>
 #include <QStandardItemModel>
@@ -58,7 +62,7 @@ QVariant ThumbnailModel::data(const QModelIndex& index, int role) const
 {
     const int page = index.row();
     if (!index.isValid() || page >= m_doc->pageCount()) return {};
-    if (role == Qt::DisplayRole) return QString::number(page + 1);
+    if (role == Qt::DisplayRole) return m_doc->pageLabel(page);
     if (role == Qt::TextAlignmentRole) return Qt::AlignHCenter;
     if (role != Qt::DecorationRole) return {};
 
@@ -143,7 +147,37 @@ Sidebar::Sidebar(std::shared_ptr<Document> doc, QWidget* parent)
     m_outline->setUniformRowHeights(true);
     m_outline->setExpandsOnDoubleClick(false);
     addTab(m_outline, tr("Outline"));
+
+    m_bookmarks = new QListWidget(this);
+    m_bookmarks->setFrameShape(QFrame::NoFrame);
+    m_bookmarks->setContextMenuPolicy(Qt::CustomContextMenu);
+    addTab(m_bookmarks, tr("Bookmarks"));
+    connect(m_bookmarks, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+        const int page = item->data(Qt::UserRole).toInt();
+        if (page >= 0) emit pageActivated(page);
+    });
+    connect(m_bookmarks, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        QListWidgetItem* item = m_bookmarks->itemAt(pos);
+        if (!item || item->data(Qt::UserRole).toInt() < 0) return;
+        const int page = item->data(Qt::UserRole).toInt();
+        QMenu menu(this);
+        menu.addAction(tr("Remove Bookmark"), this, [this, page] {
+            const QString path = m_doc->path();
+            Settings::setBookmarks(path, Settings::toggledBookmark(Settings::bookmarks(path), page));
+            reloadBookmarks();
+        });
+        menu.exec(m_bookmarks->viewport()->mapToGlobal(pos));
+    });
+
+    if (m_doc->isPdf()) {
+        m_annotations = new AnnotationPane(m_doc, this);
+        addTab(m_annotations, tr("Annotations"));
+        connect(m_annotations, &AnnotationPane::activated, this, &Sidebar::annotationActivated);
+        connect(m_annotations, &AnnotationPane::deleteRequested, this, &Sidebar::annotationDeleteRequested);
+        connect(m_annotations, &AnnotationPane::exportRequested, this, &Sidebar::exportAnnotationsRequested);
+    }
     reloadOutline();
+    reloadBookmarks();
 
     connect(m_thumbs, &QListView::clicked, this, [this](const QModelIndex& i) {
         if (!m_updatingSelection) emit pageActivated(i.row());
@@ -162,6 +196,23 @@ Sidebar::Sidebar(std::shared_ptr<Document> doc, QWidget* parent)
     });
     connect(m_doc.get(), &Document::pageSizesChanged, m_thumbModel, &ThumbnailModel::reset);
     connect(m_doc.get(), &Document::reloaded, this, &Sidebar::reloadOutline);
+    connect(m_doc.get(), &Document::reloaded, this, &Sidebar::reloadBookmarks);
+}
+
+void Sidebar::reloadBookmarks()
+{
+    m_bookmarks->clear();
+    const QVector<int> pages = Settings::bookmarks(m_doc->path());
+    for (int page : pages) {
+        if (page >= m_doc->pageCount()) continue;
+        auto* item = new QListWidgetItem(tr("Page %1").arg(m_doc->pageLabel(page)), m_bookmarks);
+        item->setData(Qt::UserRole, page);
+    }
+    if (m_bookmarks->count() == 0) {
+        auto* item = new QListWidgetItem(tr("Press Ctrl+B to bookmark a page"), m_bookmarks);
+        item->setFlags(Qt::NoItemFlags);
+        item->setData(Qt::UserRole, -1);
+    }
 }
 
 void Sidebar::reloadOutline()
@@ -177,8 +228,8 @@ void Sidebar::reloadOutline()
     } else if (items.size() < 12) {
         m_outline->expandToDepth(0);
     }
-    // Show the outline first when the document has one.
-    setCurrentIndex(items.isEmpty() ? 0 : 1);
+    // Show the outline first when the document has one, unless another list is open.
+    if (currentIndex() <= 1) setCurrentIndex(items.isEmpty() ? 0 : 1);
 }
 
 void Sidebar::setCurrentPage(int page)

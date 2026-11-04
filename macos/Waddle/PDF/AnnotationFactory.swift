@@ -82,10 +82,47 @@ enum AnnotationFactory {
         return a
     }
 
-    static func defaultAppearance(color: NSColor) -> String {
+    static func defaultAppearance(color: NSColor, size: CGFloat = textFontSize) -> String {
         let c = color.usingColorSpace(.sRGB) ?? .black
         return String(format: "%.3f %.3f %.3f rg /Helv %g Tf",
-                      c.redComponent, c.greenComponent, c.blueComponent, textFontSize)
+                      c.redComponent, c.greenComponent, c.blueComponent, size)
+    }
+
+    // MARK: Editing existing annotations
+
+    static func color(of a: PDFAnnotation) -> NSColor {
+        subtype(a) == "FreeText" ? (a.fontColor ?? .black) : a.color
+    }
+
+    static func setColor(_ color: NSColor, on a: PDFAnnotation) {
+        switch subtype(a) {
+        case "FreeText":
+            a.fontColor = color
+            a.setValue(defaultAppearance(color: color, size: fontSize(of: a)) as NSString,
+                       forAnnotationKey: .defaultAppearance)
+        case "Highlight":
+            a.color = color.withAlphaComponent(0.5)
+        default:
+            a.color = color
+        }
+    }
+
+    static func fontSize(of a: PDFAnnotation) -> CGFloat { a.font?.pointSize ?? textFontSize }
+
+    static func setFontSize(_ size: CGFloat, on a: PDFAnnotation) {
+        let color = a.fontColor ?? .black
+        a.font = NSFont(name: textFontName, size: size) ?? .systemFont(ofSize: size)
+        a.fontColor = color
+        a.setValue(defaultAppearance(color: color, size: size) as NSString, forAnnotationKey: .defaultAppearance)
+    }
+
+    static func lineWidth(of a: PDFAnnotation) -> CGFloat { a.border?.lineWidth ?? 1 }
+
+    static func setLineWidth(_ width: CGFloat, on a: PDFAnnotation) {
+        let border = PDFBorder()
+        border.lineWidth = width
+        a.border = border
+        for path in a.paths ?? [] { path.lineWidth = width }
     }
 
     /// `points` are in page space. Ink paths are stored relative to the annotation's bounds origin.

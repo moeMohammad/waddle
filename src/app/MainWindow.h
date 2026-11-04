@@ -10,6 +10,7 @@
 
 class DocumentTab;
 class PresentationWindow;
+class PresenterWindow;
 class QAction;
 class QActionGroup;
 class QComboBox;
@@ -17,6 +18,7 @@ class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
 class QMenu;
+class QScreen;
 class QTabWidget;
 class QToolButton;
 
@@ -32,6 +34,10 @@ public:
     void activateWithToken(const QByteArray& token);
 
     static QList<MainWindow*> windows();
+    // Writes the tabs of all open windows as one session.
+    static void saveSession();
+    // Off for independent --new-window instances, which must not replace the main session.
+    static void setSessionSavingEnabled(bool on);
 
 protected:
     void closeEvent(QCloseEvent* e) override;
@@ -57,17 +63,19 @@ private:
     void chooseToolColor();
     void updateColorButton();
     void startPresentation(bool fromCurrent);
+    void openPresenter(DocumentTab* tab, int page, PresentationWindow* audience, QScreen* screen);
     void toggleFullScreen();
     void openDialog();
     void showAbout();
     void showPreferences();
-    void saveSession();
+    bool maybeSaveTabs();   // Save / Discard / Cancel for each unsaved tab; false = cancel
 
     QTabWidget* m_tabs;
     QHash<int, QAction*> m_toolActions;
     QActionGroup* m_toolGroup;
     QVector<QPair<QString, Settings::FileState>> m_closed;   // for "reopen closed tab"
     QPointer<PresentationWindow> m_presentation;
+    QPointer<PresenterWindow> m_presenter;
 
     // toolbar widgets
     QLineEdit* m_pageEdit;
@@ -84,5 +92,6 @@ private:
     QAction *m_dark, *m_sidebar, *m_fullScreen, *m_presentStart, *m_presentCurrent;
     QAction *m_goTo, *m_nextPage, *m_prevPage, *m_firstPage, *m_lastPage, *m_nextTab, *m_prevTab;
     QAction *m_preferences, *m_about;
+    QAction *m_goBack, *m_goForward, *m_twoPage, *m_bookmark, *m_exportAnnots, *m_rehearse;
     QMenu* m_recentMenu;
 };

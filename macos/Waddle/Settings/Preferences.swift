@@ -14,7 +14,36 @@ enum Preferences {
         static let penWidth = "penWidth"
         static let rememberLastPage = "rememberLastPage"
         static let lastPages = "lastPages"
-        static let lastPagesOrder = "lastPagesOrder"
+        static let fileStates = "fileStates"
+        static let fileStatesOrder = "fileStatesOrder"
+        static let bookmarks = "bookmarks"
+        static let darkPages = "darkPages"
+        static let searchMatchCase = "searchMatchCase"
+        static let searchWholeWord = "searchWholeWord"
+        static let presenterView = "presenterView"
+    }
+
+    /// How a file was last being read.
+    struct FileState: Equatable {
+        var page = 0
+        var zoomMode = WaddlePDFView.ZoomMode.fitWidth.rawValue
+        var scale = 1.0
+        var rotation = 0
+        var twoUp = false
+
+        init() {}
+
+        init(dictionary d: [String: Any]) {
+            page = d["page"] as? Int ?? 0
+            zoomMode = d["zoomMode"] as? String ?? zoomMode
+            scale = d["scale"] as? Double ?? 1
+            rotation = d["rotation"] as? Int ?? 0
+            twoUp = d["twoUp"] as? Bool ?? false
+        }
+
+        var dictionary: [String: Any] {
+            ["page": page, "zoomMode": zoomMode, "scale": scale, "rotation": rotation, "twoUp": twoUp]
+        }
     }
 
     static let maxRememberedFiles = 500
@@ -32,12 +61,29 @@ enum Preferences {
             Key.textColor: "#000000",
             Key.penWidth: 2.0,
             Key.rememberLastPage: true,
+            Key.presenterView: true,
         ])
     }
 
     static var openInTabs: Bool { defaults.bool(forKey: Key.openInTabs) }
     static var presentationScreen: String { defaults.string(forKey: Key.presentationScreen) ?? "" }
     static var rememberLastPage: Bool { defaults.bool(forKey: Key.rememberLastPage) }
+    static var presenterView: Bool { defaults.bool(forKey: Key.presenterView) }
+
+    static var darkPages: Bool {
+        get { defaults.bool(forKey: Key.darkPages) }
+        set { defaults.set(newValue, forKey: Key.darkPages) }
+    }
+
+    static var searchMatchCase: Bool {
+        get { defaults.bool(forKey: Key.searchMatchCase) }
+        set { defaults.set(newValue, forKey: Key.searchMatchCase) }
+    }
+
+    static var searchWholeWord: Bool {
+        get { defaults.bool(forKey: Key.searchWholeWord) }
+        set { defaults.set(newValue, forKey: Key.searchWholeWord) }
+    }
 
     static var penWidth: CGFloat {
         let w = defaults.double(forKey: Key.penWidth)
@@ -67,25 +113,47 @@ enum Preferences {
         defaults.set(color.hexString, forKey: key)
     }
 
-    // MARK: Last page per file
+    // MARK: Per file
 
-    static func lastPage(for path: String) -> Int? {
+    static func fileState(for path: String) -> FileState? {
         guard rememberLastPage else { return nil }
-        return (defaults.dictionary(forKey: Key.lastPages) as? [String: Int])?[path]
+        if let d = defaults.dictionary(forKey: Key.fileStates)?[path] as? [String: Any] {
+            return FileState(dictionary: d)
+        }
+        // Older versions stored only the page.
+        guard let page = (defaults.dictionary(forKey: Key.lastPages) as? [String: Int])?[path] else { return nil }
+        var state = FileState()
+        state.page = page
+        return state
     }
 
-    static func setLastPage(_ page: Int, for path: String) {
+    static func setFileState(_ state: FileState, for path: String) {
         guard rememberLastPage else { return }
-        var pages = defaults.dictionary(forKey: Key.lastPages) as? [String: Int] ?? [:]
-        var order = defaults.stringArray(forKey: Key.lastPagesOrder) ?? []
-        pages[path] = page
+        var states = defaults.dictionary(forKey: Key.fileStates) ?? [:]
+        var order = defaults.stringArray(forKey: Key.fileStatesOrder) ?? []
+        states[path] = state.dictionary
         order.removeAll { $0 == path }
         order.append(path)
         while order.count > maxRememberedFiles {
-            pages.removeValue(forKey: order.removeFirst())
+            states.removeValue(forKey: order.removeFirst())
         }
-        defaults.set(pages, forKey: Key.lastPages)
-        defaults.set(order, forKey: Key.lastPagesOrder)
+        defaults.set(states, forKey: Key.fileStates)
+        defaults.set(order, forKey: Key.fileStatesOrder)
+    }
+
+    /// Sorted page indexes.
+    static func bookmarks(for path: String) -> [Int] {
+        (defaults.dictionary(forKey: Key.bookmarks) as? [String: [Int]])?[path] ?? []
+    }
+
+    static func setBookmarks(_ pages: [Int], for path: String) {
+        var all = defaults.dictionary(forKey: Key.bookmarks) as? [String: [Int]] ?? [:]
+        all[path] = pages.isEmpty ? nil : pages
+        defaults.set(all, forKey: Key.bookmarks)
+    }
+
+    static func toggled(_ page: Int, in pages: [Int]) -> [Int] {
+        pages.contains(page) ? pages.filter { $0 != page } : (pages + [page]).sorted()
     }
 }
 

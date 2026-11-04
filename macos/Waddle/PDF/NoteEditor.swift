@@ -56,10 +56,10 @@ final class NoteEditor: NSObject, NSPopoverDelegate {
             if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 // A brand-new note left empty disappears without leaving an undo step.
                 editor.withoutUndo { c.page.removeAnnotation(c.annotation) }
-                pdfView.annotationsChanged(on: c.page)
+                editor.refresh(c.page)
             } else {
                 editor.withoutUndo { c.annotation.contents = text }
-                pdfView.annotationsChanged(on: c.page)
+                editor.refresh(c.page)
                 editor.registerAdded(c.annotation, on: c.page, name: "Note")
             }
         } else if text != c.original {

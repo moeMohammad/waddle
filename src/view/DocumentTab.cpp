@@ -6,8 +6,13 @@
 #include "mupdf/Document.h"
 #include "mupdf/MuError.h"
 #include "render/PageCache.h"
+#include "tools/AnnotationController.h"
+#include "tools/AnnotationExport.h"
 #include "tools/SearchController.h"
 
+#include <QApplication>
+#include <QDir>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
@@ -63,7 +68,7 @@ DocumentTab::DocumentTab(std::shared_ptr<Document> doc, QWidget* parent)
     m_splitter->addWidget(right);
     m_splitter->setStretchFactor(0, 0);
     m_splitter->setStretchFactor(1, 1);
-    m_splitter->setSizes({190, 900});
+    m_splitter->setSizes({230, 900});
     m_splitter->setCollapsible(1, false);
 
     auto* layout = new QVBoxLayout(this);
@@ -72,11 +77,18 @@ DocumentTab::DocumentTab(std::shared_ptr<Document> doc, QWidget* parent)
 
     m_searchBar->setController(m_view->search(), [this] { return m_view->currentPage(); });
     connect(m_searchBar, &SearchBar::closed, m_view, qOverload<>(&QWidget::setFocus));
-    connect(m_sidebar, &Sidebar::pageActivated, m_view, &DocumentView::goToPage);
-    connect(m_sidebar, &Sidebar::locationActivated, m_view, &DocumentView::goToLocation);
+    connect(m_sidebar, &Sidebar::pageActivated, m_view, &DocumentView::jumpToPage);
+    connect(m_sidebar, &Sidebar::locationActivated, m_view, &DocumentView::jumpToLocation);
+    connect(m_sidebar, &Sidebar::annotationActivated, m_view, &DocumentView::revealAnnotation);
+    connect(m_sidebar, &Sidebar::annotationDeleteRequested, this, [this](int page, int index) {
+        m_view->annotations()->clearSelection();
+        m_doc->deleteAnnot(page, index);
+    });
+    connect(m_sidebar, &Sidebar::exportAnnotationsRequested, this, &DocumentTab::exportAnnotations);
     connect(m_view, &DocumentView::currentPageChanged, m_sidebar, &Sidebar::setCurrentPage);
     connect(m_view, &DocumentView::statusMessage, this, &DocumentTab::statusMessage);
     connect(m_doc.get(), &Document::modifiedChanged, this, &DocumentTab::titleChanged);
+    connect(m_view->annotations(), &AnnotationController::textBoxEditingChanged, this, &DocumentTab::titleChanged);
 
     m_watcher = new QFileSystemWatcher(this);
     m_reloadTimer = new QTimer(this);
@@ -84,6 +96,15 @@ DocumentTab::DocumentTab(std::shared_ptr<Document> doc, QWidget* parent)
     m_reloadTimer->setInterval(400);   // the writer may still be busy
     connect(m_watcher, &QFileSystemWatcher::fileChanged, m_reloadTimer, qOverload<>(&QTimer::start));
     connect(m_reloadTimer, &QTimer::timeout, this, &DocumentTab::onFileChanged);
+    // The watcher forgets deleted files, and a rebuild can keep one away for
+    // a long time (make clean && make), so poll until it is back.
+    m_missingTimer = new QTimer(this);
+    m_missingTimer->setInterval(1000);
+    connect(m_missingTimer, &QTimer::timeout, this, [this] {
+        if (!QFileInfo::exists(m_doc->path())) return;
+        m_missingTimer->stop();
+        onFileChanged();
+    });
     watchFile();
 
     setFocusProxy(m_view);
@@ -91,6 +112,8 @@ DocumentTab::DocumentTab(std::shared_ptr<Document> doc, QWidget* parent)
 
 DocumentTab::~DocumentTab()
 {
+    // The view dies after this destructor and may still commit a text box.
+    m_view->annotations()->disconnect(this);
     PageCache::instance().removeDocument(m_doc->uid());
 }
 
@@ -103,6 +126,11 @@ QString DocumentTab::displayName() const
 
 bool DocumentTab::isModified() const { return m_doc->isModified(); }
 
+bool DocumentTab::hasUnsavedWork() const
+{
+    return m_doc->isModified() || m_view->annotations()->isEditingTextBox();
+}
+
 void DocumentTab::watchFile()
 {
     if (!m_watcher->files().isEmpty()) m_watcher->removePaths(m_watcher->files());
@@ -111,16 +139,13 @@ void DocumentTab::watchFile()
 
 void DocumentTab::onFileChanged()
 {
+    if (!QFileInfo::exists(m_doc->path())) {
+        m_missingTimer->start();   // deleted, or being replaced
+        return;
+    }
     // Our own save also touches the file; ignore that.
     if (m_lastSave.isValid() && m_lastSave.elapsed() < 2000) {
         watchFile();
-        return;
-    }
-    if (!QFileInfo::exists(m_doc->path())) {
-        // Deleted or replaced via rename; try again shortly (editors save atomically).
-        QTimer::singleShot(1000, this, [this] {
-            if (QFileInfo::exists(m_doc->path())) onFileChanged();
-        });
         return;
     }
     watchFile();
@@ -144,6 +169,9 @@ bool DocumentTab::save()
         QMessageBox::information(this, tr("Save"), tr("Only PDF documents can be saved."));
         return false;
     }
+    m_view->annotations()->commitTextBox();
+    if (!m_doc->isModified()) return true;   // the text box was empty
+    if (m_doc->saveBreaksSignatures() && !confirmSignatureLoss()) return false;
     const auto st = state();
     m_lastSave.start();
     try {
@@ -167,6 +195,8 @@ bool DocumentTab::saveAs()
         QMessageBox::information(this, tr("Save As"), tr("Only PDF documents can be saved."));
         return false;
     }
+    m_view->annotations()->commitTextBox();
+    if (m_doc->hasSignatures() && !confirmSignatureLoss()) return false;
     const QString target = QFileDialog::getSaveFileName(this, tr("Save As"), m_doc->path(), tr("PDF documents (*.pdf)"));
     if (target.isEmpty()) return false;
     const auto st = state();
@@ -186,8 +216,48 @@ bool DocumentTab::saveAs()
     return true;
 }
 
+bool DocumentTab::confirmSignatureLoss()
+{
+    if (m_signatureWarningShown) return true;
+    const auto answer = QMessageBox::warning(
+        this, tr("This PDF Contains Signature Fields"),
+        tr("Saving rewrites the whole file, so any digital signatures will no longer be valid."),
+        QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Cancel);
+    m_signatureWarningShown = answer == QMessageBox::Save;
+    return m_signatureWarningShown;
+}
+
+void DocumentTab::toggleBookmark()
+{
+    const QString file = m_doc->path();
+    Settings::setBookmarks(file, Settings::toggledBookmark(Settings::bookmarks(file), m_view->currentPage()));
+    m_sidebar->reloadBookmarks();
+}
+
+void DocumentTab::exportAnnotations()
+{
+    const QString base = QFileInfo(m_doc->path()).completeBaseName();
+    const QString target = QFileDialog::getSaveFileName(this, tr("Export Annotations"),
+                                                        QFileInfo(m_doc->path()).dir().filePath(base + tr(" annotations.md")),
+                                                        tr("Markdown (*.md)"));
+    if (target.isEmpty()) return;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    QVector<ListedAnnot> items;
+    for (int p = 0; p < m_doc->pageCount(); ++p)
+        for (const AnnotInfo& a : m_doc->annotations(p, true)) items.append(ListedAnnot{p, m_doc->pageLabel(p), a});
+    QApplication::restoreOverrideCursor();
+    QFile f(target);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
+        f.write(annotationsMarkdown(displayName(), items).toUtf8()) < 0) {
+        QMessageBox::critical(this, tr("Export Failed"), f.errorString());
+        return;
+    }
+    emit statusMessage(tr("Exported %n annotation(s)", nullptr, int(items.size())));
+}
+
 bool DocumentTab::maybeSave()
 {
+    m_view->annotations()->commitTextBox();   // otherwise closing would lose it without a prompt
     if (!m_doc->isModified()) return true;
     const auto answer = QMessageBox::warning(
         this, tr("Unsaved Annotations"),
@@ -225,12 +295,14 @@ Settings::FileState DocumentTab::state() const
     s.zoom = m_view->zoom();
     s.rotation = m_view->rotation();
     s.sidebarVisible = !m_sidebar->isHidden();
+    s.twoPage = m_view->twoPage();
     return s;
 }
 
 void DocumentTab::applyState(const Settings::FileState& s)
 {
     if (!s.valid) return;
+    m_view->setTwoPage(s.twoPage);
     m_view->setRotation(s.rotation);
     if (s.zoomMode == int(DocumentView::ZoomMode::Custom))
         m_view->setZoom(s.zoom);

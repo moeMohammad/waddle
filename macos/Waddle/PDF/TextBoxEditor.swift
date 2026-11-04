@@ -9,7 +9,10 @@ final class TextBoxEditor: NSObject, NSTextViewDelegate {
     private let page: PDFPage
     private let rect: NSRect
     private let textView: NSTextView
+    private let original: String
     private var finished = false
+
+    var hasChanges: Bool { textView.string != original }
 
     /// Called once: the text (nil when cancelled) and the box in page space, grown to fit the text.
     var onFinish: ((String?, NSRect) -> Void)?
@@ -18,6 +21,7 @@ final class TextBoxEditor: NSObject, NSTextViewDelegate {
         self.pdfView = pdfView
         self.page = page
         self.rect = rect
+        original = text
         textView = NSTextView(frame: pdfView.convert(rect, from: page))
         super.init()
         let scale = pdfView.scaleFactor

@@ -20,6 +20,7 @@ public:
 
 signals:
     void finished(int page);
+    void pageChanged(int page);
 
 protected:
     bool event(QEvent* e) override;
