@@ -37,10 +37,11 @@ void SearchController::clear()
     emit currentChanged();
 }
 
-void SearchController::start(const QString& needle, int fromPage)
+void SearchController::start(const QString& needle, int fromPage, SearchOptions options)
 {
     clear();
     m_needle = needle;
+    m_options = options;
     if (needle.trimmed().isEmpty()) return;
 
     m_fromPage = fromPage;
@@ -54,13 +55,13 @@ void SearchController::start(const QString& needle, int fromPage)
     QPointer<SearchController> self(this);
     const int pages = m_doc->pageCount();
     // Results hop to the UI thread via qApp (always alive); `self` is checked there.
-    QThreadPool::globalInstance()->start([weak, self, cancelFlag, needle, pages, run] {
+    QThreadPool::globalInstance()->start([weak, self, cancelFlag, needle, options, pages, run] {
         for (int p = 0; p < pages; ++p) {
             if (cancelFlag->load()) return;
             auto doc = weak.lock();
             if (!doc) return;
             // Takes the document mutex for this page only, so rendering continues in between.
-            auto hits = doc->search(p, needle);
+            auto hits = doc->search(p, needle, options);
             if (hits.isEmpty()) continue;
             QMetaObject::invokeMethod(
                 qApp, [self, p, hits, run] { if (self) self->addPage(p, hits, run); },

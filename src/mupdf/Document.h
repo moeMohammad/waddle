@@ -41,6 +41,15 @@ struct AnnotInfo {
     QRectF rect;            // page space
     QString contents;
     bool movable = false;
+    QColor color;
+    float lineWidth = 0;    // ink only
+    float fontSize = 0;     // text boxes only
+    QString quoted;         // the page text under a markup; see annotations()
+};
+
+struct SearchOptions {
+    bool matchCase = false;
+    bool wholeWord = false;
 };
 
 enum class MarkupKind { Highlight, Underline, StrikeOut };
@@ -64,6 +73,8 @@ public:
     quint64 uid() const { return m_uid; }   // never reused, unlike the object's address
     QString title();          // metadata title, may be empty
     int pageCount() const { return m_bounds.size(); }
+    QString pageLabel(int page) const;             // printed number, such as "iv"
+    int pageForLabel(const QString& text) const;   // a label, else a position; -1 if neither
     QRectF pageBounds(int page) const;   // PDF points; origin may be non-zero (CropBox)
     quint64 pageVersion(int page) const;
 
@@ -74,11 +85,16 @@ public:
     QVector<QuadF> highlightSelection(int page, QPointF a, QPointF b);
     QString copySelection(int page, QPointF a, QPointF b);
     void snapSelection(int page, QPointF& a, QPointF& b, int mode);   // FZ_SELECT_*
-    QVector<QVector<QuadF>> search(int page, const QString& needle);
+    QVector<QVector<QuadF>> search(int page, const QString& needle, SearchOptions options = {});
 
     // Navigation
     QVector<LinkInfo> links(int page);
+    // For mouse moves: false if a worker holds the document. The UI thread must not wait for that.
+    bool tryLinks(int page, QVector<LinkInfo>* out);
     bool resolveLink(const QString& uri, int* page, QPointF* pos);
+    // http, https and mailto open directly. Anything else a PDF link can name
+    // (file:, smb:, custom URL handlers) needs the user's confirmation first.
+    static bool isSafeExternalLink(const QString& uri);
     QVector<OutlineItem> outline();
 
     // Editing (PDF only)
@@ -93,11 +109,19 @@ public:
     bool addNote(int page, QPointF pos, const QString& text, const QColor& color);
     bool addFreeText(int page, const QRectF& rect, const QString& text, float fontSize, const QColor& color);
     bool addInk(int page, const QVector<QVector<QPointF>>& strokes, float width, const QColor& color);
-    QVector<AnnotInfo> annotations(int page);
+    // withText also fills AnnotInfo::quoted, which needs the page's text.
+    QVector<AnnotInfo> annotations(int page, bool withText = false);
+    QString speakerNotes(int page);   // the text of the page's sticky notes
     int annotationAt(int page, QPointF pt, float tolerance);   // index or -1
     bool deleteAnnot(int page, int index);
     bool setAnnotContents(int page, int index, const QString& text);
     bool moveAnnot(int page, int index, QPointF delta);
+    bool setAnnotColor(int page, int index, const QColor& color);
+    bool setAnnotLineWidth(int page, int index, float width);
+    bool setAnnotFontSize(int page, int index, float size);
+
+    bool hasSignatures();                 // the document has signature fields
+    bool saveBreaksSignatures();          // save() would rewrite the whole file
 
     void save();                          // throws MuError
     void saveAs(const QString& path);     // throws MuError
@@ -119,6 +143,8 @@ private:
     void dropCachesLocked(fz_context* ctx);
     void measurePages();
     fz_stext_page* textPageLocked(fz_context* ctx, int page);
+    QVector<LinkInfo> linksLocked(fz_context* ctx, int page);
+    QVector<QVector<QuadF>> searchExact(int page, const QString& needle, SearchOptions options);
     bool edit(int page, const char* opName, const std::function<void(fz_context*, pdf_page*)>& fn);
     void afterEdit(int page);
     void setModified(bool m);
@@ -143,6 +169,7 @@ private:
     // UI thread only
     QVector<QRectF> m_bounds;
     QVector<quint64> m_versions;
+    QVector<QString> m_labels;   // empty when every label is just the page's position
     bool m_modified = false;
     QString m_lastError;
     quint64 m_measureGeneration = 0;

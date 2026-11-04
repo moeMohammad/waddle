@@ -7,6 +7,7 @@
 class QLabel;
 class QLineEdit;
 class QTimer;
+class QToolButton;
 class SearchController;
 
 // Find bar shown under the toolbar of a tab: Enter/F3 next, Shift+Enter/Shift+F3 previous, Esc closes.
@@ -33,6 +34,8 @@ private:
     SearchController* m_controller = nullptr;
     std::function<int()> m_currentPage;
     QLineEdit* m_edit;
+    QToolButton* m_matchCase;
+    QToolButton* m_wholeWord;
     QLabel* m_label;
     QTimer* m_debounce;
 };

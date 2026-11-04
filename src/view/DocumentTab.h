@@ -31,6 +31,7 @@ public:
     QString displayName() const;
 
     bool isModified() const;
+    bool hasUnsavedWork() const;   // modified, or a text box is still being typed
     bool save();          // false on failure
     bool saveAs();        // false on cancel/failure
     bool maybeSave();     // Save / Discard / Cancel prompt; false = cancel
@@ -40,6 +41,8 @@ public:
     void showSearch();
     void findNext();
     void findPrevious();
+    void toggleBookmark();
+    void exportAnnotations();
 
     Settings::FileState state() const;
     void applyState(const Settings::FileState& s);
@@ -53,6 +56,7 @@ private:
     DocumentTab(std::shared_ptr<Document> doc, QWidget* parent);
     void watchFile();
     void onFileChanged();
+    bool confirmSignatureLoss();
 
     std::shared_ptr<Document> m_doc;
     QSplitter* m_splitter;
@@ -61,5 +65,7 @@ private:
     DocumentView* m_view;
     QFileSystemWatcher* m_watcher;
     QTimer* m_reloadTimer;
+    QTimer* m_missingTimer;   // runs while the file is gone from disk
     QElapsedTimer m_lastSave;
+    bool m_signatureWarningShown = false;
 };

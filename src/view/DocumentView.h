@@ -53,6 +53,16 @@ public:
     int currentPage() const { return m_currentPage; }
     void goToPage(int page);
     void goToLocation(int page, QPointF pt);   // pt in page space; NaN y = top of page
+    // Like goToPage/goToLocation, for jumps the user may want to come back from.
+    void jumpToPage(int page);
+    void jumpToLocation(int page, QPointF pt);
+    bool canGoBack() const { return !m_back.isEmpty(); }
+    bool canGoForward() const { return !m_forward.isEmpty(); }
+    void goBack();
+    void goForward();
+    bool twoPage() const { return m_twoPage; }
+    void setTwoPage(bool on);
+    void revealAnnotation(int page, int index);
     void nextPage();
     void previousPage();
     void scrollToRect(int page, const QRectF& rectPt);
@@ -76,6 +86,7 @@ signals:
     void zoomChanged();
     void statusMessage(const QString& message);
     void toolChanged(ToolMode tool);
+    void historyChanged();
 
 protected:
     bool event(QEvent* e) override;
@@ -93,6 +104,14 @@ protected:
 
 private:
     enum class Press { None, Pan, SelectText, MoveAnnot, TextBox, Pen, Erase, Note, WordSelected };
+    struct Position {
+        int page = 0;
+        QPointF pt;   // page space, shown at the top of the viewport
+    };
+
+    Position currentPosition() const;
+    void restorePosition(const Position& pos);
+    void rememberPosition();
 
     void relayout(bool keepPosition = true);
     void updateScrollBars();
@@ -107,6 +126,7 @@ private:
     void paintPage(QPainter& p, int page, const QRect& clip);
     void updateCursor(QPointF pos);
     bool followLinkAt(QPointF pos);
+    void openExternalLink(const QString& uri);
     void handleTablet(QTabletEvent* e);
     void setZoomInternal(double zoom, QPointF anchor);
 
@@ -122,6 +142,9 @@ private:
     ToolMode m_tool = ToolMode::Select;
 
     QVector<QRectF> m_pageRects;    // content coordinates, logical px
+    QVector<double> m_rowBottoms;   // per page: the bottom of its row, which always increases
+    bool m_twoPage = false;
+    QVector<Position> m_back, m_forward;
     QSizeF m_contentSize;
     int m_currentPage = 0;
     qreal m_lastDpr = 0;
@@ -140,4 +163,5 @@ private:
     QElapsedTimer m_lastDoubleClick;
     QPointF m_lastDoubleClickPos;
     bool m_tabletDown = false;
+    bool m_linkHintShown = false;   // the status bar shows the link under the cursor
 };
