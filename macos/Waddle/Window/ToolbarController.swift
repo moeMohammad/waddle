@@ -90,15 +90,16 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
     }
 
     /// Reflects the current tool and whether annotation tools are allowed.
-    func update(tool: ToolMode, commentingAllowed: Bool) {
+    func update(tool: ToolMode, commentingAllowed: Bool, selectedColor: NSColor?) {
         toolGroup?.selectedIndex = tool.rawValue
         if let group = toolGroup {
             for (sub, t) in zip(group.subitems, ToolMode.allCases) {
                 sub.isEnabled = commentingAllowed || !t.editsAnnotations
             }
         }
-        colorWell.isEnabled = tool.hasColor
-        colorWell.color = tool.hasColor ? Preferences.color(for: tool) : .clear
+        // With an annotation selected, the well shows and changes that annotation's colour.
+        colorWell.isEnabled = tool.hasColor || selectedColor != nil
+        colorWell.color = selectedColor ?? (tool.hasColor ? Preferences.color(for: tool) : .clear)
     }
 
     @objc private func zoomClicked(_ sender: NSToolbarItemGroup) {
@@ -111,6 +112,7 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
     }
 
     @objc private func colorChanged(_ sender: NSColorWell) {
+        if owner?.changeSelectedColor(sender.color) == true { return }
         guard let tool = owner?.tool, tool.hasColor else { return }
         Preferences.setColor(sender.color, for: tool)
     }

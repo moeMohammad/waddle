@@ -6,10 +6,10 @@ final class DocumentSplitViewController: NSSplitViewController {
 
     init(document: WaddleDocument) {
         reader = ReaderViewController(document: document)
-        sidebar = SidebarViewController(pdfView: reader.pdfView)
+        sidebar = SidebarViewController(pdfView: reader.pdfView, document: document)
         super.init(nibName: nil, bundle: nil)
         let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
-        sidebarItem.minimumThickness = 160
+        sidebarItem.minimumThickness = 180
         sidebarItem.maximumThickness = 320
         sidebarItem.canCollapse = true
         addSplitViewItem(sidebarItem)

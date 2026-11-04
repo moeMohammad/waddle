@@ -7,6 +7,13 @@ final class WaddleDocument: NSDocument {
     /// The password that unlocked an encrypted PDF, so saving can keep the file encrypted.
     var password: String?
     private var signatureWarningShown = false
+    /// Degrees added to every page for viewing. The saved file keeps its own rotation.
+    private(set) var viewRotation = 0
+    private var watcher: FileWatcher?
+
+    private var windowController: DocumentWindowController? {
+        windowControllers.first as? DocumentWindowController
+    }
 
     nonisolated override class var autosavesInPlace: Bool { false }
     override class var readableTypes: [String] { [UTType.pdf.identifier] }
@@ -21,8 +28,10 @@ final class WaddleDocument: NSDocument {
         }
         nonisolated(unsafe) let loaded = doc
         MainActor.assumeIsolated {
+            // On a reload, the same password and view rotation still apply.
+            if loaded.isLocked, let password { loaded.unlock(withPassword: password) }
             pdf = loaded
-            password = nil
+            if !loaded.isLocked { Self.rotate(loaded, by: viewRotation) }
         }
     }
 
@@ -31,6 +40,8 @@ final class WaddleDocument: NSDocument {
     nonisolated override func write(to url: URL, ofType typeName: String) throws {
         let ok = MainActor.assumeIsolated {
             guard let pdf else { return false }
+            Self.rotate(pdf, by: -viewRotation)
+            defer { Self.rotate(pdf, by: viewRotation) }
             return pdf.write(to: url, withOptions: Self.writeOptions(password: password))
         }
         guard ok else { throw CocoaError(.fileWriteUnknown) }
@@ -39,6 +50,78 @@ final class WaddleDocument: NSDocument {
     static func writeOptions(password: String?) -> [PDFDocumentWriteOption: Any]? {
         guard let password, !password.isEmpty else { return nil }
         return [.ownerPasswordOption: password, .userPasswordOption: password]
+    }
+
+    // MARK: View rotation
+
+    func setViewRotation(_ degrees: Int) {
+        let target = ((degrees % 360) + 360) % 360
+        guard target != viewRotation, let pdf else { return }
+        Self.rotate(pdf, by: target - viewRotation)
+        viewRotation = target
+    }
+
+    private static func rotate(_ pdf: PDFDocument, by degrees: Int) {
+        guard degrees % 360 != 0 else { return }
+        for i in 0..<pdf.pageCount {
+            guard let page = pdf.page(at: i) else { continue }
+            page.rotation = ((page.rotation + degrees) % 360 + 360) % 360
+        }
+    }
+
+    // MARK: Changes on disk
+
+    /// Called when the window has the document's current URL, also after Save As.
+    func watchCurrentFile() {
+        guard let url = fileURL else { return }
+        guard watcher?.url != url else { return }
+        watcher?.stop()
+        watcher = FileWatcher(url: url) { [weak self] in self?.fileChangedOnDisk() }
+        watcher?.start()
+    }
+
+    private func fileChangedOnDisk() {
+        guard let url = fileURL, let type = fileType else { return }
+        let date = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+        guard date != fileModificationDate else { return }          // our own save
+        guard !isDocumentEdited else {
+            windowController?.showFileNote("Changed on disk, not reloaded: you have unsaved annotations")
+            return
+        }
+        do {
+            try revert(toContentsOf: url, ofType: type)
+        } catch {
+            windowController?.showFileNote("Could not reload the changed file")   // retried on the next change
+        }
+    }
+
+    override func revert(toContentsOf url: URL, ofType typeName: String) throws {
+        try super.revert(toContentsOf: url, ofType: typeName)
+        undoManager?.removeAllActions()
+        windowController?.documentReloaded()
+    }
+
+    override func close() {
+        watcher?.stop()
+        watcher = nil
+        super.close()
+    }
+
+    // MARK: Text boxes being typed
+
+    /// Commits a text box that is still open, so it is part of what gets saved. Undo registration
+    /// marks the document edited only when the event ends, which is too late for a save or close.
+    func commitEditing() {
+        guard let view = windowController?.pdfView, let editor = view.textBoxEditor else { return }
+        let changed = editor.hasChanges
+        view.endEditing()
+        if changed { updateChangeCount(.changeDone) }
+    }
+
+    override func canClose(withDelegate delegate: Any, shouldClose shouldCloseSelector: Selector?,
+                           contextInfo: UnsafeMutableRawPointer?) {
+        commitEditing()
+        super.canClose(withDelegate: delegate, shouldClose: shouldCloseSelector, contextInfo: contextInfo)
     }
 
     override func makeWindowControllers() {
@@ -66,10 +149,12 @@ final class WaddleDocument: NSDocument {
     }
 
     override func save(_ sender: Any?) {
+        commitEditing()
         confirmSignatureLoss { super.save(sender) }
     }
 
     override func saveAs(_ sender: Any?) {
+        commitEditing()
         confirmSignatureLoss { super.saveAs(sender) }
     }
 

@@ -1,7 +1,7 @@
 import AppKit
 import PDFKit
 
-/// Hosts the WaddlePDFView and remembers the last page per file.
+/// Hosts the WaddlePDFView and remembers how each file was being read.
 final class ReaderViewController: NSViewController {
     let pdfView = WaddlePDFView()
     private unowned let document: WaddleDocument
@@ -43,20 +43,31 @@ final class ReaderViewController: NSViewController {
 
     func showDocument() {
         guard let pdf = document.pdf else { return }
+        loadViewIfNeeded()          // loadView sets up the display mode, which `apply` must come after
         pdfView.undoManagerForEdits = document.undoManager
         pdfView.document = pdf
         pdfView.documentChanged()
         pdfView.minScaleFactor = 0.1
         pdfView.maxScaleFactor = 8.0
-        var start = 0
-        if let path = document.fileURL?.path, let n = Preferences.lastPage(for: path), n < pdf.pageCount {
-            start = n
-        }
+        let state = document.fileURL.flatMap { Preferences.fileState(for: $0.path) } ?? Preferences.FileState()
+        document.setViewRotation(state.rotation)
+        let page = pdf.page(at: min(max(state.page, 0), pdf.pageCount - 1))
         // After the window's first layout; going earlier lands on the wrong page once it resizes.
-        if let page = pdf.page(at: start) {
-            DispatchQueue.main.async { [weak self] in self?.pdfView.go(to: page) }
-        }
+        DispatchQueue.main.async { [weak self] in self?.apply(state, page: page) }
         onPageChanged?()
+    }
+
+    private func apply(_ state: Preferences.FileState, page: PDFPage?) {
+        pdfView.twoUp = state.twoUp
+        switch WaddlePDFView.ZoomMode(rawValue: state.zoomMode) ?? .fitWidth {
+        case .custom:
+            pdfView.autoScales = false
+            pdfView.scaleFactor = CGFloat(state.scale)
+            pdfView.zoomMode = .custom
+        case let mode:
+            pdfView.zoomMode = mode
+        }
+        if let page { pdfView.go(to: page) }
     }
 
     var currentPageIndex: Int? {
@@ -65,7 +76,11 @@ final class ReaderViewController: NSViewController {
     }
 
     var pageStatus: String {
-        guard let pdf = pdfView.document, pdf.pageCount > 0, let i = currentPageIndex else { return "" }
+        guard let pdf = pdfView.document, pdf.pageCount > 0, let i = currentPageIndex,
+              let page = pdf.page(at: i) else { return "" }
+        if let label = PageLabels.label(of: page, index: i) {
+            return "Page \(label) (\(i + 1) of \(pdf.pageCount))"
+        }
         return "Page \(i + 1) of \(pdf.pageCount)"
     }
 
@@ -75,12 +90,18 @@ final class ReaderViewController: NSViewController {
         savePageTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled else { return }
-            self?.saveLastPage()
+            self?.saveState()
         }
     }
 
-    func saveLastPage() {
+    func saveState() {
         guard let path = document.fileURL?.path, let i = currentPageIndex else { return }
-        Preferences.setLastPage(i, for: path)
+        var state = Preferences.FileState()
+        state.page = i
+        state.zoomMode = pdfView.zoomMode.rawValue
+        state.scale = Double(pdfView.scaleFactor)
+        state.rotation = document.viewRotation
+        state.twoUp = pdfView.twoUp
+        Preferences.setFileState(state, for: path)
     }
 }

@@ -53,7 +53,7 @@ enum MainMenu {
         m.addItem(item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]))
         m.addItem(item("Show All", #selector(NSApplication.unhideAllApplications(_:))))
         m.addItem(.separator())
-        m.addItem(item("Quit Waddle", #selector(NSApplication.terminate(_:)), "q"))
+        m.addItem(item("Quit Waddle", #selector(AppDelegate.quit(_:)), "q", target: app))
         return m
     }
 
@@ -65,9 +65,13 @@ enum MainMenu {
         m.addItem(submenu(recent))
         m.addItem(.separator())
         m.addItem(item("Close", #selector(NSWindow.performClose(_:)), "w"))
+        m.addItem(item("Reopen Closed Tab", #selector(AppDelegate.reopenClosedTab(_:)), "t", [.command, .shift],
+                       target: NSApp.delegate))
         m.addItem(item("Save", #selector(NSDocument.save(_:)), "s"))
         m.addItem(item("Save As…", #selector(NSDocument.saveAs(_:)), "s", [.command, .shift]))
         m.addItem(item("Revert to Saved", #selector(NSDocument.revertToSaved(_:))))
+        m.addItem(.separator())
+        m.addItem(item("Export Annotations…", #selector(DocumentWindowController.exportAnnotations(_:))))
         m.addItem(.separator())
         m.addItem(item("Print…", #selector(NSDocument.printDocument(_:)), "p"))
         return m
@@ -88,6 +92,8 @@ enum MainMenu {
         m.addItem(item("Find…", #selector(DocumentWindowController.showFind(_:)), "f"))
         m.addItem(item("Find Next", #selector(DocumentWindowController.findNext(_:)), "g"))
         m.addItem(item("Find Previous", #selector(DocumentWindowController.findPrevious(_:)), "g", [.command, .shift]))
+        m.addItem(item("Match Case", #selector(DocumentWindowController.toggleSearchMatchCase(_:))))
+        m.addItem(item("Whole Words", #selector(DocumentWindowController.toggleSearchWholeWord(_:))))
         return m
     }
 
@@ -104,8 +110,16 @@ enum MainMenu {
         m.addItem(item("Zoom Out", #selector(DocumentWindowController.zoomOutView(_:)), "-"))
         m.addItem(item("Fit Width", #selector(DocumentWindowController.zoomFitWidth(_:)), "1"))
         m.addItem(item("Fit Page", #selector(DocumentWindowController.zoomFitPage(_:)), "2"))
+        m.addItem(item("Two Pages", #selector(DocumentWindowController.toggleTwoPages(_:)), "3"))
         m.addItem(.separator())
+        m.addItem(item("Rotate Left", #selector(DocumentWindowController.rotateLeft(_:)), "l"))
+        m.addItem(item("Rotate Right", #selector(DocumentWindowController.rotateRight(_:)), "r"))
+        m.addItem(.separator())
+        m.addItem(item("Back", #selector(DocumentWindowController.navigateBack(_:)), "["))
+        m.addItem(item("Forward", #selector(DocumentWindowController.navigateForward(_:)), "]"))
         m.addItem(item("Go to Page…", #selector(DocumentWindowController.goToPagePrompt(_:)), "g", [.command, .option]))
+        m.addItem(item("Add Bookmark", #selector(DocumentWindowController.toggleBookmark(_:)), "d"))
+        m.addItem(.separator())
         m.addItem(item("Dark Pages", #selector(DocumentWindowController.toggleDarkPages(_:)), "d", [.command, .shift]))
         m.addItem(.separator())
         m.addItem(item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]))
@@ -129,6 +143,7 @@ enum MainMenu {
                        #selector(DocumentWindowController.presentFromCurrentPage(_:)), "p", [.command, .option]))
         m.addItem(item("Present from Start",
                        #selector(DocumentWindowController.presentFromStart(_:)), "p", [.command, .option, .shift]))
+        m.addItem(item("Rehearse with Presenter View", #selector(DocumentWindowController.rehearse(_:))))
         return m
     }
 
