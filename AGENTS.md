@@ -10,6 +10,9 @@ The owner uses the installed build every day as their PDF viewer. **Any change y
 - Build with `macos/scripts/build.sh`, test with `macos/scripts/test.sh`, and install into `/Applications` with `macos/scripts/install.sh`. `Waddle.xcodeproj` is generated from `macos/project.yml` by XcodeGen, so edit the YAML, not the project.
 - After installing, `pgrep -x Waddle` shows whether an old copy is running. Don't kill it, because it may have unsaved annotations. Tell the user to quit it (⌘Q) and reopen it.
 - **Never override a `PDFView` property** (such as `document`) in a subclass. The app uses Swift 6 default `MainActor` isolation, and PDFKit reads some properties on background queues (form-field detection on scanned or flat PDFs). A main-actor override traps there. `ViewThreadingTests` covers `document`.
+- View rotation is not saved: `WaddleDocument` adds it to every page and takes it off again while writing (`write(to:ofType:)`), because PDFView can't rotate on its own.
+- File changes come from `FileWatcher` (a dispatch source plus polling while the file is gone). Keep `NSDocument`'s `revert` as the only reload path: it also backs Revert to Saved.
+- A text box being typed must be committed before saving or closing (`WaddleDocument.commitEditing`). Undo registration marks the document edited only when the event ends, so `commitEditing` marks it itself.
 - PDFKit quirks that the code works around: highlight QuadPoints and ink paths are relative to the bounds. A FreeText `/DA` that starts with `/` is written as a name, so it starts with the colour. Moving an ink annotation read from a file needs its paths and colour set again (`AnnotationEditor.refreshAfterMove`). A note's popup must be removed before the note. `PDFThumbnailView` ignores `/Rotate`, so the sidebar draws its own thumbnails (`ThumbnailViewController`). `AnnotationRoundTripTests` covers each of these; `mutool` (`brew install mupdf-tools`) is handy for checking saved files the way the Linux app sees them.
 
 ---
@@ -97,20 +100,23 @@ src/
                           selection, search, outline, links, annotations, undo/redo, save/saveAs/reload
   render/
     RenderQueue.*         QThreadPool render jobs, priorities, generation-based cancellation, render() helper
-    PageCache.*           global LRU (300 MB) of QImages + per-page "fallback" (last image at any scale)
+    PageCache.*           global LRU (300 MB) of QImages + per-page "fallback" (last image at any scale, own 128 MB LRU)
   view/
     DocumentTab.*         one tab = Document + Sidebar + SearchBar + DocumentView; password prompt, save prompts,
                           file watcher reload, per-file state
     DocumentView.*        QAbstractScrollArea: layout, zoom/rotation, painting, tiles, all mouse/tablet/key input
-    Sidebar.*             thumbnails (ThumbnailModel) + outline tree
+    Sidebar.*             thumbnails (ThumbnailModel), outline tree, bookmarks
+    AnnotationPane.*      sidebar list of all annotations, filled on a worker thread while visible
     SearchBar.*
   tools/
     ToolMode.h            ToolMode enum + ToolOptions singleton (colors, pen width, font size)
     SelectionController.* single-page text selection
     SearchController.*    background search, streamed results, current match
-    AnnotationController.* create/select/move/delete annotations, pen stroke preview, text-box overlay editor, note dialog
+    AnnotationController.* create/select/move/edit/delete annotations, pen stroke preview, text-box overlay editor, note dialog
+    AnnotationExport.*    Markdown export, in the same format as the Mac app
   present/
     PresentationWindow.*  full-screen one-page view, keys/clicker, black/white screen, screensaver inhibit (DBus)
+    PresenterWindow.*     current + next slide, timer, speaker notes (sticky notes); alone it is the rehearsal mode
 tests/waddle_tests.cpp    Qt Test suite (makes its own PDFs with QPdfWriter)
 ```
 
@@ -136,7 +142,7 @@ To add a source file, list it in `add_library(waddle_core …)` in `CMakeLists.t
 
 ### Rendering & HiDPI
 - `logicalScale = zoom * 96/72`. Render at `physicalScale = logicalScale * devicePixelRatioF()`. Call `img.setDevicePixelRatio(dpr)` before drawing. `pageViewRect()` snaps page origins to physical pixels so text stays sharp at 125%/150%.
-- Cache key = `uid:page:scale:rotation:dark:version:tile`. Use `Document::uid()`, **never pointer addresses**, because addresses get reused after a tab closes. `PageCache::fallback()` is drawn scaled while the sharp image renders.
+- Cache key = `uid:page:scale:rotation:dark:version:tile`. Use `Document::uid()`, **never pointer addresses**, because addresses get reused after a tab closes. Page versions must never repeat for a document, including across `reload()`, or old images get drawn. `PageCache::fallback()` is drawn scaled while the sharp image renders.
 - Images are `Format_RGB32`: the MuPDF BGRA pixmap is used directly, so Qt draws it without converting.
 - Pages larger than 4096 physical px render as 1024 px tiles over a low-resolution base image.
 - `++generation` (zoom, rotation, dark mode, DPR change, scrolling far) makes queued jobs exit early. DPR changes arrive through `QEvent::DevicePixelRatioChange`, with a paint-time fallback check.
@@ -151,11 +157,19 @@ To add a source file, list it in `add_library(waddle_core …)` in `CMakeLists.t
 
 Side effect: undo history resets after every save. `saveAs` does a full save, then reopens from the new path. Passwords are remembered so reopening can re-authenticate.
 
+`save()` warns first when it would invalidate signatures, which only a full rewrite does.
+
+Rename **before** closing the document: if the rename fails, the open document is the only copy of the user's edits. Both saves also write through symlinks (`writeTarget`) and go through a temp file, and `save()` refuses read-only files, because a rename over them would succeed.
+
 ### UI conventions
 - Every command is a `QAction` added to the main window, so shortcuts work in full screen. Tool letter shortcuts (S H U K N T P E) are safe because text fields swallow printable keys through ShortcutOverride.
-- Tab title prefix `• ` means unsaved changes. Closing a tab or window prompts Save/Discard/Cancel (`DocumentTab::maybeSave`).
+- Tab title prefix `• ` means unsaved changes. Closing a tab or window prompts Save/Discard/Cancel (`DocumentTab::maybeSave`), which commits a text box still being typed first.
+- The session is one flat list of tabs. Quit saves the tabs of every window; otherwise the last window to close saves its own. All of them come back as tabs of one window. Independent `--new-window` instances never save it.
 - Child controllers of `DocumentView` are disconnected in its destructor. Keep it that way: signals emitted during child destruction used to crash.
 - Annotation tools are disabled for non-PDF formats (EPUB/XPS/CBZ open read-only).
+- `DocumentView::jumpToPage`/`jumpToLocation` are for jumps the user may want to come back from (Alt+Left). `goToPage`/`goToLocation` don't touch the history.
+- Mouse moves use `Document::tryLinks`: the UI thread must not wait for the document mutex on every move.
+- `m_rowBottoms` is what the layout's binary searches use, because page bottoms aren't sorted in two-page view.
 
 ---
 
