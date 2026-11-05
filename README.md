@@ -8,7 +8,7 @@ A Wayland-native PDF reader for Linux, built with C++20, Qt 6 and MuPDF.
 - **Navigation.** Back and forward after following a link or jumping to a page, and bookmarks per file.
 - **Text.** Select, copy, and search with highlighted results, optionally matching case or whole words.
 - **Annotations.** Highlight, underline, strike-out, sticky notes, text boxes, freehand pen with stylus pressure, and an eraser, with undo/redo. Change the colour, line width or font size of existing ones from their context menu. A sidebar lists them all and exports them to Markdown. They are saved as standard PDF annotations, so other readers show them too.
-- **Presentation mode** on a monitor you choose, with clicker support and black/white screen. Presenter view on the other monitor shows the current and next slide, the time and your notes (the sticky notes on the page), and also works alone for rehearsing.
+- **Presentation mode** on a monitor you choose, with clicker support and black/white screen.
 - Also opens EPUB, XPS, CBZ and FB2 files, read-only.
 
 ## Install (per user, no root)

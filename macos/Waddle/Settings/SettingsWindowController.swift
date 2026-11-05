@@ -20,7 +20,6 @@ struct SettingsView: View {
     @AppStorage(Preferences.Key.rememberLastPage) private var rememberLastPage = true
     @AppStorage(Preferences.Key.penWidth) private var penWidth = 2.0
     @AppStorage(Preferences.Key.presentationScreen) private var presentationScreen = ""
-    @AppStorage(Preferences.Key.presenterView) private var presenterView = true
     @AppStorage(Preferences.Key.highlightColor) private var highlight = "#FFD84D"
     @AppStorage(Preferences.Key.underlineColor) private var underline = "#E5484D"
     @AppStorage(Preferences.Key.strikeColor) private var strike = "#E5484D"
@@ -50,7 +49,6 @@ struct SettingsView: View {
                     Text("Same screen as window").tag("")
                     ForEach(NSScreen.screens.map(\.localizedName), id: \.self) { Text($0).tag($0) }
                 }
-                Toggle("Show presenter view on the other screen", isOn: $presenterView)
             }
         }
         .formStyle(.grouped)

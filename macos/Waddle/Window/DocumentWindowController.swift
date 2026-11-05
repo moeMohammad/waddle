@@ -6,7 +6,6 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
     private var toolbarController: ToolbarController!
     private var search: SearchController!
     private var presentation: PresentationController?
-    private var presenter: PresenterWindowController?
     private var fileNote = ""
 
     private var reader: ReaderViewController { split.reader }
@@ -235,7 +234,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
     @objc func presentFromStart(_ sender: Any?) { present(fromStart: true) }
 
     private func present(fromStart: Bool) {
-        guard presentation == nil, presenter == nil, let window, let pdf = pdfView.document, pdf.pageCount > 0,
+        guard presentation == nil, let window, let pdf = pdfView.document, pdf.pageCount > 0,
               let page = fromStart ? pdf.page(at: 0) : (pdfView.currentPage ?? pdf.page(at: 0))
         else { return }
         let screen = PresentationController.screen(named: Preferences.presentationScreen)
@@ -245,48 +244,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
         p.onExit = { [weak self] page in
             guard let self else { return }
             self.presentation = nil
-            self.presenter?.finish()
-            self.presenter = nil
-            self.returnFromPresenting(to: page)
+            if let page { self.pdfView.go(to: page) }
+            self.window?.makeKeyAndOrderFront(nil)
+            self.window?.makeFirstResponder(self.pdfView)
         }
-        p.onPageChanged = { [weak self] page in self?.presenter?.show(page: page) }
         presentation = p
         p.start(document: pdf, at: page, on: screen)
-        // The presenter needs a screen the audience doesn't see.
-        let others = NSScreen.screens.filter { $0 != screen }
-        if Preferences.presenterView, !others.isEmpty {
-            let own = others.contains { $0 == window.screen } ? window.screen : others.first
-            openPresenter(pdf, at: page, screen: own, audience: p)
-        }
-    }
-
-    /// Presenter view alone, as a normal window: for rehearsing, also on a single screen.
-    @objc func rehearse(_ sender: Any?) {
-        guard presentation == nil, presenter == nil, let pdf = pdfView.document, pdf.pageCount > 0,
-              let page = pdfView.currentPage ?? pdf.page(at: 0) else { return }
-        openPresenter(pdf, at: page, screen: nil, audience: nil)
-    }
-
-    private func openPresenter(_ pdf: PDFDocument, at page: PDFPage, screen: NSScreen?,
-                               audience: PresentationController?) {
-        let p = PresenterWindowController(document: pdf, page: page, screen: screen, audience: audience)
-        p.onExit = { [weak self] page in
-            guard let self else { return }
-            self.presenter = nil
-            if let audience {
-                audience.stop()
-            } else {
-                self.returnFromPresenting(to: page)
-            }
-        }
-        presenter = p
-        p.start()
-    }
-
-    private func returnFromPresenting(to page: PDFPage?) {
-        if let page { pdfView.go(to: page) }
-        window?.makeKeyAndOrderFront(nil)
-        window?.makeFirstResponder(pdfView)
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -311,8 +274,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
             return pdfView.selected != nil
         case #selector(findNext(_:)), #selector(findPrevious(_:)):
             return search.hasMatches
-        case #selector(presentFromCurrentPage(_:)), #selector(presentFromStart(_:)), #selector(rehearse(_:)):
-            return hasPDF && presentation == nil && presenter == nil
+        case #selector(presentFromCurrentPage(_:)), #selector(presentFromStart(_:)):
+            return hasPDF && presentation == nil
         case #selector(navigateBack(_:)):
             return pdfView.canGoBack
         case #selector(navigateForward(_:)):
@@ -340,7 +303,6 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
 
     func windowWillClose(_ notification: Notification) {
         presentation?.stop()
-        presenter?.finish()
         search.cancel()
         reader.saveState()
         if let url = waddleDocument.fileURL { (NSApp.delegate as? AppDelegate)?.documentClosed(url) }

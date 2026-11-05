@@ -111,7 +111,6 @@ public:
     bool addInk(int page, const QVector<QVector<QPointF>>& strokes, float width, const QColor& color);
     // withText also fills AnnotInfo::quoted, which needs the page's text.
     QVector<AnnotInfo> annotations(int page, bool withText = false);
-    QString speakerNotes(int page);   // the text of the page's sticky notes
     int annotationAt(int page, QPointF pt, float tolerance);   // index or -1
     bool deleteAnnot(int page, int index);
     bool setAnnotContents(int page, int index, const QString& text);

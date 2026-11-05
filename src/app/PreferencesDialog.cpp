@@ -32,10 +32,6 @@ PreferencesDialog::PreferencesDialog(QWidget* parent) : QDialog(parent)
     }
     form->addRow(tr("Presentation monitor:"), m_screen);
 
-    m_presenter = new QCheckBox(tr("Show presenter view on the other monitor"), this);
-    m_presenter->setChecked(Settings::presenterView());
-    form->addRow(m_presenter);
-
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     connect(buttons, &QDialogButtonBox::accepted, this, &PreferencesDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -47,6 +43,5 @@ void PreferencesDialog::accept()
     Settings::setRestoreSession(m_restoreSession->isChecked());
     Settings::setOpenInNewWindow(m_newWindow->isChecked());
     Settings::setPresentationScreen(m_screen->currentData().toString());
-    Settings::setPresenterView(m_presenter->isChecked());
     QDialog::accept();
 }

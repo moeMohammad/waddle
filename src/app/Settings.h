@@ -45,9 +45,6 @@ void setOpenInNewWindow(bool on);
 QString presentationScreen();     // QScreen::name(); empty = screen of the main window
 void setPresentationScreen(const QString& name);
 
-bool presenterView();             // on the other monitor while presenting
-void setPresenterView(bool on);
-
 bool darkMode();
 void setDarkMode(bool on);
 

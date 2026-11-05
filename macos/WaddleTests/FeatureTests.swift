@@ -98,7 +98,6 @@ final class FeatureTests: XCTestCase {
         XCTAssertTrue(markdown.contains("## Page 1\n"))
         XCTAssertTrue(markdown.contains("- **Note:** Check this\n"))
         XCTAssertTrue(markdown.contains("- **Drawing**\n"))
-        XCTAssertEqual(AnnotationIndex.speakerNotes(on: page), "Check  this")
     }
 
     // MARK: Editing existing annotations

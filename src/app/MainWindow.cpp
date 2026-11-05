@@ -4,7 +4,6 @@
 #include "app/PreferencesDialog.h"
 #include "mupdf/Document.h"
 #include "present/PresentationWindow.h"
-#include "present/PresenterWindow.h"
 #include "tools/AnnotationController.h"
 #include "view/DocumentTab.h"
 #include "view/DocumentView.h"
@@ -90,7 +89,6 @@ MainWindow::~MainWindow()
 {
     g_windows.removeAll(this);
     if (m_presentation) m_presentation->close();
-    if (m_presenter) m_presenter->close();
 }
 
 // ---------------------------------------------------------------- actions & menus
@@ -202,11 +200,6 @@ void MainWindow::createActions()
         if (auto* t = currentTab()) t->view()->setTwoPage(on);
     });
     m_twoPage->setCheckable(true);
-    m_rehearse = make(tr("&Rehearse with Presenter View"), {"view-presentation"}, QKeySequence(), [this] {
-        auto* t = currentTab();
-        if (!t || m_presentation || m_presenter) return;
-        openPresenter(t, t->view()->currentPage(), nullptr, nullptr);
-    });
 
     m_goTo = make(tr("&Go to Page…"), {"go-jump"}, QKeySequence(Qt::CTRL | Qt::Key_G), [this] {
         auto* t = currentTab();
@@ -340,7 +333,6 @@ void MainWindow::createMenus()
     view->addSeparator();
     view->addAction(m_presentStart);
     view->addAction(m_presentCurrent);
-    view->addAction(m_rehearse);
 
     QMenu* go = menuBar()->addMenu(tr("&Go"));
     go->addAction(m_goBack);
@@ -606,7 +598,7 @@ void MainWindow::updateActions()
     for (QAction* a : {m_saveAs, m_closeTabAct, m_copy, m_selectAll, m_find, m_findNext, m_findPrev, m_zoomIn,
                        m_zoomOut, m_zoomReset, m_fitWidth, m_fitPage, m_rotateCw, m_rotateCcw, m_presentStart,
                        m_presentCurrent, m_goTo, m_nextPage, m_prevPage, m_firstPage, m_lastPage, m_sidebar,
-                       m_twoPage, m_bookmark, m_rehearse})
+                       m_twoPage, m_bookmark})
         a->setEnabled(has);
     m_save->setEnabled(pdf && t->hasUnsavedWork());
     m_saveAs->setEnabled(pdf);
@@ -734,7 +726,6 @@ void MainWindow::startPresentation(bool fromCurrent)
     auto* t = currentTab();
     if (!t) return;
     if (m_presentation) m_presentation->close();
-    if (m_presenter) m_presenter->close();
     QScreen* screen = nullptr;
     const QString wanted = Settings::presentationScreen();
     for (QScreen* s : QGuiApplication::screens())
@@ -750,31 +741,6 @@ void MainWindow::startPresentation(bool fromCurrent)
     w->showFullScreen();
     w->raise();
     w->activateWindow();
-
-    // The presenter needs a screen the audience doesn't see, preferably this window's.
-    QScreen* other = nullptr;
-    for (QScreen* s : QGuiApplication::screens())
-        if (s != screen && (!other || s == this->screen())) other = s;
-    if (other && Settings::presenterView()) openPresenter(t, start, w, other);
-}
-
-void MainWindow::openPresenter(DocumentTab* tab, int page, PresentationWindow* audience, QScreen* screen)
-{
-    auto* p = new PresenterWindow(tab->sharedDocument(), page, audience, screen);
-    m_presenter = p;
-    if (audience) {
-        connect(audience, &PresentationWindow::pageChanged, p, &PresenterWindow::showPage);
-        connect(audience, &PresentationWindow::finished, p, &QWidget::close);
-    } else {
-        QPointer<DocumentTab> t(tab);
-        connect(p, &PresenterWindow::finished, this, [t](int page) {
-            if (t) t->view()->goToPage(page);   // back to the tab at the rehearsed page
-        });
-    }
-    if (screen) p->showFullScreen();   // on Wayland, full screen is how a window picks its output
-    else p->show();
-    p->raise();
-    p->activateWindow();
 }
 
 void MainWindow::toggleFullScreen()
@@ -876,7 +842,6 @@ void MainWindow::closeEvent(QCloseEvent* e)
     if (isFullScreen()) showNormal();
     Settings::setWindowGeometry(saveGeometry(), saveState());
     if (m_presentation) m_presentation->close();
-    if (m_presenter) m_presenter->close();
     e->accept();
 }
 

@@ -2,13 +2,12 @@ import AppKit
 import PDFKit
 
 /// Full-screen, one page at a time, on a chosen screen. Uses the same PDFDocument as the tab.
-final class PresentationController: NSObject {
+final class PresentationController {
     private let view = PresentationPDFView()
     private var window: PresentationWindow?
     private var activity: NSObjectProtocol?
     private var stopped = false
     var onExit: ((PDFPage?) -> Void)?
-    var onPageChanged: ((PDFPage) -> Void)?
 
     /// The screen with this localized name, or nil for "same screen as the window"
     /// (also when that screen is no longer connected).
@@ -41,8 +40,6 @@ final class PresentationController: NSObject {
         view.hideScrollers()
         view.go(to: page)
         view.onExit = { [weak self] in self?.stop() }
-        NotificationCenter.default.addObserver(self, selector: #selector(pageChanged(_:)),
-                                               name: .PDFViewPageChanged, object: view)
 
         window = w
         w.makeKeyAndOrderFront(nil)
@@ -53,17 +50,9 @@ final class PresentationController: NSObject {
             options: [.idleDisplaySleepDisabled, .userInitiated], reason: "Presenting")
     }
 
-    @objc private func pageChanged(_ note: Notification) {
-        if let page = view.currentPage { onPageChanged?(page) }
-    }
-
-    /// Keys pressed in the presenter window work as if pressed here.
-    func forward(_ event: NSEvent) { view.keyDown(with: event) }
-
     func stop() {
         guard !stopped else { return }
         stopped = true
-        NotificationCenter.default.removeObserver(self)
         let page = view.currentPage
         view.onExit = nil
         window?.orderOut(nil)

@@ -63,13 +63,4 @@ enum AnnotationIndex {
         }
         return out
     }
-
-    /// Speaker notes: the text of the sticky notes on a page.
-    static func speakerNotes(on page: PDFPage) -> String {
-        page.annotations
-            .filter { AnnotationFactory.subtype($0) == "Text" }
-            .compactMap { $0.contents }
-            .filter { !$0.isEmpty }
-            .joined(separator: "\n\n")
-    }
 }

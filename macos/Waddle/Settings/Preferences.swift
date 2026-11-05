@@ -20,7 +20,6 @@ enum Preferences {
         static let darkPages = "darkPages"
         static let searchMatchCase = "searchMatchCase"
         static let searchWholeWord = "searchWholeWord"
-        static let presenterView = "presenterView"
     }
 
     /// How a file was last being read.
@@ -61,14 +60,12 @@ enum Preferences {
             Key.textColor: "#000000",
             Key.penWidth: 2.0,
             Key.rememberLastPage: true,
-            Key.presenterView: true,
         ])
     }
 
     static var openInTabs: Bool { defaults.bool(forKey: Key.openInTabs) }
     static var presentationScreen: String { defaults.string(forKey: Key.presentationScreen) ?? "" }
     static var rememberLastPage: Bool { defaults.bool(forKey: Key.rememberLastPage) }
-    static var presenterView: Bool { defaults.bool(forKey: Key.presenterView) }
 
     static var darkPages: Bool {
         get { defaults.bool(forKey: Key.darkPages) }

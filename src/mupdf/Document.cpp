@@ -927,14 +927,6 @@ QVector<AnnotInfo> Document::annotations(int page, bool withText)
     return out;
 }
 
-QString Document::speakerNotes(int page)
-{
-    QStringList notes;
-    for (const AnnotInfo& a : annotations(page))
-        if (a.type == PDF_ANNOT_TEXT && !a.contents.isEmpty()) notes << a.contents;
-    return notes.join(QStringLiteral("\n\n"));
-}
-
 int Document::annotationAt(int page, QPointF pt, float tolerance)
 {
     if (!m_pdf) return -1;

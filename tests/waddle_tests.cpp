@@ -6,8 +6,6 @@
 #include "mupdf/MuContext.h"
 #include "render/PageCache.h"
 #include "render/RenderQueue.h"
-#include "present/PresentationWindow.h"
-#include "present/PresenterWindow.h"
 #include "tools/AnnotationController.h"
 #include "tools/AnnotationExport.h"
 #include "tools/SearchController.h"
@@ -58,12 +56,10 @@ private slots:
     void searchOptions();
     void annotationDetailsAndEdits();
     void annotationMarkdown();
-    void speakerNotes();
     void bookmarkToggling();
     void navigationHistory();
     void twoPageLayout();
     void tryLinksDoesNotBlock();
-    void presenterFollowsAudience();
     void mainWindowScreenshot();
 
 private:
@@ -733,17 +729,6 @@ void WaddleTests::annotationMarkdown()
                                 "- **Note:** Check this\n\n## Page 2\n\n- **Drawing**\n"));
 }
 
-void WaddleTests::speakerNotes()
-{
-    auto doc = Document::open(makePdf(QStringLiteral("notes.pdf"), 2));
-    doc->finishOpen();
-    QVERIFY(doc->addNote(0, QPointF(50, 50), QStringLiteral("First"), Qt::yellow));
-    QVERIFY(doc->addNote(0, QPointF(90, 50), QStringLiteral("Second"), Qt::yellow));
-    QVERIFY(doc->addFreeText(0, QRectF(60, 500, 200, 40), QStringLiteral("on the slide"), 12, Qt::black));
-    QCOMPARE(doc->speakerNotes(0), QStringLiteral("First\n\nSecond"));
-    QCOMPARE(doc->speakerNotes(1), QString());
-}
-
 void WaddleTests::bookmarkToggling()
 {
     QCOMPARE(Settings::toggledBookmark({1, 5}, 3), QVector<int>({1, 3, 5}));
@@ -813,35 +798,6 @@ void WaddleTests::tryLinksDoesNotBlock()
     QVector<LinkInfo> links;
     QVERIFY(doc->tryLinks(0, &links));
     QVERIFY(links.isEmpty());
-}
-
-void WaddleTests::presenterFollowsAudience()
-{
-    auto doc = Document::open(makePdf(QStringLiteral("presenter.pdf"), 4));
-    doc->finishOpen();
-    QVERIFY(doc->addNote(2, QPointF(50, 50), QStringLiteral("say this"), Qt::yellow));
-
-    QPointer<PresenterWindow> alone = new PresenterWindow(doc, 1, nullptr, nullptr);
-    alone->show();
-    QVERIFY(QTest::qWaitForWindowExposed(alone.data()));
-    QSignalSpy done(alone.data(), &PresenterWindow::finished);
-    QTest::keyClick(alone.data(), Qt::Key_Right);
-    QCOMPARE(alone->currentPage(), 2);
-    QTest::keyClick(alone.data(), Qt::Key_Escape);
-    QCOMPARE(done.count(), 1);
-    QCOMPARE(done.first().first().toInt(), 2);
-
-    QPointer<PresentationWindow> audience = new PresentationWindow(doc, 0, nullptr);
-    audience->show();
-    QPointer<PresenterWindow> presenter = new PresenterWindow(doc, 0, audience.data(), nullptr);
-    connect(audience.data(), &PresentationWindow::pageChanged, presenter.data(), &PresenterWindow::showPage);
-    presenter->show();
-    QVERIFY(QTest::qWaitForWindowExposed(presenter.data()));
-    QTest::keyClick(presenter.data(), Qt::Key_Space);
-    QCOMPARE(audience->currentPage(), 1);
-    QCOMPARE(presenter->currentPage(), 1);
-    presenter->close();
-    QTRY_VERIFY(audience.isNull());
 }
 
 void WaddleTests::mainWindowScreenshot()

@@ -143,7 +143,6 @@ enum MainMenu {
                        #selector(DocumentWindowController.presentFromCurrentPage(_:)), "p", [.command, .option]))
         m.addItem(item("Present from Start",
                        #selector(DocumentWindowController.presentFromStart(_:)), "p", [.command, .option, .shift]))
-        m.addItem(item("Rehearse with Presenter View", #selector(DocumentWindowController.rehearse(_:))))
         return m
     }
 

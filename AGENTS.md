@@ -116,7 +116,6 @@ src/
     AnnotationExport.*    Markdown export, in the same format as the Mac app
   present/
     PresentationWindow.*  full-screen one-page view, keys/clicker, black/white screen, screensaver inhibit (DBus)
-    PresenterWindow.*     current + next slide, timer, speaker notes (sticky notes); alone it is the rehearsal mode
 tests/waddle_tests.cpp    Qt Test suite (makes its own PDFs with QPdfWriter)
 ```
 

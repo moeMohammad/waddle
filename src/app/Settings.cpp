@@ -142,9 +142,6 @@ void setOpenInNewWindow(bool on) { QSettings().setValue("openInNewWindow", on); 
 QString presentationScreen() { return QSettings().value("presentationScreen").toString(); }
 void setPresentationScreen(const QString& name) { QSettings().setValue("presentationScreen", name); }
 
-bool presenterView() { return QSettings().value("presenterView", true).toBool(); }
-void setPresenterView(bool on) { QSettings().setValue("presenterView", on); }
-
 bool searchMatchCase() { return QSettings().value("searchMatchCase", false).toBool(); }
 void setSearchMatchCase(bool on) { QSettings().setValue("searchMatchCase", on); }
 bool searchWholeWord() { return QSettings().value("searchWholeWord", false).toBool(); }
