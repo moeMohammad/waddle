@@ -12,14 +12,21 @@ namespace Waddle;
 ///   drag PAGE X0 Y0 X1 Y1
 ///   click PAGE X Y
 ///   move PAGE X Y
+///   glide PAGE DIPS      starts a smooth scroll
+///   frames PAGE          replies with the longest frame while gliding, in milliseconds
+///   present PAGE         steps a presentation to that page
+///   print PAGE           opens the print dialog
 /// </summary>
 internal static class TestDriver
 {
     private const int DragSteps = 12;
     private const double Pressure = 0.5;
 
+    private static MainWindow? s_window;
+
     public static void Start(MainWindow window)
     {
+        s_window = window;
         var name = Environment.GetEnvironmentVariable("WADDLE_TEST_PIPE");
         if (string.IsNullOrEmpty(name)) return;
         var thread = new Thread(() => Serve(name, window)) { IsBackground = true };
@@ -38,8 +45,7 @@ internal static class TestDriver
                     var done = new TaskCompletionSource<string>();
                     window.DispatcherQueue.TryEnqueue(() => {
                         try {
-                            Run(window.ActiveView, line);
-                            done.SetResult("ok");
+                            done.SetResult(Run(window.ActiveView, line));
                         } catch (Exception e) {
                             done.SetResult("error: " + e.Message);
                         }
@@ -52,7 +58,7 @@ internal static class TestDriver
         }
     }
 
-    private static void Run(DocumentView? view, string line)
+    private static string Run(DocumentView? view, string line)
     {
         if (view == null) throw new InvalidOperationException("no document");
         var parts = line.Split(' ');
@@ -78,9 +84,23 @@ internal static class TestDriver
             view.Release(to);
             break;
         }
+        case "glide":
+            view.TestGlide(Number(2));
+            break;
+        case "frames":
+            var longest = view.LongestGlideFrameSeconds * 1000;
+            view.LongestGlideFrameSeconds = 0;
+            return $"{longest:F1} gliding={view.IsGliding}";
+        case "print":
+            view.DispatcherQueue.TryEnqueue(() => s_window?.TestPrint());
+            break;
+        case "present":
+            PresentationView.Active?.TestGoTo(page);
+            break;
         default:
             throw new InvalidOperationException("unknown command");
         }
+        return "ok";
     }
 }
 #endif

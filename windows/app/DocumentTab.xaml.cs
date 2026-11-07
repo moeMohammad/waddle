@@ -66,6 +66,10 @@ public sealed partial class DocumentTab : UserControl, IDisposable
     public string DisplayName => Path.GetFileName(FilePath);
     public bool IsModified { get; private set; }
     public bool HasUnsavedWork => IsModified || View.IsEditingTextBox;
+    // Cached, because the toolbar reads these on every page change while scrolling, and asking
+    // the core would wait for the document lock.
+    public bool CanUndo { get; private set; }
+    public bool CanRedo { get; private set; }
     public bool SidebarVisible => SidePanel.Visibility == Visibility.Visible;
     public List<int> Bookmarks => App.Settings.FileStateFor(FilePath).Bookmarks;
 
@@ -124,9 +128,16 @@ public sealed partial class DocumentTab : UserControl, IDisposable
         StateChanged?.Invoke();
     }
 
+    private void RefreshHistory()
+    {
+        CanUndo = View.Document.CanUndo;
+        CanRedo = View.Document.CanRedo;
+    }
+
     private void OnAnnotationsChanged(int page)
     {
         IsModified = true;
+        RefreshHistory();
         SidePanel.OnAnnotationsChanged(page);
         StateChanged?.Invoke();
     }
@@ -207,6 +218,7 @@ public sealed partial class DocumentTab : UserControl, IDisposable
         }
         _lastSaveTicks = Environment.TickCount64;
         IsModified = false;
+        RefreshHistory();
         View.ClearAnnotationSelection();
         View.AllPagesChanged();
         StateChanged?.Invoke();

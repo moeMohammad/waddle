@@ -16,6 +16,7 @@ public sealed partial class DocumentView
     private const int TileThreshold = 4096;   // physical pixels; bigger pages render in tiles
     private const int TileSize = 1024;
     private const int TileBaseSize = 2048;    // the long side of the blurry image under the tiles
+    private const int PagesAhead = 2;
 
     private static readonly Color s_darkPage = Colors.Black;
     private static readonly Color s_selection = Color.FromArgb(90, 0x33, 0x99, 0xFF);
@@ -54,9 +55,11 @@ public sealed partial class DocumentView
         }
         DrawLiveStroke(session);
 
-        // Render the neighbours too, so scrolling to them shows sharp pages at once.
-        if (first > 0) Prepare(first - 1, dpiScale);
-        if (last + 1 < _pages.Length) Prepare(last + 1, dpiScale);
+        // Render ahead too, so scrolling reaches pages that are already sharp.
+        for (var i = 1; i <= PagesAhead; ++i) {
+            if (first - i >= 0) Prepare(first - i, dpiScale);
+            if (last + i < _pages.Length) Prepare(last + i, dpiScale);
+        }
         LoadVisibleLinks(first, last);
     }
 

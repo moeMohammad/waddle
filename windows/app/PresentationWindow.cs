@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Text;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
@@ -52,6 +53,15 @@ public sealed partial class PresentationWindow : Window
 
 internal sealed partial class PresentationView : UserControl
 {
+    private const float CounterFontSize = 22;
+    private const float CounterMargin = 24;
+    private const float CounterPaddingX = 14;
+    private const float CounterPaddingY = 8;
+    private const float CounterRadius = 8;
+
+    private static readonly TimeSpan s_counterTime = TimeSpan.FromSeconds(2);
+    private static readonly Color s_counterBackground = Color.FromArgb(170, 0, 0, 0);
+
     private enum Blank
     {
         None,
@@ -67,8 +77,11 @@ internal sealed partial class PresentationView : UserControl
     private readonly RenderGeneration _generation = new();
     private readonly HashSet<RenderRequest> _inFlight = [];
     private readonly Microsoft.UI.Dispatching.DispatcherQueue _dispatcher;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _counterTimer;
+    private readonly CanvasTextFormat _counterFormat = new() { FontSize = CounterFontSize };
     private Blank _blank;
     private string _digits = "";
+    private bool _showCounter;
 
     public PresentationView(PdfDocument document, PageBounds[] pages, int startPage, long version, bool dark)
     {
@@ -79,10 +92,20 @@ internal sealed partial class PresentationView : UserControl
         CurrentPage = Math.Clamp(startPage, 0, pages.Length - 1);
         _dispatcher = DispatcherQueue;
         IsTabStop = true;
+        _counterTimer = _dispatcher.CreateTimer();
+        _counterTimer.Interval = s_counterTime;
+        _counterTimer.IsRepeating = false;
+        _counterTimer.Tick += (_, _) => {
+            _showCounter = false;
+            _canvas!.Invalidate();
+        };
 
         _canvas = new CanvasControl { ClearColor = Colors.Black };
         _canvas.Draw += OnDraw;
         Content = _canvas;
+#if DEBUG
+        Active = this;
+#endif
         KeyDown += OnKeyDown;
         PointerPressed += OnPointerPressed;
         PointerWheelChanged += OnWheel;
@@ -92,13 +115,40 @@ internal sealed partial class PresentationView : UserControl
 
     public int CurrentPage { get; private set; }
 
+#if DEBUG
+    public static PresentationView? Active { get; private set; }
+    public void TestGoTo(int page) => SetPage(page);
+#endif
+
     private void SetPage(int page)
     {
         var target = Math.Clamp(page, 0, _pages.Length - 1);
         if (target == CurrentPage) return;
         CurrentPage = target;
         _blank = Blank.None;
+        ShowCounter();
+    }
+
+    /// <summary>Shows "current / total" for a moment.</summary>
+    private void ShowCounter()
+    {
+        _showCounter = true;
+        _counterTimer.Stop();
+        _counterTimer.Start();
         _canvas.Invalidate();
+    }
+
+    private void DrawCounter(CanvasDrawingSession session, CanvasControl canvas)
+    {
+        if (!_showCounter && _digits.Length == 0) return;
+        var text = _digits.Length > 0 ? $"Go to page: {_digits}" : $"{CurrentPage + 1} / {_pages.Length}";
+        using var layout = new CanvasTextLayout(session, text, _counterFormat, float.MaxValue, float.MaxValue);
+        var width = (float)layout.LayoutBounds.Width + 2 * CounterPaddingX;
+        var height = (float)layout.LayoutBounds.Height + 2 * CounterPaddingY;
+        var left = (float)canvas.ActualWidth - width - CounterMargin;
+        var top = (float)canvas.ActualHeight - height - CounterMargin;
+        session.FillRoundedRectangle(left, top, width, height, CounterRadius, CounterRadius, s_counterBackground);
+        session.DrawTextLayout(layout, left + CounterPaddingX, top + CounterPaddingY, Colors.White);
     }
 
     private void OnDraw(CanvasControl sender, CanvasDrawEventArgs args)
@@ -137,6 +187,7 @@ internal sealed partial class PresentationView : UserControl
             var nextRequest = Request(CurrentPage + 1, nextFit * dpiScale);
             if (BitmapCache.Sharp(nextRequest) == null) Enqueue(nextRequest, RenderPriority.Nearby, sender.Dpi);
         }
+        DrawCounter(session, sender);
     }
 
     private RenderRequest Request(int page, double scale) =>
@@ -168,10 +219,12 @@ internal sealed partial class PresentationView : UserControl
         var key = e.Key;
         if (key is >= VirtualKey.Number0 and <= VirtualKey.Number9) {
             _digits += (char)('0' + (key - VirtualKey.Number0));
+            _canvas.Invalidate();
             return;
         }
         if (key is >= VirtualKey.NumberPad0 and <= VirtualKey.NumberPad9) {
             _digits += (char)('0' + (key - VirtualKey.NumberPad0));
+            _canvas.Invalidate();
             return;
         }
 
@@ -180,12 +233,14 @@ internal sealed partial class PresentationView : UserControl
             if (_digits.Length > 0 && int.TryParse(_digits, out var number)) SetPage(number - 1);
             else SetPage(CurrentPage + 1);
             _digits = "";
+            _canvas.Invalidate();
             break;
         case VirtualKey.Right or VirtualKey.Down or VirtualKey.Space or VirtualKey.PageDown or VirtualKey.N:
             SetPage(CurrentPage + 1);
             break;
         case VirtualKey.Back when _digits.Length > 0:
             _digits = _digits[..^1];
+            _canvas.Invalidate();
             break;
         case VirtualKey.Left or VirtualKey.Up or VirtualKey.Back or VirtualKey.PageUp or VirtualKey.P:
             SetPage(CurrentPage - 1);

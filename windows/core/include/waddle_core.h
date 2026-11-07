@@ -22,6 +22,7 @@ extern "C" {
 #endif
 
 typedef struct wdl_document wdl_document;
+typedef struct wdl_print_job wdl_print_job;
 
 typedef enum wdl_status {
     WDL_OK = 0,
@@ -173,6 +174,18 @@ WDL_API wdl_status wdl_save(wdl_document* doc);
 WDL_API wdl_status wdl_save_as(wdl_document* doc, const char* utf8_path);
 // Discards unsaved changes and reads the file again.
 WDL_API wdl_status wdl_reload(wdl_document* doc);
+
+// ---- Printing ----------------------------------------------------------------------------
+
+// Shows the print dialog. *job stays null if the user cancels. Call it on the UI thread.
+WDL_API wdl_status wdl_print_dialog(void* owner_window, int32_t page_count, int32_t current_page, wdl_print_job** job);
+// A named printer, without the dialog. A non-empty output path suits file printers, and a
+// negative first_page means every page.
+WDL_API wdl_status wdl_print_open(const char* utf8_printer, const char* utf8_output_file, int32_t first_page,
+                                  int32_t last_page, wdl_print_job** job);
+// Renders and sends the job's pages, so call it from a worker.
+WDL_API wdl_status wdl_print_document(wdl_document* doc, wdl_print_job* job, const char* utf8_title, int32_t page_count);
+WDL_API void wdl_print_close(wdl_print_job* job);
 
 #ifdef __cplusplus
 }

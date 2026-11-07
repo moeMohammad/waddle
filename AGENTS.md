@@ -18,17 +18,17 @@ Check which OS you're on first, then read that platform's doc before changing it
 
 ## Adding a feature
 
-**A feature request applies to every platform, unless the user names specific ones.** That means Linux, macOS and Windows.
+**A feature request applies only to the platform you're working on, which is this machine's OS, unless the user names others.** Don't change the other apps.
 
-1. **Build it in every app.** Use each platform's own conventions and frameworks. Don't port code line by line, and keep the behaviour and file format the same.
-2. **Push back only if the feature won't work on a platform.** Being harder, slower or more code on one platform isn't a reason. If it really can't work there, explain why and suggest the closest alternative, then wait for the user's decision on that platform. Keep going on the others.
-3. **If you can't build a platform on this machine, still write its code.** Then say plainly what wasn't built or tested, and give the user the commands to run there. Never report that code as verified. Each app only builds on its own OS: macOS code needs a Mac, and Windows code needs Windows.
-4. **Update the docs in the same change:**
-   - `docs/shared-spec.md`: the feature table, plus any change to the format, shortcuts or defaults.
-   - The platform docs, if the architecture, layout, commands or pitfalls changed.
+1. **Build it in this platform's app,** using its own conventions and frameworks.
+2. **Push back only if the feature won't work on this platform.** Being harder, slower or more code isn't a reason. If it really can't work, explain why and suggest the closest alternative.
+3. **Update the docs in the same change:**
+   - `docs/shared-spec.md`: the feature table, plus any change to the format, shortcuts or defaults. A feature only one app has shows as No for the others.
+   - The platform doc, if the architecture, layout, commands or pitfalls changed.
    - `README.md`, if users will notice the change.
+4. **When you're done, ask the user whether they want it on the other platforms.** Name the features, and wait for their answer before changing those apps.
 
-If an agreed alternative makes a platform behave differently, record that difference in `docs/shared-spec.md`.
+If the user asks for work on a platform you can't build here, still write its code. Then say plainly what wasn't built or tested, and give them the commands to run there. Never report that code as verified. Each app only builds on its own OS.
 
 ## Rules for every platform
 

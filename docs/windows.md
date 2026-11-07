@@ -2,7 +2,7 @@
 
 Read this before changing anything in `windows/`. It is a separate native app: a **C# and WinUI 3** interface over a small **C++20** DLL that wraps **MuPDF 1.26**, the same engine as the Linux app. It shares no code with the other apps, only the features and file format in [shared-spec.md](shared-spec.md).
 
-**Status:** it has the Linux app's features except for the gaps in [What's next](#whats-next).
+**Status:** it has every feature in the shared spec. See [What's next](#whats-next) for what's left.
 
 ---
 
@@ -63,6 +63,7 @@ windows/
     src/Document.*             wraps fz_document: open, render, text, links, annotations, undo, save
     src/FileOps.*              Win32 file work with UTF-8 paths: atomic replace, final path
     src/MuContext.*            per-thread fz_context, MU_TRY, MuError
+    src/Print.*                print dialog, printer output through GDI
   engine/                      Waddle.Engine: everything that needs no window
     NativeMethods.cs           LibraryImport bindings, DocumentHandle (SafeHandle)
     Models.cs                  PageBounds, Quad, RgbColor, LinkInfo, AnnotationInfo and so on
@@ -77,6 +78,8 @@ windows/
     AppSettings.cs             settings.json: per-file state, recent files, session, tool options
     NavigationHistory.cs       back and forward
     InkSmoothing.cs            pen stroke smoothing and pressure
+    SmoothScroller.cs          the easing behind smooth scrolling
+    PrintJob.cs                a printer and the pages to send it
   app/                         Waddle.exe (WinUI 3)
     Program.cs                 Main: single-instance hand-over, --new-window
     App.xaml*                  startup, the settings object, the window list
@@ -133,6 +136,15 @@ The rules in `core/src/MuContext.h` are the same as on Linux: never `return` out
 - `RenderGeneration.Advance()` (zoom, rotation, dark mode, DPI change, scrolling far) makes queued jobs drop out. A job dropped as stale still reports back, so the view can ask again if the page is still on screen.
 - Every bitmap belongs to the GPU device, so a lost device clears `BitmapCache`.
 
+### Scrolling
+- `GlideBy` is for wheel and key scrolling: it eases towards a target, frame by frame, on `CompositionTarget.Rendering`. `ScrollTo` jumps, and cancels any glide. Scrollbars, panning and page jumps use it.
+- `SetScroll` runs every frame while gliding, so it only sets the bars' values. Setting a bar's range or visibility would trigger a layout pass each time.
+- Anything that runs on a page change runs during scrolling, so it must not wait for the document lock. `DocumentTab.CanUndo` and `CanRedo` are cached for that reason.
+- `PagesAhead` renders beyond the visible pages, so a glide reaches sharp pages.
+
+### Printing
+`Print.cpp` uses `PrintDlgEx` and a GDI printer context, because WinUI 3 has no simple print path for unpackaged apps. Each page is rendered by MuPDF, capped at 300 DPI, and sent as a 24-bit image, fitted to the paper and turned if that fills it better. Annotations print, and dark pages don't.
+
 ### Coordinates and layout
 `PageLayout` positions pages in DIPs, with the same margins, gaps and zoom limits as Linux. `PageTransform` maps page space to the view and back, including rotation and the CropBox origin. Never hand-roll this maths, because the tests check the round trips.
 
@@ -175,6 +187,8 @@ Each of these has already cost time here:
   - UI Automation drives menus, buttons and dialogs without taking over the keyboard or mouse.
   - A **Debug** build with `WADDLE_TEST_PIPE` set accepts pointer input over a named pipe. See `TestDriver.cs`. It isn't in Release builds.
   - Capture **the app's window only**, with `PrintWindow` and the `PW_RENDERFULLCONTENT` flag. Never use `CopyFromScreen`: it captures whatever is on the user's screen.
+- **Tests must only print to `Microsoft Print to PDF`,** with an output path, so nothing reaches a real printer. To check the print dialog, open it and only ever close it. On Windows 11 it runs in its own process, as a window titled `Waddle - Print`, so looking for it inside Waddle finds nothing, and the main window stays blocked until it closes. Check the print queue is empty afterwards.
+- The driver can also measure scrolling: `glide` starts one, and `frames` gives the longest frame. A display refresh is about 7 to 17 ms, so frames should stay near that.
 - Check these by hand when relevant, because the driver skips the real pointer events: a real mouse and keyboard, tool letters, Ctrl+wheel zoom, touch and stylus pressure, drag and drop, the file pickers, opening from Explorer, presentation keys, and moving the window between monitors with different scales.
 
 ## Definition of done for a change
@@ -188,7 +202,6 @@ Each of these has already cost time here:
 
 ## What's next
 
-- **Printing.** The Linux app doesn't have it either. It needs a design, because WinUI 3 has no simple print path for unpackaged apps.
-- **Polish:** a resizable sidebar, remembering the window size, hiding the cursor during presentations.
+- **Polish:** a resizable sidebar, remembering the window size, hiding the cursor during presentations, and a way to cancel a print.
 
 **Before distributing it:** `waddle_core.dll` needs the Visual C++ runtime (`MSVCP140.dll`, `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll`), which the install doesn't carry yet. It works here because this PC has it, but a clean machine will fail to load the DLL. Also check that the Windows App SDK's license terms fit with the AGPL before shipping binaries.

@@ -2,6 +2,7 @@
 // exception escape, because the caller is managed code.
 #include "Document.h"
 #include "MuContext.h"
+#include "Print.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -294,6 +295,31 @@ wdl_status wdl_save_as(wdl_document* doc, const char* path)
 wdl_status wdl_reload(wdl_document* doc)
 {
     return call(doc, true, [&](Document& d) { d.reload(); });
+}
+
+wdl_status wdl_print_dialog(void* owner, int32_t pageCount, int32_t currentPage, wdl_print_job** job)
+{
+    if (!job || pageCount <= 0) return WDL_BAD_ARGUMENT;
+    *job = nullptr;
+    return guarded([&] { *job = waddle::print::showDialog(owner, pageCount, currentPage); });
+}
+
+wdl_status wdl_print_open(const char* printer, const char* outputFile, int32_t firstPage, int32_t lastPage, wdl_print_job** job)
+{
+    if (!printer || !outputFile || !job) return WDL_BAD_ARGUMENT;
+    *job = nullptr;
+    return guarded([&] { *job = waddle::print::open(printer, outputFile, firstPage, lastPage); });
+}
+
+wdl_status wdl_print_document(wdl_document* doc, wdl_print_job* job, const char* title, int32_t pageCount)
+{
+    return call(doc, job && title && pageCount > 0,
+                [&](Document& d) { waddle::print::printDocument(*job, d, title, pageCount); });
+}
+
+void wdl_print_close(wdl_print_job* job)
+{
+    waddle::print::close(job);
 }
 
 } // extern "C"

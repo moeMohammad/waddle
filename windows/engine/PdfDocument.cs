@@ -310,6 +310,9 @@ public sealed unsafe class PdfDocument : IDisposable
     /// <summary>Discards unsaved changes and reads the file again.</summary>
     public void Reload() => NativeMethods.Check(NativeMethods.wdl_reload(_handle));
 
+    internal void Print(PrintJobHandle job, string title, int pageCount) =>
+        NativeMethods.Check(NativeMethods.wdl_print_document(_handle, job, title, pageCount));
+
     public void Dispose() => _handle.Dispose();
 
     private static T Parse<T>(string json) =>

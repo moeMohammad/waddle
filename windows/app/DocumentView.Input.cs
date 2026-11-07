@@ -123,11 +123,11 @@ public sealed partial class DocumentView
         if (e.KeyModifiers.HasFlag(VirtualKeyModifiers.Control))
             SetZoom(_zoom * Math.Pow(WheelZoomFactor, notches), point.Position);
         else if (point.Properties.IsHorizontalMouseWheel)
-            ScrollTo(_scrollX + notches * WheelStep, _scrollY);
+            GlideBy(notches * WheelStep, 0);
         else if (e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift))
-            ScrollTo(_scrollX - notches * WheelStep, _scrollY);
+            GlideBy(-notches * WheelStep, 0);
         else
-            ScrollTo(_scrollX, _scrollY - notches * WheelStep);
+            GlideBy(0, -notches * WheelStep);
         e.Handled = true;
     }
 
@@ -406,13 +406,13 @@ public sealed partial class DocumentView
 
         var page = ViewportHeight - LineStep;
         switch (e.Key) {
-        case VirtualKey.Up: ScrollTo(_scrollX, _scrollY - LineStep); break;
-        case VirtualKey.Down: ScrollTo(_scrollX, _scrollY + LineStep); break;
-        case VirtualKey.Left: ScrollTo(_scrollX - LineStep, _scrollY); break;
-        case VirtualKey.Right: ScrollTo(_scrollX + LineStep, _scrollY); break;
-        case VirtualKey.PageUp: ScrollTo(_scrollX, _scrollY - page); break;
-        case VirtualKey.PageDown: ScrollTo(_scrollX, _scrollY + page); break;
-        case VirtualKey.Space: ScrollTo(_scrollX, _scrollY + (IsDown(VirtualKey.Shift) ? -page : page)); break;
+        case VirtualKey.Up: GlideBy(0, -LineStep); break;
+        case VirtualKey.Down: GlideBy(0, LineStep); break;
+        case VirtualKey.Left: GlideBy(-LineStep, 0); break;
+        case VirtualKey.Right: GlideBy(LineStep, 0); break;
+        case VirtualKey.PageUp: GlideBy(0, -page); break;
+        case VirtualKey.PageDown: GlideBy(0, page); break;
+        case VirtualKey.Space: GlideBy(0, IsDown(VirtualKey.Shift) ? -page : page); break;
         case VirtualKey.Home: GoToPage(0); break;
         case VirtualKey.End: GoToPage(_pages.Length - 1); break;
         case VirtualKey.Delete or VirtualKey.Back: DeleteSelectedAnnotation(); break;

@@ -1,8 +1,10 @@
+using System.Diagnostics;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
 using Waddle.Engine;
 using Windows.Foundation;
 using Windows.UI;
@@ -41,6 +43,9 @@ public sealed partial class DocumentView : UserControl, IDisposable
     private double _scrollX;
     private double _scrollY;
     private int _pendingPage = -1;         // shown once the first layout exists
+    private readonly SmoothScroller _glide = new();
+    private bool _gliding;
+    private long _lastFrameTicks;
     private bool _updatingBars;
     private bool _disposed;
 
@@ -65,6 +70,13 @@ public sealed partial class DocumentView : UserControl, IDisposable
 
     /// <summary>A page's annotations changed. -1 means every page.</summary>
     public event Action<int>? AnnotationsChanged;
+
+#if DEBUG
+    /// <summary>For measuring smoothness from the test driver.</summary>
+    internal double LongestGlideFrameSeconds { get; set; }
+    internal bool IsGliding => _gliding;
+    internal void TestGlide(double dy) => GlideBy(0, dy);
+#endif
 
     public PdfDocument Document => _document;
     public DocumentSearch Search { get; }
@@ -243,6 +255,7 @@ public sealed partial class DocumentView : UserControl, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        StopGliding();
         _generation.Advance();
         Search.Dispose();
         PageCanvas.RemoveFromVisualTree();
@@ -297,15 +310,61 @@ public sealed partial class DocumentView : UserControl, IDisposable
                                    anchor is { } point ? (point.X, point.Y) : null);
         _layoutViewport = Viewport;
         ScrollTo(scroll.X, scroll.Y);
+        UpdateBars();
         if (before == null) ShowPendingPage();
         NotifyState();
     }
 
+    /// <summary>Jumps straight there. Use <see cref="GlideBy"/> for wheel and key scrolling.</summary>
     private void ScrollTo(double x, double y)
+    {
+        StopGliding();
+        SetScroll(x, y);
+    }
+
+    /// <summary>Moves the view smoothly. Further calls while it moves just extend the trip.</summary>
+    private void GlideBy(double dx, double dy)
+    {
+        if (_layout == null) return;
+        (double X, double Y) from = _glide.Active ? _glide.Target : (_scrollX, _scrollY);
+        _glide.Start(_layout.ClampScroll((from.X + dx, from.Y + dy), Viewport));
+        if (_gliding) return;
+        _gliding = true;
+        _lastFrameTicks = Stopwatch.GetTimestamp();
+        CompositionTarget.Rendering += OnGlideFrame;
+    }
+
+    private void OnGlideFrame(object? sender, object e)
+    {
+        var now = Stopwatch.GetTimestamp();
+        var seconds = (double)(now - _lastFrameTicks) / Stopwatch.Frequency;
+        _lastFrameTicks = now;
+#if DEBUG
+        LongestGlideFrameSeconds = Math.Max(LongestGlideFrameSeconds, seconds);
+#endif
+        var next = _glide.Step((_scrollX, _scrollY), seconds);
+        SetScroll(next.X, next.Y);
+        if (!_glide.Active) StopGliding();
+    }
+
+    private void StopGliding()
+    {
+        _glide.Stop();
+        if (!_gliding) return;
+        _gliding = false;
+        CompositionTarget.Rendering -= OnGlideFrame;
+    }
+
+    private void SetScroll(double x, double y)
     {
         if (_layout == null) return;
         (_scrollX, _scrollY) = _layout.ClampScroll((x, y), Viewport);
-        UpdateBars();
+        // Only the values here: this runs every frame while gliding, and setting a bar's
+        // range or visibility would trigger a layout pass each time.
+        _updatingBars = true;
+        VerticalBar.Value = _scrollY;
+        HorizontalBar.Value = _scrollX;
+        _updatingBars = false;
         PositionTextEditor();
 
         var page = _layout.PageAtCentre(_scrollY - OffsetY, ViewportHeight);

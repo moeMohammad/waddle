@@ -57,6 +57,7 @@ public sealed partial class MainWindow : Window
     private MenuFlyoutItem _forwardItem = null!;
     private Border _colorSwatch = null!;
     private Button _colorButton = null!;
+    private Button _presentButton = null!;
     private PresentationWindow? _presentation;
     private bool _closeConfirmed;
 
@@ -83,6 +84,7 @@ public sealed partial class MainWindow : Window
     private DocumentView? CurrentView => CurrentTab?.View;
 #if DEBUG
     internal DocumentView? ActiveView => CurrentView;
+    internal void TestPrint() => _ = PrintAsync();
 #endif
     private IEnumerable<TabViewItem> AllTabs => Tabs.TabItems.OfType<TabViewItem>();
 
@@ -111,6 +113,7 @@ public sealed partial class MainWindow : Window
         AddItem(file, "Reopen Closed Tab", VirtualKey.T, CtrlShift, () => _ = ReopenClosedTabAsync());
         file.Items.Add(new MenuFlyoutSeparator());
         _pdfItems.Add(AddItem(file, "Export Annotations…", VirtualKey.None, None, () => _ = CurrentTab?.ExportAnnotationsAsync()));
+        _documentItems.Add(AddItem(file, "Print…", VirtualKey.P, Ctrl, () => _ = PrintAsync()));
         file.Items.Add(new MenuFlyoutSeparator());
         AddItem(file, "Quit", VirtualKey.Q, Ctrl, Close);
 
@@ -268,6 +271,16 @@ public sealed partial class MainWindow : Window
         _colorButton.Click += (_, _) => _ = ChangeToolColorAsync();
         Tools.Children.Add(_colorButton);
 
+        _presentButton = new Button {
+            Content = new FontIcon { Glyph = "\uE786", FontSize = 15 },
+            Padding = new Thickness(10, 6, 10, 6),
+            Margin = new Thickness(8, 0, 0, 0),
+        };
+        ToolTipService.SetToolTip(_presentButton, "Present from current page (Shift+F5)");
+        AutomationProperties.SetName(_presentButton, "Present");
+        _presentButton.Click += (_, _) => StartPresentation(fromCurrent: true);
+        Tools.Children.Add(_presentButton);
+
         var options = new Button { Content = new FontIcon { Glyph = "", FontSize = 15 }, Padding = new Thickness(10, 6, 10, 6) };
         ToolTipService.SetToolTip(options, "Pen width and font size");
         AutomationProperties.SetName(options, "Tool options");
@@ -393,6 +406,26 @@ public sealed partial class MainWindow : Window
         };
         _presentation = window;
         window.Activate();
+    }
+
+    private async Task PrintAsync()
+    {
+        if (CurrentTab is not { } tab) return;
+        tab.View.CommitTextBox();
+        var document = tab.View.Document;
+        var pages = tab.Pages.Length;
+        var name = tab.DisplayName;
+        try {
+            using var job = PrintJob.ShowDialog(WinRT.Interop.WindowNative.GetWindowHandle(this), pages, tab.View.CurrentPage);
+            if (job == null) return;
+            ShowMessage($"Printing {name}…");
+            await Task.Run(() => job.Print(document, name, pages));
+            ShowMessage($"Sent {name} to the printer");
+        } catch (EngineException error) {
+            await Dialogs.Error(Root.XamlRoot, "Printing failed", error.Message);
+        } catch (ObjectDisposedException) {
+            // The tab closed while it printed.
+        }
     }
 
     public void ShowMessage(string message)
@@ -643,8 +676,8 @@ public sealed partial class MainWindow : Window
 
         foreach (var item in _documentItems) SetEnabled(item, view != null);
         foreach (var item in _pdfItems) SetEnabled(item, pdf);
-        _undoItem.IsEnabled = pdf && view!.Document.CanUndo;
-        _redoItem.IsEnabled = pdf && view!.Document.CanRedo;
+        _undoItem.IsEnabled = tab?.CanUndo == true;
+        _redoItem.IsEnabled = tab?.CanRedo == true;
         _backItem.IsEnabled = view?.CanGoBack == true;
         _forwardItem.IsEnabled = view?.CanGoForward == true;
         _twoPageItem.IsChecked = view?.TwoPage ?? false;
@@ -657,7 +690,9 @@ public sealed partial class MainWindow : Window
             _toolItems[tool].IsChecked = tool == _tool;
             _toolItems[tool].IsEnabled = button.IsEnabled;
         }
-        _colorButton.IsEnabled = pdf && _tool.HasColor();
+        // Only tools with a colour show the swatch.
+        _colorButton.Visibility = pdf && _tool.HasColor() ? Visibility.Visible : Visibility.Collapsed;
+        _presentButton.IsEnabled = view != null;
         var color = RgbColor.Parse(_tool.Color());
         _colorSwatch.Background = new SolidColorBrush(ColorHelper.FromArgb(_tool.HasColor() ? (byte)255 : (byte)0,
             (byte)(color.R * 255), (byte)(color.G * 255), (byte)(color.B * 255)));

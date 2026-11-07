@@ -56,12 +56,14 @@
     <ClInclude Include="src\Document.h" />
     <ClInclude Include="src\FileOps.h" />
     <ClInclude Include="src\MuContext.h" />
+    <ClInclude Include="src\Print.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="src\Api.cpp" />
     <ClCompile Include="src\Document.cpp" />
     <ClCompile Include="src\FileOps.cpp" />
     <ClCompile Include="src\MuContext.cpp" />
+    <ClCompile Include="src\Print.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

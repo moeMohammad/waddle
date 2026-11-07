@@ -5,6 +5,8 @@
 // Win32 file operations with UTF-8 paths. All throw MuError on failure.
 namespace waddle::files {
 
+std::wstring widen(const std::string& text);
+
 // The real file behind a link, so saving replaces its contents and not the link.
 // Returns the path unchanged if it doesn't exist yet.
 std::string finalPath(const std::string& path);

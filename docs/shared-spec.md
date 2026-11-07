@@ -1,6 +1,6 @@
 # Waddle shared spec
 
-Waddle is one product built as separate native apps that share no code. This file is what keeps them the same: the features, the file format and the behaviour every app must follow. A new app must meet this spec, and a change to any of it must go into every app (see "Adding a feature" in [AGENTS.md](../AGENTS.md)).
+Waddle is one product built as separate native apps that share no code. This file is what keeps them the same: the features, the file format and the behaviour every app must follow. A new app must meet this spec. Features can differ between apps, as the table below records (see "Adding a feature" in [AGENTS.md](../AGENTS.md)), but the file format must not.
 
 ## Identity
 
@@ -47,7 +47,8 @@ Waddle is one product built as separate native apps that share no code. This fil
 | Restore the open tabs on launch | Yes | No Waddle code for it; macOS may restore windows itself | Yes |
 | Presentation mode on a chosen display | Yes | Yes | Yes |
 | Hand (pan) tool | Yes | No | Yes |
-| Print | No | Yes | No |
+| Smooth wheel and key scrolling | No | Yes | Yes |
+| Print | No | Yes | Yes |
 | EPUB, XPS, CBZ and FB2, read-only | Yes | No, PDF only | Yes |
 
 Non-goals in every app: editing a PDF's existing text or images, filling forms, and adding digital signatures.
@@ -114,7 +115,7 @@ Default colours have drifted between the apps and should be aligned. Windows use
 
 ## Shortcuts
 
-Each app follows its platform's conventions, so these differ on purpose. Windows uses the same keys as Linux.
+Each app follows its platform's conventions, so these differ on purpose. Windows uses the same keys as Linux, plus `Ctrl+P` to print.
 
 | Action | Linux | macOS |
 |---|---|---|
@@ -134,4 +135,4 @@ Each app follows its platform's conventions, so these differ on purpose. Windows
 | Present from start | `F5` | `⌥⇧⌘P` |
 | Present from current page | `Shift+F5` | `⌥⌘P` |
 
-In presentation mode, every app supports next and previous with the arrow keys and Page Up/Down (which is what clickers send), Space for next, Home and End, a page number followed by Enter, `B` or `.` for a black screen, `W` or `,` for a white screen, and Esc to leave.
+In presentation mode, every app supports next and previous with the arrow keys and Page Up/Down (which is what clickers send), Space for next, Home and End, a page number followed by Enter, `B` or `.` for a black screen, `W` or `,` for a white screen, and Esc to leave. Moving to another page shows `current / total` for a moment.

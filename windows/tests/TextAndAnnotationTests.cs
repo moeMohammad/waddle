@@ -769,6 +769,163 @@ public class InkSmoothingTests
     }
 }
 
+public class SmoothScrollerTests
+{
+    private const double Frame = 1.0 / 60;
+
+    [Fact]
+    public void ArrivesAndStops()
+    {
+        var scroller = new SmoothScroller();
+        scroller.Start((0, 500));
+        (double X, double Y) position = (0, 0);
+
+        var frames = 0;
+        while (scroller.Active && frames < 300) {
+            position = scroller.Step(position, Frame);
+            ++frames;
+        }
+
+        Assert.False(scroller.Active);
+        Assert.Equal((0, 500), position);
+        Assert.InRange(frames, 10, 60);   // a glide, but under a second
+    }
+
+    [Fact]
+    public void NeverOvershootsAndSlowsDown()
+    {
+        var scroller = new SmoothScroller();
+        scroller.Start((0, 1000));
+        (double X, double Y) position = (0, 0);
+        var lastStep = double.MaxValue;
+
+        while (scroller.Active) {
+            var next = scroller.Step(position, Frame);
+            var step = next.Y - position.Y;
+            Assert.InRange(next.Y, position.Y, 1000);
+            Assert.True(step <= lastStep + 0.5);
+            lastStep = step;
+            position = next;
+        }
+    }
+
+    [Fact]
+    public void TheSpeedDoesntDependOnTheRefreshRate()
+    {
+        double After(int framesPerSecond)
+        {
+            var scroller = new SmoothScroller();
+            scroller.Start((0, 1000));
+            (double X, double Y) position = (0, 0);
+            for (var i = 0; i < framesPerSecond / 10; ++i) position = scroller.Step(position, 1.0 / framesPerSecond);
+            return position.Y;
+        }
+
+        Assert.Equal(After(60), After(120), 0);
+    }
+
+    [Fact]
+    public void AStallDoesntJump()
+    {
+        var scroller = new SmoothScroller();
+        scroller.Start((0, 1000));
+        Assert.InRange(scroller.Step((0, 0), 5).Y, 1, 600);
+    }
+
+    [Fact]
+    public void AnewTargetKeepsItMoving()
+    {
+        var scroller = new SmoothScroller();
+        scroller.Start((0, 100));
+        var position = scroller.Step((0, 0), Frame);
+        scroller.Start((0, 900));
+        Assert.True(scroller.Active);
+        Assert.True(scroller.Step(position, Frame).Y > position.Y);
+    }
+}
+
+public class PrintingTests : IDisposable
+{
+    private const string PdfPrinter = "Microsoft Print to PDF";
+
+    private readonly TempFolder _folder = new();
+
+    public void Dispose() => _folder.Dispose();
+
+    private static bool HasPdfPrinter()
+    {
+        using var printers = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Print\Printers");
+        return printers?.OpenSubKey(PdfPrinter) != null;
+    }
+
+    private string Print(PdfDocument document, int pages, int first = -1, int last = -1)
+    {
+        var output = Path.Combine(_folder.Path, $"{Guid.NewGuid()}.pdf");
+        using var job = PrintJob.ToPrinter(PdfPrinter, output, first, last);
+        job.Print(document, "Test", pages);
+        return output;
+    }
+
+    [Fact]
+    public void PrintsEveryPage()
+    {
+        if (!HasPdfPrinter()) return;
+        using var document = PdfDocument.Open(_folder.Write("a.pdf", TestPdf.Create([(400, 300), (612, 792), (612, 792)])));
+
+        using var printed = PdfDocument.Open(Print(document, 3));
+
+        Assert.Equal(3, printed.PageCount);
+    }
+
+    [Fact]
+    public void PrintsARange()
+    {
+        if (!HasPdfPrinter()) return;
+        using var document = PdfDocument.Open(_folder.Write("a.pdf", TestPdf.Create([(612, 792), (612, 792), (612, 792), (612, 792)])));
+
+        using var printed = PdfDocument.Open(Print(document, 4, 1, 2));
+
+        Assert.Equal(2, printed.PageCount);
+    }
+
+    [Fact]
+    public void ThePrintedPageHasTheContent()
+    {
+        if (!HasPdfPrinter()) return;
+        using var document = PdfDocument.Open(_folder.Write("a.pdf", TestPdf.Create([(612, 792)])));
+
+        using var printed = PdfDocument.Open(Print(document, 1));
+
+        var image = printed.Render(new RenderRequest(printed.Uid, 0, printed.GetPageBounds(0), 1, 0, false));
+        var hasRed = false;
+        for (var i = 0; i + 3 < image.Pixels.Length && !hasRed; i += 4)
+            hasRed = image.Pixels[i + 2] > 200 && image.Pixels[i] < 60 && image.Pixels[i + 1] < 60;
+        Assert.True(hasRed);
+    }
+
+    [Fact]
+    public void AnnotationsPrint()
+    {
+        if (!HasPdfPrinter()) return;
+        using var plain = PdfDocument.Open(_folder.Write("plain.pdf", TestPdf.CreateWithText(["Hello world"])));
+        using var marked = PdfDocument.Open(_folder.Write("marked.pdf", TestPdf.CreateWithText(["Hello world"])));
+        marked.FinishOpen();
+        marked.AddFreeText(0, new PageBounds(100, 300, 500, 400), "Printed note", 40, new RgbColor(0, 0, 1));
+
+        static byte[] Pixels(PdfDocument d) => d.Render(new RenderRequest(d.Uid, 0, d.GetPageBounds(0), 1, 0, false)).Pixels;
+        using var first = PdfDocument.Open(Print(plain, 1));
+        using var second = PdfDocument.Open(Print(marked, 1));
+
+        Assert.NotEqual(Pixels(first), Pixels(second));
+    }
+
+    [Fact]
+    public void AnUnknownPrinterGivesAnError()
+    {
+        Assert.Throws<EngineException>(() => PrintJob.ToPrinter("No such printer", ""));
+    }
+}
+
 public class ModelTests
 {
     [Fact]

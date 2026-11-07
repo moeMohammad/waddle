@@ -180,6 +180,18 @@ internal static unsafe partial class NativeMethods
     [LibraryImport(Library)]
     public static partial Status wdl_reload(DocumentHandle document);
 
+    [LibraryImport(Library)]
+    public static partial Status wdl_print_dialog(IntPtr ownerWindow, int pageCount, int currentPage, out PrintJobHandle job);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial Status wdl_print_open(string printer, string outputFile, int firstPage, int lastPage, out PrintJobHandle job);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial Status wdl_print_document(DocumentHandle document, PrintJobHandle job, string title, int pageCount);
+
+    [LibraryImport(Library)]
+    public static partial void wdl_print_close(IntPtr job);
+
     public static void Check(Status status)
     {
         switch (status) {

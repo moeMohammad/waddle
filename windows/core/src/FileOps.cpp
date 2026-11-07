@@ -14,15 +14,6 @@ namespace {
 constexpr int kReplaceAttempts = 20;
 constexpr DWORD kReplaceRetryMs = 100;
 
-std::wstring widen(const std::string& text)
-{
-    if (text.empty()) return {};
-    const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), int(text.size()), nullptr, 0);
-    std::wstring out(size_t(size), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.data(), int(text.size()), out.data(), size);
-    return out;
-}
-
 std::string narrow(const std::wstring& text)
 {
     if (text.empty()) return {};
@@ -39,6 +30,15 @@ bool isBusy(DWORD error)
 }
 
 } // namespace
+
+std::wstring widen(const std::string& text)
+{
+    if (text.empty()) return {};
+    const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), int(text.size()), nullptr, 0);
+    std::wstring out(size_t(size), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text.data(), int(text.size()), out.data(), size);
+    return out;
+}
 
 std::string finalPath(const std::string& path)
 {

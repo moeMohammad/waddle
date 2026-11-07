@@ -90,7 +90,7 @@ This builds `Waddle.app` and installs it into `/Applications`. Run the tests wit
 
 ## Windows
 
-`windows/` holds a native Windows app (C#, WinUI 3, and a C++ core around MuPDF) with the same features, annotation format and Linux-style shortcuts. Printing isn't there yet. It builds on Windows with Visual Studio's C++ tools and the .NET 10 SDK, and installs for the current user without admin rights:
+`windows/` holds a native Windows app (C#, WinUI 3, and a C++ core around MuPDF) with the same features, annotation format and Linux-style shortcuts, plus printing. It builds on Windows with Visual Studio's C++ tools and the .NET 10 SDK, and installs for the current user without admin rights:
 
 ```powershell
 windows\scripts\install.ps1
