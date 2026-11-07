@@ -1,0 +1,11 @@
+<Project>
+  <PropertyGroup>
+    <!-- The Windows app's version. Bump it for every release. -->
+    <Version>0.1.0</Version>
+    <Platforms>x64</Platforms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+</Project>

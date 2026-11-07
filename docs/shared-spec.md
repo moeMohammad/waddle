@@ -8,53 +8,53 @@ Waddle is one product built as separate native apps that share no code. This fil
 |---|---|
 | Name | Waddle |
 | App ID | `io.github.moeMohammad.Waddle` |
-| Master logo | `logo.svg`, copied to `macos/shared/waddle.svg` and `data/icons/hicolor/scalable/apps/` |
-| Current version | 0.1.0 on Linux and macOS |
+| Master logo | `logo.svg`, copied to `macos/shared/waddle.svg` and `data/icons/hicolor/scalable/apps/`. `windows/app/Assets/waddle.ico` is packed from the PNGs in `data/icons` |
+| Current version | 0.1.0 on Linux, macOS and Windows |
 
 ## Features
 
-**Status:** Yes, No, or a short note where an app does it differently. Windows has no app yet. Every row is in scope for it, so add a Windows column when the app starts.
+**Status:** Yes, No, or a short note where an app does it differently. Add a planned feature with `Planned` in the column of any app that can't have it yet.
 
-| Feature | Linux | macOS |
-|---|---|---|
-| Tabs; opening a file adds a tab to the running app | Yes | Yes |
-| Sharp rendering on every display, including mixed scales | Yes | Yes |
-| Continuous scroll, one or two pages | Yes | Yes |
-| Fit width, fit page, actual size, zoom | Yes | Yes |
-| Rotate view | Yes | Yes |
-| Dark pages | Yes | Yes |
-| Sidebar: thumbnails, outline, bookmarks, annotations | Yes | Yes |
-| Printed page numbers | Yes | Yes |
-| Links | Yes | Yes |
-| Ask before opening links that aren't web or mail addresses | Yes | No |
-| Back and forward after jumps | Yes | Yes |
-| Bookmarks per file | Yes | Yes |
-| Go to page | Yes | Yes |
-| Select and copy text | Yes | Yes |
-| Search with all matches highlighted, match case, whole words | Yes | Yes |
-| Highlight, underline, strike-out | Yes | Yes |
-| Sticky notes, text boxes | Yes | Yes |
-| Pen with stylus pressure, eraser | Yes | Yes |
-| Select, move and delete annotations | Yes | Yes |
-| Change colour, line width or font size of an existing annotation | Yes | Yes |
-| Undo and redo for annotations | Yes | Yes |
-| Export annotations to Markdown | Yes | Yes |
-| Save, Save As, unsaved-changes prompts | Yes | Yes |
-| Encrypted PDFs | Yes | Yes |
-| Reload when the file changes on disk | Yes | Yes |
-| Remember page, zoom and rotation per file | Yes | Yes |
-| Reopen closed tab, recent files | Yes | Yes |
-| Restore the open tabs on launch | Yes | No Waddle code for it; macOS may restore windows itself |
-| Presentation mode on a chosen display | Yes | Yes |
-| Hand (pan) tool | Yes | No |
-| Print | No | Yes |
-| EPUB, XPS, CBZ and FB2, read-only | Yes | No, PDF only |
+| Feature | Linux | macOS | Windows |
+|---|---|---|---|
+| Tabs; opening a file adds a tab to the running app | Yes | Yes | Tabs yes; a second launch opens another window |
+| Sharp rendering on every display, including mixed scales | Yes | Yes | Yes |
+| Continuous scroll, one or two pages | Yes | Yes | Yes |
+| Fit width, fit page, actual size, zoom | Yes | Yes | Yes |
+| Rotate view | Yes | Yes | Yes |
+| Dark pages | Yes | Yes | Yes |
+| Sidebar: thumbnails, outline, bookmarks, annotations | Yes | Yes | No |
+| Printed page numbers | Yes | Yes | No |
+| Links | Yes | Yes | No |
+| Ask before opening links that aren't web or mail addresses | Yes | No | No |
+| Back and forward after jumps | Yes | Yes | No |
+| Bookmarks per file | Yes | Yes | No |
+| Go to page | Yes | Yes | No |
+| Select and copy text | Yes | Yes | No |
+| Search with all matches highlighted, match case, whole words | Yes | Yes | No |
+| Highlight, underline, strike-out | Yes | Yes | No |
+| Sticky notes, text boxes | Yes | Yes | No |
+| Pen with stylus pressure, eraser | Yes | Yes | No |
+| Select, move and delete annotations | Yes | Yes | No |
+| Change colour, line width or font size of an existing annotation | Yes | Yes | No |
+| Undo and redo for annotations | Yes | Yes | No |
+| Export annotations to Markdown | Yes | Yes | No |
+| Save, Save As, unsaved-changes prompts | Yes | Yes | No |
+| Encrypted PDFs | Yes | Yes | Opening only |
+| Reload when the file changes on disk | Yes | Yes | No |
+| Remember page, zoom and rotation per file | Yes | Yes | No |
+| Reopen closed tab, recent files | Yes | Yes | No |
+| Restore the open tabs on launch | Yes | No Waddle code for it; macOS may restore windows itself | No |
+| Presentation mode on a chosen display | Yes | Yes | No |
+| Hand (pan) tool | Yes | No | No; touch drag scrolls |
+| Print | No | Yes | No |
+| EPUB, XPS, CBZ and FB2, read-only | Yes | No, PDF only | MuPDF supports them; not tested yet |
 
 Non-goals in every app: editing a PDF's existing text or images, filling forms, and adding digital signatures.
 
 ### Open parity gaps
 
-These rows differ between apps. The print, hand tool, link prompt and session rows are candidates to close. The EPUB row exists because PDFKit only reads PDF.
+These rows differ between apps. On Linux and macOS, the print, hand tool, link prompt and session rows are candidates to close. The EPUB row exists because PDFKit only reads PDF. The Windows app is new, so its No rows are its backlog, in the order given in [windows.md](windows.md).
 
 ## File format
 
@@ -114,7 +114,7 @@ Default colours have drifted between the apps and should be aligned:
 
 ## Shortcuts
 
-Each app follows its platform's conventions, so these differ on purpose. Use the closest native convention for a new platform, and keep the same action set.
+Each app follows its platform's conventions, so these differ on purpose. Windows uses the Linux keys for the actions it has so far.
 
 | Action | Linux | macOS |
 |---|---|---|
@@ -134,4 +134,4 @@ Each app follows its platform's conventions, so these differ on purpose. Use the
 | Present from start | `F5` | `⌥⇧⌘P` |
 | Present from current page | `Shift+F5` | `⌥⌘P` |
 
-In presentation mode, every app supports next and previous with the arrow keys and Page Up/Down (which is what clickers send), Space for next, Home and End, a page number followed by Enter, `B` or `.` for a black screen, `W` or `,` for a white screen, and Esc to leave.
+In presentation mode, the Linux and macOS apps support next and previous with the arrow keys and Page Up/Down (which is what clickers send), Space for next, Home and End, a page number followed by Enter, `B` or `.` for a black screen, `W` or `,` for a white screen, and Esc to leave.

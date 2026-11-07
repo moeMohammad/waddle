@@ -88,6 +88,16 @@ macos/scripts/install.sh
 
 This builds `Waddle.app` and installs it into `/Applications`. Run the tests with `macos/scripts/test.sh`. To make it the default PDF app, select any PDF in Finder, choose Get Info, set Open with to Waddle and click **Change All…**. `waddle-macos-implementation-guide.md` describes the design.
 
+## Windows
+
+`windows/` holds an early native Windows app (C#, WinUI 3, and a C++ core around MuPDF). It opens and displays documents, with tabs, zoom, rotation, two-page view and dark pages. Annotations, search and the rest are still to come. It builds on Windows with Visual Studio's C++ tools and the .NET 10 SDK, and installs for the current user without admin rights:
+
+```powershell
+windows\scripts\install.ps1
+```
+
+[docs/windows.md](docs/windows.md) describes the design and what's next.
+
 ## License
 
 AGPL-3.0-or-later, because MuPDF is AGPL. Waddle uses MuPDF © Artifex Software and Qt (LGPL-3.0).

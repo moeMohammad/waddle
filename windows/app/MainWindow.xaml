@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="Waddle.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Waddle">
+    <Window.SystemBackdrop>
+        <MicaBackdrop />
+    </Window.SystemBackdrop>
+
+    <Grid
+        x:Name="Root"
+        AllowDrop="True"
+        DragOver="OnDragOver"
+        Drop="OnDrop"
+        Loaded="OnRootLoaded">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <MenuBar x:Name="Menu" />
+
+        <TabView
+            x:Name="Tabs"
+            Grid.Row="1"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Stretch"
+            AddTabButtonClick="OnAddTab"
+            SelectionChanged="OnTabChanged"
+            TabCloseRequested="OnTabCloseRequested" />
+
+        <TextBlock
+            x:Name="EmptyHint"
+            Grid.Row="1"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            IsHitTestVisible="False"
+            Text="Press Ctrl+O to open a PDF, or drop one here" />
+
+        <Grid Grid.Row="2" Padding="12,4">
+            <TextBlock x:Name="PageText" Style="{ThemeResource CaptionTextBlockStyle}" />
+            <TextBlock
+                x:Name="ZoomText"
+                HorizontalAlignment="Right"
+                Style="{ThemeResource CaptionTextBlockStyle}" />
+        </Grid>
+    </Grid>
+</Window>

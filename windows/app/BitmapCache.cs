@@ -1,0 +1,60 @@
+using Microsoft.Graphics.Canvas;
+using Waddle.Engine;
+
+namespace Waddle;
+
+/// <summary>A GPU bitmap that can sit in both caches, and is freed when it has left both.</summary>
+internal sealed class SharedBitmap(CanvasBitmap bitmap)
+{
+    private int _references = 1;
+
+    public CanvasBitmap Bitmap { get; } = bitmap;
+    public long Bytes { get; } = (long)bitmap.SizeInPixels.Width * bitmap.SizeInPixels.Height * 4;
+
+    public SharedBitmap Retain()
+    {
+        ++_references;
+        return this;
+    }
+
+    public void Release()
+    {
+        if (--_references == 0) Bitmap.Dispose();
+    }
+}
+
+/// <summary>
+/// The images shared by every tab. <c>Sharp</c> holds exact renders. <c>Fallback</c> holds the last
+/// image of each page at any scale, which is drawn scaled while the sharp one renders.
+/// UI thread only, because the LRU caches aren't thread-safe.
+/// </summary>
+internal static class BitmapCache
+{
+    private const long SharpBytes = 300L << 20;
+    private const long FallbackBytes = 128L << 20;
+
+    private static readonly LruCache<RenderRequest, SharedBitmap> s_sharp = new(SharpBytes, bitmap => bitmap.Release());
+    private static readonly LruCache<(long, int, int, bool), SharedBitmap> s_fallback = new(FallbackBytes, bitmap => bitmap.Release());
+
+    private static (long, int, int, bool) FallbackKey(RenderRequest r) => (r.DocumentUid, r.Page, r.Rotation, r.Dark);
+
+    public static void Add(RenderRequest request, CanvasBitmap bitmap)
+    {
+        var shared = new SharedBitmap(bitmap);
+        s_sharp.Add(request, shared, shared.Bytes);
+        if (request.Tile.IsEmpty) s_fallback.Add(FallbackKey(request), shared.Retain(), shared.Bytes);
+    }
+
+    public static CanvasBitmap? Sharp(RenderRequest request) =>
+        s_sharp.TryGet(request, out var shared) ? shared.Bitmap : null;
+
+    public static CanvasBitmap? Fallback(RenderRequest request) =>
+        s_fallback.TryGet(FallbackKey(request), out var shared) ? shared.Bitmap : null;
+
+    /// <summary>Every bitmap belongs to the GPU device, so a lost device takes them all with it.</summary>
+    public static void Clear()
+    {
+        s_sharp.Clear();
+        s_fallback.Clear();
+    }
+}
