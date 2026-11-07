@@ -397,6 +397,9 @@ public sealed partial class DocumentView
 
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        // Keys typed into a text box bubble up to here. Tool letters would close it mid-word.
+        if (_editor != null) return;
+
         var modifiers = e.KeyStatus.IsMenuKeyDown || IsDown(VirtualKey.Control);
         if (!modifiers && KeyTool(e.Key) is { } tool) {
             ToolRequested?.Invoke(tool);

@@ -190,6 +190,22 @@ public class AnnotationTests : IDisposable
         document.AddInk(0, [new PagePoint(50, 300), new PagePoint(100, 320), new PagePoint(150, 300)], 3, s_red);
     }
 
+    [Theory]
+    [InlineData("one\rtwo")]
+    [InlineData("one\r\ntwo")]
+    [InlineData("one\ntwo")]
+    public void LineBreaksAreStoredTheWayTheOtherAppsWriteThem(string typed)
+    {
+        const string stored = "one\ntwo";
+        using var document = Open(Sample());
+        document.AddFreeText(0, new PageBounds(100, 200, 300, 260), typed, 14, s_blue);
+        document.AddNote(0, new PagePoint(100, 100), typed, s_red);
+        document.AddNote(0, new PagePoint(100, 400), "before", s_red);
+        document.SetAnnotationContents(0, 2, typed);
+
+        Assert.All(document.GetAnnotations(0, withText: true), item => Assert.Equal(stored, item.Contents));
+    }
+
     [Fact]
     public void EveryTypeIsListedWithItsDetails()
     {

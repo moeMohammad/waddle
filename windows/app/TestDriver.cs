@@ -1,5 +1,7 @@
 #if DEBUG
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using Microsoft.UI.Xaml.Input;
 using Windows.Foundation;
 
 namespace Waddle;
@@ -16,13 +18,20 @@ namespace Waddle;
 ///   frames PAGE          replies with the longest frame while gliding, in milliseconds
 ///   present PAGE         steps a presentation to that page
 ///   print PAGE           opens the print dialog
+///   ctrl PAGE 1          holds Ctrl for this thread only (0 lets go), for key messages posted to the window
+///   state PAGE           replies with the focus, the tool, any text being typed, and the page's annotations
 /// </summary>
 internal static class TestDriver
 {
     private const int DragSteps = 12;
     private const double Pressure = 0.5;
+    private const int ControlKey = 0x11;
+    private const byte KeyIsDown = 0x80;
 
     private static MainWindow? s_window;
+
+    [DllImport("user32.dll")] private static extern bool GetKeyboardState(byte[] keys);
+    [DllImport("user32.dll")] private static extern bool SetKeyboardState(byte[] keys);
 
     public static void Start(MainWindow window)
     {
@@ -91,6 +100,20 @@ internal static class TestDriver
             var longest = view.LongestGlideFrameSeconds * 1000;
             view.LongestGlideFrameSeconds = 0;
             return $"{longest:F1} gliding={view.IsGliding}";
+        case "ctrl": {
+            var keys = new byte[256];
+            GetKeyboardState(keys);
+            keys[ControlKey] = Number(2) != 0 ? KeyIsDown : (byte)0;
+            SetKeyboardState(keys);
+            break;
+        }
+        case "state": {
+            var focused = FocusManager.GetFocusedElement(view.XamlRoot)?.GetType().Name ?? "nothing";
+            var annotations = view.Document.GetAnnotations(page, withText: true);
+            var typed = view.TestEditorText?.Replace('\r', '/');   // a reply must stay on one line
+            return $"focus={focused} tool={view.Tool} editing={view.IsEditingTextBox} typed='{typed}' " +
+                   $"annotations={annotations.Length} last='{annotations.LastOrDefault()?.Contents?.Replace('\r', '/').Replace('\n', '/')}'";
+        }
         case "print":
             view.DispatcherQueue.TryEnqueue(() => s_window?.TestPrint());
             break;

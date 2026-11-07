@@ -161,7 +161,7 @@ Windows adds a problem: it won't rename over a file that's open. So:
 - Saves keep encrypted files encrypted, with the remembered password reopening them.
 
 ### UI conventions
-- Every command is a menu item in `BuildMenus`, so its shortcut works everywhere. Tool letters (S H U K N T P E) are handled in `DocumentView.OnKeyDown`, not as accelerators, so they can't swallow typing in a text field.
+- Every command is a menu item in `BuildMenus`, so its shortcut works everywhere. Tool letters (S H U K N T P E) are handled in `DocumentView.OnKeyDown`, not as accelerators, so they can't swallow typing in the find bar. Keys typed into the page's text box bubble up to that handler too, so it does nothing while `_editor` is open.
 - The tab title prefix `• ` means unsaved changes. Closing a tab or window prompts Save/Discard/Cancel (`DocumentTab.MaybeSaveAsync`), which commits a text box still being typed first.
 - Show dialogs through `Dialogs`, because WinUI throws on a second `ContentDialog` while one is open.
 - `JumpToPage` and `JumpToLocation` are for jumps the user may want to come back from. `GoToPage` and `GoToLocation` don't touch the history.
@@ -175,7 +175,11 @@ Each of these has already cost time here:
 - **`SelectorBarItem.IsSelected` is stale inside `SelectionChanged`.** Compare `SelectorBar.SelectedItem`.
 - The XAML compiler generates setters for the public properties of types used in XAML, which fails on `readonly record struct`s such as `PageBounds`. Keep those `internal` on XAML-facing classes.
 - Some names clash with WinUI types, such as `ZoomMode` and `Rotation`. Use an alias or another name.
-- WinUI ignores mouse messages posted to its window, so tests can't click that way.
+- WinUI ignores mouse messages posted to its window, so tests can't click that way. Key messages do work.
+- **Typed keys bubble out of a `TextBox`,** letters included, to every parent's `KeyDown`. A multi-line `TextBox` also keeps Enter from its own `KeyDown`, so use `PreviewKeyDown` for shortcuts on one.
+- **A `TextBox`'s focused look ignores `Foreground` and `Background`.** Override `TextControlForegroundFocused` and `TextControlBackgroundFocused` in its `Resources`.
+- **`LostFocus` arrives after the element has gone,** so a handler must check that it still applies to the current box.
+- `TextBox` uses `\r` for line breaks. `PdfDocument` converts them to `\n` before storing.
 
 ---
 
@@ -188,8 +192,9 @@ Each of these has already cost time here:
   - A **Debug** build with `WADDLE_TEST_PIPE` set accepts pointer input over a named pipe. See `TestDriver.cs`. It isn't in Release builds.
   - Capture **the app's window only**, with `PrintWindow` and the `PW_RENDERFULLCONTENT` flag. Never use `CopyFromScreen`: it captures whatever is on the user's screen.
 - **Tests must only print to `Microsoft Print to PDF`,** with an output path, so nothing reaches a real printer. To check the print dialog, open it and only ever close it. On Windows 11 it runs in its own process, as a window titled `Waddle - Print`, so looking for it inside Waddle finds nothing, and the main window stays blocked until it closes. Check the print queue is empty afterwards.
+- **To test typing,** post `WM_KEYDOWN` and `WM_KEYUP` to the `InputSiteWindowClass` child window. Windows makes the character, so don't post `WM_CHAR` too. The driver's `ctrl` command holds Ctrl for that thread, and `state` reports the focus, tool, typed text and annotations.
 - The driver can also measure scrolling: `glide` starts one, and `frames` gives the longest frame. A display refresh is about 7 to 17 ms, so frames should stay near that.
-- Check these by hand when relevant, because the driver skips the real pointer events: a real mouse and keyboard, tool letters, Ctrl+wheel zoom, touch and stylus pressure, drag and drop, the file pickers, opening from Explorer, presentation keys, and moving the window between monitors with different scales.
+- Check these by hand when relevant, because the driver skips the real pointer events: a real mouse and keyboard, focus after a real click, Ctrl+wheel zoom, touch and stylus pressure, drag and drop, the file pickers, opening from Explorer, presentation keys, and moving the window between monitors with different scales.
 
 ## Definition of done for a change
 

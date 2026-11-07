@@ -227,11 +227,14 @@ public sealed unsafe class PdfDocument : IDisposable
             NativeMethods.Check(NativeMethods.wdl_add_markup(_handle, page, (int)kind, q, quads.Length, color));
     }
 
+    // WinUI text boxes use \r for line breaks. The other apps read and write \n.
+    private static string Stored(string text) => text.ReplaceLineEndings("\n");
+
     public void AddNote(int page, PagePoint position, string text, RgbColor color) =>
-        NativeMethods.Check(NativeMethods.wdl_add_note(_handle, page, position, text, color));
+        NativeMethods.Check(NativeMethods.wdl_add_note(_handle, page, position, Stored(text), color));
 
     public void AddFreeText(int page, PageBounds rect, string text, float fontSize, RgbColor color) =>
-        NativeMethods.Check(NativeMethods.wdl_add_free_text(_handle, page, rect, text, fontSize, color));
+        NativeMethods.Check(NativeMethods.wdl_add_free_text(_handle, page, rect, Stored(text), fontSize, color));
 
     public void AddInk(int page, PagePoint[] stroke, float width, RgbColor color)
     {
@@ -244,7 +247,7 @@ public sealed unsafe class PdfDocument : IDisposable
         NativeMethods.Check(NativeMethods.wdl_delete_annotation(_handle, page, index));
 
     public void SetAnnotationContents(int page, int index, string text) =>
-        NativeMethods.Check(NativeMethods.wdl_set_annotation_contents(_handle, page, index, text));
+        NativeMethods.Check(NativeMethods.wdl_set_annotation_contents(_handle, page, index, Stored(text)));
 
     public void MoveAnnotation(int page, int index, float dx, float dy) =>
         NativeMethods.Check(NativeMethods.wdl_move_annotation(_handle, page, index, dx, dy));

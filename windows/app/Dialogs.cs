@@ -133,10 +133,11 @@ internal static class Dialogs
         };
         if (canDelete) dialog.SecondaryButtonText = "Delete";
         var result = await Show(dialog, root);
+        var edited = box.Text.ReplaceLineEndings("\n");   // as stored, so opening and saving changes nothing
         return result switch {
-            ContentDialogResult.Primary => (NoteEditResult.Save, box.Text),
-            ContentDialogResult.Secondary => (NoteEditResult.Delete, box.Text),
-            _ => (NoteEditResult.Cancel, box.Text),
+            ContentDialogResult.Primary => (NoteEditResult.Save, edited),
+            ContentDialogResult.Secondary => (NoteEditResult.Delete, edited),
+            _ => (NoteEditResult.Cancel, edited),
         };
     }
 

@@ -65,6 +65,7 @@ This is the contract that lets a file annotated in one app open correctly in ano
 - The types Waddle creates are `Highlight`, `Underline`, `StrikeOut`, `Text` (sticky note), `FreeText` (text box) and `Ink` (pen).
 - Text markup must include **QuadPoints**, or other readers won't show it.
 - Text boxes use a standard PDF font (Helvetica) so they look the same everywhere.
+- Line breaks in annotation text are stored as `\n`.
 - Annotation geometry is stored in PDF page space, in points.
 - Links, form widgets and popups are never erased, moved or deleted. macOS edits only the six types above, while Linux and Windows also edit types such as squares, stamps and carets that other tools created.
 - View state stays out of the file. Rotation, zoom and page position are reader state, kept in the app's settings.

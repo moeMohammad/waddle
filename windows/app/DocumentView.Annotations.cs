@@ -39,6 +39,10 @@ public sealed partial class DocumentView
 
     public bool IsEditingTextBox => _editor != null;
 
+#if DEBUG
+    internal string? TestEditorText => _editor?.Text;
+#endif
+
     /// <summary>Tries an edit, and tells the user if it failed. Returns whether it worked.</summary>
     private bool Edit(int page, Action change)
     {
@@ -285,23 +289,37 @@ public sealed partial class DocumentView
         rect = rect.Offset(Math.Max(0, bounds.X0 - rect.X0), Math.Max(0, bounds.Y0 - rect.Y0));
         _boxRect = rect;
 
-        _editor = new TextBox {
+        var ink = new SolidColorBrush(ToColor(ToolMode.FreeText.Color()));
+        var paper = new SolidColorBrush(ColorHelper.FromArgb(230, 255, 255, 255));
+        var editor = new TextBox {
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
             PlaceholderText = "Type, then click outside or press Ctrl+Enter",
-            Foreground = new SolidColorBrush(ToColor(ToolMode.FreeText.Color())),
-            Background = new SolidColorBrush(ColorHelper.FromArgb(230, 255, 255, 255)),
+            RequestedTheme = ElementTheme.Light,   // it sits on the page, whatever the app's theme
+            Foreground = ink,
+            Background = paper,
             FontFamily = new FontFamily("Arial"),
             Padding = new Thickness(1),
             MinWidth = 0,
             MinHeight = 0,
             BorderThickness = new Thickness(1),
         };
-        _editor.LostFocus += (_, _) => CommitTextBox();
-        _editor.KeyDown += OnEditorKeyDown;
-        Overlay.Children.Add(_editor);
+        // The focused look comes from these, not from Foreground and Background.
+        editor.Resources["TextControlForegroundFocused"] = ink;
+        editor.Resources["TextControlBackgroundFocused"] = paper;
+        // This can arrive after the box is gone and a new one has opened, which must stay open.
+        editor.LostFocus += (_, _) => {
+            if (_editor == editor) CommitTextBox();
+        };
+        // Preview, because the box keeps Enter for itself before KeyDown.
+        editor.PreviewKeyDown += OnEditorKeyDown;
+        // Not yet: the click that made this box is still being handled.
+        editor.Loaded += (_, _) => {
+            if (_editor == editor) editor.Focus(FocusState.Programmatic);
+        };
+        _editor = editor;
+        Overlay.Children.Add(editor);
         PositionTextEditor();
-        _editor.Focus(FocusState.Programmatic);
         PageCanvas.Invalidate();
     }
 
@@ -344,7 +362,7 @@ public sealed partial class DocumentView
     private void RemoveEditor()
     {
         if (_editor is not { } editor) return;
-        _editor = null;   // first, because removing it fires LostFocus
+        _editor = null;
         Overlay.Children.Remove(editor);
         Focus(FocusState.Programmatic);
         PageCanvas.Invalidate();
