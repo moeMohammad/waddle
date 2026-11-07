@@ -204,6 +204,91 @@ public class DocumentTests : IDisposable
         await Task.WhenAll(workers).WaitAsync(TimeSpan.FromSeconds(30));
     }
 
+    private static byte[] Zip(params (string Name, byte[] Contents)[] entries)
+    {
+        using var stream = new MemoryStream();
+        using (var zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true)) {
+            foreach (var (name, contents) in entries) {
+                using var entry = zip.CreateEntry(name).Open();
+                entry.Write(contents);
+            }
+        }
+        return stream.ToArray();
+    }
+
+    private static byte[] Utf8(string text) => System.Text.Encoding.UTF8.GetBytes(text);
+
+    // A one-pixel PNG.
+    private static readonly byte[] s_png = Convert.FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==");
+
+    private void AssertReadOnlyDocument(PdfDocument document)
+    {
+        document.FinishOpen();
+        Assert.False(document.IsPdf);
+        Assert.True(document.PageCount >= 1);
+        var image = document.Render(new RenderRequest(document.Uid, 0, document.GetPageBounds(0), 1, 0, false));
+        Assert.True(image.Width > 0);
+        Assert.Empty(document.GetAnnotations(0));
+        Assert.Throws<EngineException>(document.Save);
+    }
+
+    [Fact]
+    public void OpensComicArchives()
+    {
+        using var document = PdfDocument.Open(_folder.Write("comic.cbz", Zip(("page1.png", s_png), ("page2.png", s_png))));
+        Assert.Equal(2, document.PageCount);
+        AssertReadOnlyDocument(document);
+    }
+
+    [Fact]
+    public void OpensFictionBook()
+    {
+        const string book = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">
+            <description><title-info><book-title>A book</book-title></title-info></description>
+            <body><section><p>Some text in a book.</p></section></body>
+            </FictionBook>
+            """;
+        using var document = PdfDocument.Open(_folder.Write("book.fb2", Utf8(book)));
+        AssertReadOnlyDocument(document);
+    }
+
+    [Fact]
+    public void OpensEpub()
+    {
+        const string container = """
+            <?xml version="1.0"?>
+            <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+            <rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles>
+            </container>
+            """;
+        const string package = """
+            <?xml version="1.0"?>
+            <package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id">
+            <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>A book</dc:title></metadata>
+            <manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/></manifest>
+            <spine><itemref idref="c"/></spine>
+            </package>
+            """;
+        const string chapter = "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><p>Some text.</p></body></html>";
+        var epub = Zip(("mimetype", Utf8("application/epub+zip")), ("META-INF/container.xml", Utf8(container)),
+                       ("book.opf", Utf8(package)), ("c.xhtml", Utf8(chapter)));
+        using var document = PdfDocument.Open(_folder.Write("book.epub", epub));
+        AssertReadOnlyDocument(document);
+    }
+
+    [Fact]
+    public void TheFileIsNotKeptOpen()
+    {
+        // Saving depends on this, because Windows can't replace an open file.
+        var path = _folder.Write("open.pdf", TestPdf.Create([(400, 300)]));
+        using var document = PdfDocument.Open(path);
+        File.Delete(path);
+        Assert.Equal(1, document.PageCount);
+    }
+
     [Fact]
     public void UidsAreNeverReused()
     {

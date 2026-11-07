@@ -2,7 +2,7 @@
 
 Read this before changing anything in `windows/`. It is a separate native app: a **C# and WinUI 3** interface over a small **C++20** DLL that wraps **MuPDF 1.26**, the same engine as the Linux app. It shares no code with the other apps, only the features and file format in [shared-spec.md](shared-spec.md).
 
-**Status: early.** It opens and displays documents, but has no search, text selection or annotations yet. See [What's next](#whats-next).
+**Status:** it has the Linux app's features except for the gaps in [What's next](#whats-next).
 
 ---
 
@@ -18,13 +18,20 @@ windows\scripts\install.ps1   # builds, then installs for this user
 
 - The first build downloads and builds MuPDF into `third_party\mupdf-win`. It takes a few minutes, so allow at least 10. After that, builds take seconds.
 - `make-icons.ps1` packs the PNGs from `data/icons` into `windows\app\Assets\waddle.ico`. Rerun it if the logo changes.
-- Run `windows\build\app\Waddle.exe some.pdf` to try a build without installing.
+- To try a build without installing or disturbing a running copy:
+  ```powershell
+  $env:WADDLE_CONFIG_DIR = "$env:TEMP\waddle-cfg"
+  windows\build\app\Waddle.exe --new-window some.pdf
+  ```
+  `WADDLE_CONFIG_DIR` keeps the run away from the user's real settings. `--new-window` skips the hand-over to a running copy, and it doesn't save the session.
 
 **Tools:** the .NET 10 SDK, Visual Studio or its Build Tools 2026 with the C++ x64 tools (toolset v145), and Windows SDK 10.0.26100. NuGet packages restore on their own.
 
-**Install location:** `%LOCALAPPDATA%\Programs\Waddle`, plus `Waddle.lnk` in the user's Start menu. It needs no admin rights and doesn't change the default PDF app. Don't change that default unless the user asks.
+**Install location:** `%LOCALAPPDATA%\Programs\Waddle`, plus `Waddle.lnk` in the user's Start menu. It needs no admin rights. It also registers Waddle under Explorer's "Open with" in `HKCU\Software\Classes` for the five file types. **Don't change the default PDF app** unless the user asks: the installer only adds `OpenWithProgids` entries, never a type's default.
 
-**Windows can't replace a running `.exe`,** unlike Linux. So `install.ps1` stops with a message if the installed Waddle is running. Don't kill it, because it may hold unsaved work later on. Tell the user to quit (Ctrl+Q) and run it again.
+**Settings:** `%LOCALAPPDATA%\Waddle\settings.json` holds the user's real recent files, session, bookmarks and tool colours. Don't touch it. Tests use their own folder.
+
+**Windows can't replace a running `.exe`,** unlike Linux. So `install.ps1` stops with a message if the installed Waddle is running. Don't kill it, because it may hold unsaved annotations. Tell the user to quit (Ctrl+Q) and run it again.
 
 ---
 
@@ -37,6 +44,7 @@ Ask the user before changing any of these.
 | UI | C#, WinUI 3 (Windows App SDK 2.6), .NET 10 | The main supported path for native Windows UI |
 | PDF engine | MuPDF 1.26.11, static inside `waddle_core.dll` | Windows has no PDFKit equivalent: `Windows.Data.Pdf` can't annotate, select text or save |
 | Native boundary | A flat C API, called with `LibraryImport` | MuPDF errors use `setjmp`/`longjmp`, which must never cross managed frames |
+| Document loading | The whole file in memory | Windows can't replace an open file. See [Saving](#saving-non-obvious-dont-simplify) |
 | Drawing | Win2D `CanvasControl`, viewport-sized, with our own scrolling | A surface as big as the document wouldn't fit on the GPU at high zoom |
 | Packaging | Unpackaged and self-contained, not MSIX | A plain folder that needs no admin rights or installed runtime |
 
@@ -52,22 +60,42 @@ windows/
   core/                        waddle_core.dll (C++20)
     include/waddle_core.h      THE boundary: the only API the C# side sees
     src/Api.cpp                C API: argument checks, turns exceptions into a status
-    src/Document.*             wraps fz_document: open, measure, display lists, render
+    src/Document.*             wraps fz_document: open, render, text, links, annotations, undo, save
+    src/FileOps.*              Win32 file work with UTF-8 paths: atomic replace, final path
     src/MuContext.*            per-thread fz_context, MU_TRY, MuError
   engine/                      Waddle.Engine: everything that needs no window
     NativeMethods.cs           LibraryImport bindings, DocumentHandle (SafeHandle)
+    Models.cs                  PageBounds, Quad, RgbColor, LinkInfo, AnnotationInfo and so on
     PdfDocument.cs             the managed document, RenderRequest (also the cache key)
     PageLayout.cs              page positions, zoom maths, keeping the scroll position
+    PageTransform.cs           page space to view and back, page label lookup
     RenderQueue.cs             worker threads, priorities, stale-job skipping
     LruCache.cs                cost-limited LRU
+    DocumentSearch.cs          background search that streams results
+    TextSearch.cs              match-case and whole-word search over page characters
+    AnnotationExport.cs        the Markdown export
+    AppSettings.cs             settings.json: per-file state, recent files, session, tool options
+    NavigationHistory.cs       back and forward
+    InkSmoothing.cs            pen stroke smoothing and pressure
   app/                         Waddle.exe (WinUI 3)
-    App.xaml*                  startup, reads the files on the command line
-    MainWindow.xaml*           menus and shortcuts, tabs, opening files, dialogs, drag and drop
-    DocumentView.xaml*         one tab's pages: scrolling, zoom, drawing, tiles, input
+    Program.cs                 Main: single-instance hand-over, --new-window
+    App.xaml*                  startup, the settings object, the window list
+    MainWindow.xaml*           menus, shortcuts, tool strip, tabs, opening and closing, preferences
+    DocumentTab.xaml*          one tab: save, Save As, prompts, reload on change, export, bookmarks
+    DocumentView.xaml.cs       layout, scrolling, zoom, navigation
+    DocumentView.Drawing.cs    rendering, tiles, overlays
+    DocumentView.Input.cs      pointer and keyboard input, selection, links, cursors
+    DocumentView.Annotations.cs  markup, notes, pen, eraser, text boxes, move, delete
+    Sidebar.xaml*              thumbnails, outline, bookmarks, annotation list
+    SearchBar.xaml*            the find bar
+    PresentationWindow.cs      full-screen presentation
+    Dialogs.cs                 every dialog; queues them, because WinUI can only show one
     BitmapCache.cs             GPU bitmaps shared by all tabs
+    ToolMode.cs                the tools and their colours
+    TestDriver.cs              Debug builds only: pointer input over a named pipe
     Assets/waddle.ico          generated by make-icons.ps1
   tests/                       xUnit tests of the engine and core, no window needed
-    TestPdf.cs                 writes PDFs by hand, including encrypted ones
+    TestPdf.cs                 writes PDFs by hand, including encrypted and linked ones
   scripts/                     build-mupdf, build, test, install, make-icons, common
 ```
 
@@ -77,71 +105,90 @@ To add a native call, change `waddle_core.h`, `Api.cpp` and `NativeMethods.cs` t
 
 ## Architecture essentials
 
-Much of this follows the Linux app, so `docs/linux.md` is useful background. Most of `src/mupdf/Document.cpp` will need porting here, and it already has the answers to many MuPDF questions.
+Much of this follows the Linux app, so `docs/linux.md` is useful background.
 
 ### The native boundary
 - Only plain C types and opaque handles cross it, and strings are UTF-8.
 - No exception or MuPDF error crosses it. Every call returns a `wdl_status`, and `wdl_last_error()` holds the message for that thread.
-- `DocumentHandle` is a `SafeHandle`, so a running call keeps the document alive even if its tab closes. New calls after that throw `ObjectDisposedException`, which `RenderQueue` expects.
+- Hot paths use structs (selection quads, search, page characters). Everything else returns JSON, parsed in `PdfDocument`, which keeps the boundary small.
+- `DocumentHandle` is a `SafeHandle`, so a running call keeps the document alive even if its tab closes. New calls after that throw `ObjectDisposedException`. Workers must expect it.
 
 ### Threading
 - Each thread needs its **own `fz_context`**. Always call `muContext()`, and never pass a context between threads. Unlike on Linux, every thread clones, so no thread uses the base context.
 - `fz_document`, `fz_page` and text pages may only be touched **while holding `Document::m_mutex`**. Every public `Document` method takes it.
 - **Display lists rasterize in parallel without the lock.** `render()` gets a kept reference and draws outside the mutex.
 - `RenderQueue` uses its own long-lived threads rather than the .NET thread pool, because each one keeps a MuPDF context.
-- Results return to the UI thread through `DispatcherQueue.TryEnqueue`. `BitmapCache` and `LruCache` are UI-thread only.
-- A worker can't read UI properties, even `DispatcherQueue`, so `DocumentView` keeps a copy in a field.
+- Results return to the UI thread through `DispatcherQueue.TryEnqueue`. `BitmapCache`, `LruCache`, `AppSettings` and `DocumentSearch`'s public members are UI-thread only.
+- A worker can't read UI properties, even `DispatcherQueue`, so views keep a copy in a field.
+- Mouse moves only read the `_links` cache. The UI thread must not wait for the document lock on every move.
 
 ### MuPDF error handling
 The rules in `core/src/MuContext.h` are the same as on Linux: never `return` out of `fz_try`, don't construct objects with destructors inside it, and make locals read afterwards `volatile`.
 
 ### Rendering & HiDPI
 - `logical scale = zoom * 96/72`, and `physical scale = logical scale * Dpi/96`. A bitmap is created at the window's DPI, then drawn pixel for pixel at a position snapped to physical pixels, so text stays sharp at 125% and 150%.
-- `RenderRequest` is the cache key, and it includes the document's `Uid`, which is never reused.
-- While a sharp image renders, `BitmapCache.Fallback` draws the page's last image scaled.
+- `RenderRequest` is the cache key. It includes the document's `Uid`, which is never reused, and the page's `Version`, which must **never repeat for a document**, or old images get drawn. `PageChanged` and `AllPagesChanged` in `DocumentView` are what change it.
+- While a sharp image renders, `BitmapCache.Fallback` draws the page's last image scaled. It ignores the version on purpose, so an edited page doesn't flash white.
 - Pages larger than 4096 physical pixels render as 1024-pixel tiles over a blurry base image.
 - `RenderGeneration.Advance()` (zoom, rotation, dark mode, DPI change, scrolling far) makes queued jobs drop out. A job dropped as stale still reports back, so the view can ask again if the page is still on screen.
 - Every bitmap belongs to the GPU device, so a lost device clears `BitmapCache`.
 
 ### Coordinates and layout
-`PageLayout` positions pages in DIPs, with the same margins, gaps and zoom limits as Linux. `KeepPosition` holds a spot steady across a zoom or resize. It measures the anchor in the old viewport and places it in the new one, and mixing those up scrolls a new tab to the wrong page. Keep this maths in `PageLayout`, where the tests reach it.
+`PageLayout` positions pages in DIPs, with the same margins, gaps and zoom limits as Linux. `PageTransform` maps page space to the view and back, including rotation and the CropBox origin. Never hand-roll this maths, because the tests check the round trips.
+
+`KeepPosition` holds a spot steady across a zoom or resize. It measures the anchor in the old viewport and places it in the new one, and mixing those up scrolls a new tab to the wrong page.
+
+### Saving (non-obvious, don't "simplify")
+Read "Saving" in `docs/linux.md` first: both MuPDF bugs there apply here, and `Document::save()` has the same answers (write a temp file, swap it in, reopen; force a full rewrite after undo or redo).
+
+Windows adds a problem: it won't rename over a file that's open. So:
+- **`openFile` reads the whole file into memory and closes it.** MuPDF never holds a handle, so saves can swap the file, and other programs can replace it while it's open. The cost is memory on huge PDFs. The Mac app does the same.
+- `files::replace` uses `ReplaceFileW`, which keeps the target's permissions, and retries briefly because virus scanners often hold a new file for a moment. Another program holding the file open is reported as a failed save.
+- `adopt` opens the new file **before** dropping the old document. A failed reload or reopen leaves the open document usable.
+- If a save fails, the file on disk and the open document are both unchanged, and no `.waddle-tmp` file stays behind. `AFailedSaveLeavesTheFileAndTheEditsAlone` covers this.
+- Saves keep encrypted files encrypted, with the remembered password reopening them.
+
+### UI conventions
+- Every command is a menu item in `BuildMenus`, so its shortcut works everywhere. Tool letters (S H U K N T P E) are handled in `DocumentView.OnKeyDown`, not as accelerators, so they can't swallow typing in a text field.
+- The tab title prefix `• ` means unsaved changes. Closing a tab or window prompts Save/Discard/Cancel (`DocumentTab.MaybeSaveAsync`), which commits a text box still being typed first.
+- Show dialogs through `Dialogs`, because WinUI throws on a second `ContentDialog` while one is open.
+- `JumpToPage` and `JumpToLocation` are for jumps the user may want to come back from. `GoToPage` and `GoToLocation` don't touch the history.
+- Annotation tools are disabled for non-PDF formats, which open read-only.
+- Only the last window to close saves the session, and `--new-window` instances never do.
 
 ### WinUI pitfalls
 Each of these has already cost time here:
-- **`TabView` needs an explicit `VerticalAlignment="Stretch"`,** and a `TabViewItem` needs `HorizontalContentAlignment` and `VerticalContentAlignment` set to `Stretch`, or its content collapses. That stretch also moves a plain string header, so headers are `TextBlock`s with `VerticalAlignment="Center"`.
+- **`TabView` needs an explicit `VerticalAlignment="Stretch"`,** and a `TabViewItem` needs `HorizontalContentAlignment` and `VerticalContentAlignment` set to `Stretch`, or its content collapses. That stretch also moves a plain string header, so headers are `TextBlock`s with `VerticalAlignment="Center"`. They need `AutomationProperties.SetName`, or screen readers get nothing.
 - **Don't use `dotnet publish`.** It drops `Waddle.pri` and the `.xbf` files, so the app dies on launch with `0xC000027B`. `build.ps1` copies the build output instead.
-- Some names clash with WinUI types, such as `ZoomMode`. Use an alias, as `DocumentView.xaml.cs` does.
-
-### Saving (not built yet)
-Read "Saving" in `docs/linux.md` first: the two MuPDF bugs there apply here too. Windows adds a problem, because it won't rename over a file that's open, and MuPDF holds the file open. So the Linux order (rename, then close) can't work as it is. This needs its own design and tests before annotations ship.
+- **`SelectorBarItem.IsSelected` is stale inside `SelectionChanged`.** Compare `SelectorBar.SelectedItem`.
+- The XAML compiler generates setters for the public properties of types used in XAML, which fails on `readonly record struct`s such as `PageBounds`. Keep those `internal` on XAML-facing classes.
+- Some names clash with WinUI types, such as `ZoomMode` and `Rotation`. Use an alias or another name.
+- WinUI ignores mouse messages posted to its window, so tests can't click that way.
 
 ---
 
 ## Testing
 
-- `windows\scripts\test.ps1` covers opening, encrypted files, paths outside the system code page, broken files, rendering (pixels, rotation, tiles, dark), parallel renders, closing during a render, the render queue, the cache, layout and scroll keeping.
+- `windows\scripts\test.ps1` covers opening every format, encrypted files, paths outside the system code page, broken files, rendering, parallel renders, closing during a render, the render queue, selection, search, links, outline, every annotation type, undo and redo, save, Save As, failed saves, reload, settings, layout and coordinates.
 - **Add a test** when you change the core, the engine or the layout. Generate PDFs with `TestPdf`, and never write to the user's documents.
-- The tests don't reach `app/`. To check the UI, run the installed app and capture **its window only**, with `PrintWindow`. Don't use `CopyFromScreen`: it captures whatever is on the user's screen. UI Automation can drive the menus and dialogs without taking over the keyboard.
-- Check these by hand when relevant: moving the window between monitors with different scales, touch scrolling, drag and drop, Ctrl+wheel zoom.
+- The tests don't reach `app/`. To check the UI, run the app against a throwaway copy of a PDF, with `WADDLE_CONFIG_DIR` set and `--new-window`:
+  - UI Automation drives menus, buttons and dialogs without taking over the keyboard or mouse.
+  - A **Debug** build with `WADDLE_TEST_PIPE` set accepts pointer input over a named pipe. See `TestDriver.cs`. It isn't in Release builds.
+  - Capture **the app's window only**, with `PrintWindow` and the `PW_RENDERFULLCONTENT` flag. Never use `CopyFromScreen`: it captures whatever is on the user's screen.
+- Check these by hand when relevant, because the driver skips the real pointer events: a real mouse and keyboard, tool letters, Ctrl+wheel zoom, touch and stylus pressure, drag and drop, the file pickers, opening from Explorer, presentation keys, and moving the window between monitors with different scales.
 
 ## Definition of done for a change
 
 1. `windows\scripts\test.ps1` passes, with no new warnings. C# warnings are errors. The two link-time warnings from MuPDF's own code (`C4702`, `C4723`) are known.
 2. `windows\scripts\install.ps1` succeeded.
-3. The UI change was checked in the installed app, not just a dev build.
+3. A UI change was checked in the running app, against a throwaway file.
 4. If the change affects released builds, bump `Version` in `Directory.Build.props`.
 
 ---
 
 ## What's next
 
-Roughly in this order, using the feature table in `shared-spec.md` as the full list:
-
-1. **Single instance and file association:** opening a file from Explorer should add a tab to the running app, and Waddle should appear under "Open with".
-2. **Settings and per-file state:** recent files, last page and zoom, restoring the session.
-3. **Reading features:** links, outline, thumbnails, go to page, back and forward, bookmarks.
-4. **Text:** selection, copy and search.
-5. **Saving and annotations**, which needs the save design above first.
-6. **Presentation mode and printing.**
+- **Printing.** The Linux app doesn't have it either. It needs a design, because WinUI 3 has no simple print path for unpackaged apps.
+- **Polish:** a resizable sidebar, remembering the window size, hiding the cursor during presentations.
 
 **Before distributing it:** `waddle_core.dll` needs the Visual C++ runtime (`MSVCP140.dll`, `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll`), which the install doesn't carry yet. It works here because this PC has it, but a clean machine will fail to load the DLL. Also check that the Windows App SDK's license terms fit with the AGPL before shipping binaries.

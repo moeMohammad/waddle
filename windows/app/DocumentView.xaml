@@ -10,14 +10,17 @@
     PointerWheelChanged="OnPointerWheelChanged">
     <Grid>
         <canvas:CanvasControl
-            x:Name="Canvas"
+            x:Name="PageCanvas"
             CreateResources="OnCreateResources"
             Draw="OnDraw"
             PointerCanceled="OnPointerReleased"
+            PointerExited="OnPointerExited"
             PointerMoved="OnPointerMoved"
             PointerPressed="OnPointerPressed"
             PointerReleased="OnPointerReleased"
+            RightTapped="OnRightTapped"
             SizeChanged="OnCanvasSizeChanged" />
+        <Canvas x:Name="Overlay" />
         <primitives:ScrollBar
             x:Name="VerticalBar"
             HorizontalAlignment="Right"

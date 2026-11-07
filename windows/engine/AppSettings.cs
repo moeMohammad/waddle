@@ -1,0 +1,126 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace Waddle.Engine;
+
+/// <summary>How a file was last being read.</summary>
+public sealed class FileState
+{
+    public int Page { get; set; }
+    public ZoomMode ZoomMode { get; set; } = ZoomMode.FitWidth;
+    public double Zoom { get; set; } = 1;
+    public int Rotation { get; set; }
+    public bool TwoPage { get; set; }
+    public bool SidebarVisible { get; set; } = true;
+    public List<int> Bookmarks { get; set; } = [];
+    public long LastUsed { get; set; }
+}
+
+public sealed class SessionEntry
+{
+    public string Path { get; set; } = "";
+}
+
+/// <summary>The annotation tools' options. Colours are #RRGGBB, with the Linux app's defaults.</summary>
+public sealed class ToolDefaults
+{
+    public string HighlightColor { get; set; } = "#FFEB3B";
+    public string UnderlineColor { get; set; } = "#2196F3";
+    public string StrikeOutColor { get; set; } = "#E53935";
+    public string NoteColor { get; set; } = "#FFD54F";
+    public string TextColor { get; set; } = "#000000";
+    public string PenColor { get; set; } = "#E53935";
+    public double PenWidth { get; set; } = 2;
+    public double FontSize { get; set; } = 12;
+}
+
+/// <summary>
+/// Everything that persists, as one JSON file in %LOCALAPPDATA%\Waddle. WADDLE_CONFIG_DIR moves it,
+/// which keeps test runs away from the user's real settings. Use it from the UI thread only.
+/// </summary>
+public sealed class AppSettings
+{
+    private const int MaxRecentFiles = 20;
+    private const int MaxRememberedFiles = 500;
+    private const string ConfigDirectoryVariable = "WADDLE_CONFIG_DIR";
+
+    private static readonly JsonSerializerOptions s_jsonOptions = new() { WriteIndented = true };
+
+    public bool RestoreSession { get; set; } = true;
+    public bool OpenInNewWindow { get; set; }
+    public string PresentationScreen { get; set; } = "";
+    public bool DarkPages { get; set; }
+    public bool SearchMatchCase { get; set; }
+    public bool SearchWholeWord { get; set; }
+    public ToolDefaults Tools { get; set; } = new();
+    public List<string> RecentFiles { get; set; } = [];
+    public List<SessionEntry> Session { get; set; } = [];
+    public int SessionIndex { get; set; }
+    public Dictionary<string, FileState> Files { get; set; } = [];
+
+    public static string DefaultPath
+    {
+        get {
+            var directory = Environment.GetEnvironmentVariable(ConfigDirectoryVariable);
+            if (string.IsNullOrEmpty(directory))
+                directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Waddle");
+            return Path.Combine(directory, "settings.json");
+        }
+    }
+
+    /// <summary>Damaged or missing settings give the defaults, so they can never stop the app starting.</summary>
+    public static AppSettings Load(string path)
+    {
+        try {
+            return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path)) ?? new AppSettings();
+        } catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) {
+            return new AppSettings();
+        }
+    }
+
+    /// <summary>Goes through a temp file, so a crash can't leave half a settings file.</summary>
+    public void Save(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temp = path + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(this, s_jsonOptions));
+        File.Move(temp, path, overwrite: true);
+    }
+
+    private static string Key(string path) =>
+        Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(path.ToLowerInvariant())));
+
+    public FileState? GetFileState(string path) => Files.GetValueOrDefault(Key(path));
+
+    /// <summary>The file's state, created if this is the first time it's been seen.</summary>
+    public FileState FileStateFor(string path)
+    {
+        var key = Key(path);
+        if (!Files.TryGetValue(key, out var state)) {
+            state = new FileState();
+            Files[key] = state;
+        }
+        state.LastUsed = DateTime.UtcNow.Ticks;
+        while (Files.Count > MaxRememberedFiles) {
+            var oldest = Files.MinBy(entry => entry.Value.LastUsed).Key;
+            Files.Remove(oldest);
+        }
+        return state;
+    }
+
+    public static List<int> ToggledBookmark(List<int> bookmarks, int page)
+    {
+        var result = new List<int>(bookmarks);
+        if (!result.Remove(page)) result.Add(page);
+        result.Sort();
+        return result;
+    }
+
+    public void AddRecentFile(string path)
+    {
+        RecentFiles.RemoveAll(file => string.Equals(file, path, StringComparison.OrdinalIgnoreCase));
+        RecentFiles.Insert(0, path);
+        if (RecentFiles.Count > MaxRecentFiles) RecentFiles.RemoveRange(MaxRecentFiles, RecentFiles.Count - MaxRecentFiles);
+    }
+}

@@ -3,7 +3,7 @@
 #include "Document.h"
 #include "MuContext.h"
 
-#include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <new>
@@ -44,6 +44,23 @@ wdl_status guarded(Fn&& fn)
     }
 }
 
+// Runs fn on the document if the arguments check out.
+template <typename Fn>
+wdl_status call(wdl_document* doc, bool valid, Fn&& fn)
+{
+    if (!doc || !valid) return WDL_BAD_ARGUMENT;
+    return guarded([&] { fn(doc->impl); });
+}
+
+// A copy the caller frees with wdl_free.
+char* duplicate(const std::string& text)
+{
+    char* copy = static_cast<char*>(std::malloc(text.size() + 1));
+    if (!copy) throw std::bad_alloc();
+    std::memcpy(copy, text.c_str(), text.size() + 1);
+    return copy;
+}
+
 } // namespace
 
 extern "C" {
@@ -51,6 +68,11 @@ extern "C" {
 const char* wdl_last_error(void)
 {
     return t_lastError.c_str();
+}
+
+void wdl_free(void* memory)
+{
+    std::free(memory);
 }
 
 wdl_status wdl_open(const char* path, wdl_document** out)
@@ -67,46 +89,42 @@ void wdl_close(wdl_document* doc)
 
 wdl_status wdl_needs_password(wdl_document* doc, int32_t* needs)
 {
-    if (!doc || !needs) return WDL_BAD_ARGUMENT;
-    return guarded([&] { *needs = doc->impl.needsPassword() ? 1 : 0; });
+    return call(doc, needs != nullptr, [&](Document& d) { *needs = d.needsPassword() ? 1 : 0; });
 }
 
 wdl_status wdl_authenticate(wdl_document* doc, const char* password, int32_t* ok)
 {
-    if (!doc || !password || !ok) return WDL_BAD_ARGUMENT;
-    return guarded([&] { *ok = doc->impl.authenticate(password) ? 1 : 0; });
+    return call(doc, password && ok, [&](Document& d) { *ok = d.authenticate(password) ? 1 : 0; });
+}
+
+wdl_status wdl_finish_open(wdl_document* doc)
+{
+    return call(doc, true, [&](Document& d) { d.finishOpen(); });
 }
 
 wdl_status wdl_page_count(wdl_document* doc, int32_t* count)
 {
-    if (!doc || !count) return WDL_BAD_ARGUMENT;
-    return guarded([&] { *count = doc->impl.pageCount(); });
+    return call(doc, count != nullptr, [&](Document& d) { *count = d.pageCount(); });
 }
 
 wdl_status wdl_page_bounds(wdl_document* doc, int32_t page, wdl_rect* bounds)
 {
-    if (!doc || !bounds || page < 0) return WDL_BAD_ARGUMENT;
-    return guarded([&] { *bounds = doc->impl.pageBounds(page); });
+    return call(doc, bounds && page >= 0, [&](Document& d) { *bounds = d.pageBounds(page); });
 }
 
-wdl_status wdl_title(wdl_document* doc, char* buffer, int32_t capacity, int32_t* length)
+wdl_status wdl_page_label(wdl_document* doc, int32_t page, char** label)
 {
-    if (!doc || !length || capacity < 0 || (!buffer && capacity > 0)) return WDL_BAD_ARGUMENT;
-    return guarded([&] {
-        const std::string title = doc->impl.title();
-        *length = int32_t(title.size()) + 1;
-        if (capacity > 0) {
-            const size_t count = std::min(title.size(), size_t(capacity) - 1);
-            std::memcpy(buffer, title.data(), count);
-            buffer[count] = 0;
-        }
-    });
+    return call(doc, label && page >= 0, [&](Document& d) { *label = duplicate(d.pageLabel(page)); });
+}
+
+wdl_status wdl_title(wdl_document* doc, char** title)
+{
+    return call(doc, title != nullptr, [&](Document& d) { *title = duplicate(d.title()); });
 }
 
 wdl_status wdl_is_pdf(wdl_document* doc, int32_t* isPdf)
 {
-    if (!doc || !isPdf) return WDL_BAD_ARGUMENT;
-    return guarded([&] { *isPdf = doc->impl.isPdf() ? 1 : 0; });
+    return call(doc, isPdf != nullptr, [&](Document& d) { *isPdf = d.isPdf() ? 1 : 0; });
 }
 
 wdl_status wdl_page_pixel_size(const wdl_rect* bounds, double scale, int32_t rotation, int32_t* width, int32_t* height)
@@ -122,10 +140,160 @@ wdl_status wdl_page_pixel_size(const wdl_rect* bounds, double scale, int32_t rot
 wdl_status wdl_render(wdl_document* doc, int32_t page, const wdl_render_request* request, uint8_t* pixels,
                       int32_t width, int32_t height, int32_t stride)
 {
-    if (!doc || !request || !pixels || page < 0 || width <= 0 || height <= 0 || width > kMaxPixelSide ||
-        height > kMaxPixelSide || stride < width * 4)
-        return WDL_BAD_ARGUMENT;
-    return guarded([&] { doc->impl.render(page, *request, pixels, width, height, stride); });
+    const bool valid = request && pixels && page >= 0 && width > 0 && height > 0 && width <= kMaxPixelSide &&
+                       height <= kMaxPixelSide && stride >= width * 4;
+    return call(doc, valid, [&](Document& d) { d.render(page, *request, pixels, width, height, stride); });
+}
+
+wdl_status wdl_highlight_selection(wdl_document* doc, int32_t page, wdl_point a, wdl_point b, wdl_quad* quads,
+                                   int32_t capacity, int32_t* count)
+{
+    return call(doc, quads && count && page >= 0 && capacity > 0,
+                [&](Document& d) { *count = d.highlightSelection(page, a, b, quads, capacity); });
+}
+
+wdl_status wdl_copy_selection(wdl_document* doc, int32_t page, wdl_point a, wdl_point b, char** text)
+{
+    return call(doc, text && page >= 0, [&](Document& d) { *text = duplicate(d.copySelection(page, a, b)); });
+}
+
+wdl_status wdl_snap_selection(wdl_document* doc, int32_t page, wdl_point* a, wdl_point* b, int32_t mode)
+{
+    return call(doc, a && b && page >= 0, [&](Document& d) { d.snapSelection(page, a, b, mode); });
+}
+
+wdl_status wdl_search(wdl_document* doc, int32_t page, const char* needle, wdl_quad* quads, int32_t* starts,
+                      int32_t capacity, int32_t* count)
+{
+    return call(doc, needle && quads && starts && count && page >= 0 && capacity > 0,
+                [&](Document& d) { *count = d.search(page, needle, quads, starts, capacity); });
+}
+
+wdl_status wdl_page_chars(wdl_document* doc, int32_t page, wdl_char* chars, int32_t capacity, int32_t* count)
+{
+    return call(doc, count && page >= 0, [&](Document& d) { *count = d.pageChars(page, chars, capacity); });
+}
+
+wdl_status wdl_links(wdl_document* doc, int32_t page, char** json)
+{
+    return call(doc, json && page >= 0, [&](Document& d) { *json = duplicate(d.linksJson(page)); });
+}
+
+wdl_status wdl_resolve_link(wdl_document* doc, const char* uri, int32_t* page, float* x, float* y)
+{
+    return call(doc, uri && page && x && y, [&](Document& d) { d.resolveLink(uri, page, x, y); });
+}
+
+wdl_status wdl_outline(wdl_document* doc, char** json)
+{
+    return call(doc, json != nullptr, [&](Document& d) { *json = duplicate(d.outlineJson()); });
+}
+
+wdl_status wdl_annotations(wdl_document* doc, int32_t page, int32_t withText, char** json)
+{
+    return call(doc, json && page >= 0, [&](Document& d) { *json = duplicate(d.annotationsJson(page, withText != 0)); });
+}
+
+wdl_status wdl_annotation_at(wdl_document* doc, int32_t page, wdl_point point, float tolerance, int32_t* index)
+{
+    return call(doc, index && page >= 0, [&](Document& d) { *index = d.annotationAt(page, point, tolerance); });
+}
+
+wdl_status wdl_add_markup(wdl_document* doc, int32_t page, int32_t kind, const wdl_quad* quads, int32_t count, wdl_color color)
+{
+    return call(doc, quads && count > 0 && page >= 0, [&](Document& d) { d.addMarkup(page, kind, quads, count, color); });
+}
+
+wdl_status wdl_add_note(wdl_document* doc, int32_t page, wdl_point position, const char* text, wdl_color color)
+{
+    return call(doc, text && page >= 0, [&](Document& d) { d.addNote(page, position, text, color); });
+}
+
+wdl_status wdl_add_free_text(wdl_document* doc, int32_t page, wdl_rect rect, const char* text, float fontSize, wdl_color color)
+{
+    return call(doc, text && page >= 0, [&](Document& d) { d.addFreeText(page, rect, text, fontSize, color); });
+}
+
+wdl_status wdl_add_ink(wdl_document* doc, int32_t page, const int32_t* strokeSizes, int32_t strokeCount,
+                       const wdl_point* points, int32_t pointCount, float width, wdl_color color)
+{
+    return call(doc, strokeSizes && points && strokeCount > 0 && pointCount > 0 && page >= 0,
+                [&](Document& d) { d.addInk(page, strokeSizes, strokeCount, points, pointCount, width, color); });
+}
+
+wdl_status wdl_delete_annotation(wdl_document* doc, int32_t page, int32_t index)
+{
+    return call(doc, page >= 0 && index >= 0, [&](Document& d) { d.deleteAnnotation(page, index); });
+}
+
+wdl_status wdl_set_annotation_contents(wdl_document* doc, int32_t page, int32_t index, const char* text)
+{
+    return call(doc, text && page >= 0 && index >= 0, [&](Document& d) { d.setAnnotationContents(page, index, text); });
+}
+
+wdl_status wdl_move_annotation(wdl_document* doc, int32_t page, int32_t index, float dx, float dy)
+{
+    return call(doc, page >= 0 && index >= 0, [&](Document& d) { d.moveAnnotation(page, index, dx, dy); });
+}
+
+wdl_status wdl_set_annotation_color(wdl_document* doc, int32_t page, int32_t index, wdl_color color)
+{
+    return call(doc, page >= 0 && index >= 0, [&](Document& d) { d.setAnnotationColor(page, index, color); });
+}
+
+wdl_status wdl_set_annotation_line_width(wdl_document* doc, int32_t page, int32_t index, float width)
+{
+    return call(doc, page >= 0 && index >= 0, [&](Document& d) { d.setAnnotationLineWidth(page, index, width); });
+}
+
+wdl_status wdl_set_annotation_font_size(wdl_document* doc, int32_t page, int32_t index, float size)
+{
+    return call(doc, page >= 0 && index >= 0, [&](Document& d) { d.setAnnotationFontSize(page, index, size); });
+}
+
+wdl_status wdl_can_undo(wdl_document* doc, int32_t* can)
+{
+    return call(doc, can != nullptr, [&](Document& d) { *can = d.canUndo() ? 1 : 0; });
+}
+
+wdl_status wdl_can_redo(wdl_document* doc, int32_t* can)
+{
+    return call(doc, can != nullptr, [&](Document& d) { *can = d.canRedo() ? 1 : 0; });
+}
+
+wdl_status wdl_undo(wdl_document* doc)
+{
+    return call(doc, true, [&](Document& d) { d.undo(); });
+}
+
+wdl_status wdl_redo(wdl_document* doc)
+{
+    return call(doc, true, [&](Document& d) { d.redo(); });
+}
+
+wdl_status wdl_has_signatures(wdl_document* doc, int32_t* has)
+{
+    return call(doc, has != nullptr, [&](Document& d) { *has = d.hasSignatures() ? 1 : 0; });
+}
+
+wdl_status wdl_save_breaks_signatures(wdl_document* doc, int32_t* breaks)
+{
+    return call(doc, breaks != nullptr, [&](Document& d) { *breaks = d.saveBreaksSignatures() ? 1 : 0; });
+}
+
+wdl_status wdl_save(wdl_document* doc)
+{
+    return call(doc, true, [&](Document& d) { d.save(); });
+}
+
+wdl_status wdl_save_as(wdl_document* doc, const char* path)
+{
+    return call(doc, path != nullptr, [&](Document& d) { d.saveAs(path); });
+}
+
+wdl_status wdl_reload(wdl_document* doc)
+{
+    return call(doc, true, [&](Document& d) { d.reload(); });
 }
 
 } // extern "C"

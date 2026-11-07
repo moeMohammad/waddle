@@ -1,0 +1,123 @@
+namespace Waddle.Engine;
+
+public sealed record SearchMatch(int Page, Quad[] Quads);
+
+/// <summary>
+/// Searches a document on a worker and streams the results, so big documents stay responsive.
+/// Everything public is for the thread that <paramref name="post"/> runs on. The worker takes the
+/// document lock one page at a time, so rendering carries on in between.
+/// </summary>
+public sealed class DocumentSearch(PdfDocument document, Func<int> pageCount, Action<Action> post) : IDisposable
+{
+    private readonly List<SearchMatch> _matches = [];
+    private readonly Dictionary<int, List<int>> _byPage = [];
+    private CancellationTokenSource? _cancel;
+    private int _fromPage;
+    private int _run;
+
+    /// <summary>The matches or the running state changed.</summary>
+    public event Action? ResultsChanged;
+
+    /// <summary>A different match became current, so the view should show it.</summary>
+    public event Action? CurrentChanged;
+
+    public IReadOnlyList<SearchMatch> Matches => _matches;
+    public bool Running { get; private set; }
+    public int CurrentIndex { get; private set; } = -1;
+    public SearchMatch? Current => CurrentIndex >= 0 && CurrentIndex < _matches.Count ? _matches[CurrentIndex] : null;
+
+    public IEnumerable<int> MatchesOnPage(int page) => _byPage.TryGetValue(page, out var list) ? list : [];
+
+    public void Start(string needle, int fromPage, SearchOptions options)
+    {
+        Clear();
+        if (string.IsNullOrWhiteSpace(needle)) return;
+
+        _fromPage = fromPage;
+        Running = true;
+        var run = ++_run;
+        var cancel = new CancellationTokenSource();
+        _cancel = cancel;
+        var pages = pageCount();
+        ResultsChanged?.Invoke();
+        _ = Task.Run(() => Work(needle, options, pages, run, cancel.Token));
+    }
+
+    private void Work(string needle, SearchOptions options, int pages, int run, CancellationToken token)
+    {
+        try {
+            for (var page = 0; page < pages && !token.IsCancellationRequested; ++page) {
+                List<Quad[]> hits;
+                try {
+                    hits = document.Search(page, needle, options);
+                } catch (EngineException) {
+                    continue;   // one bad page shouldn't end the search
+                }
+                if (hits.Count == 0) continue;
+                var found = page;
+                post(() => AddPage(found, hits, run));
+            }
+        } catch (ObjectDisposedException) {
+            return;   // the tab closed
+        }
+        post(() => Finished(run));
+    }
+
+    private void AddPage(int page, List<Quad[]> hits, int run)
+    {
+        if (run != _run || !Running) return;
+        var indexes = new List<int>();
+        foreach (var quads in hits) {
+            indexes.Add(_matches.Count);
+            _matches.Add(new SearchMatch(page, quads));
+        }
+        _byPage[page] = indexes;
+        ResultsChanged?.Invoke();
+        // Jump to the first match at or after the page the user was on.
+        if (CurrentIndex < 0 && page >= _fromPage) SetCurrent(indexes[0]);
+    }
+
+    private void Finished(int run)
+    {
+        if (run != _run) return;
+        Running = false;
+        _cancel = null;
+        if (CurrentIndex < 0 && _matches.Count > 0) SetCurrent(0);   // wrap around
+        ResultsChanged?.Invoke();
+    }
+
+    private void SetCurrent(int index)
+    {
+        CurrentIndex = index;
+        ResultsChanged?.Invoke();
+        CurrentChanged?.Invoke();
+    }
+
+    public void Next()
+    {
+        if (_matches.Count > 0) SetCurrent((CurrentIndex + 1) % _matches.Count);
+    }
+
+    public void Previous()
+    {
+        if (_matches.Count > 0) SetCurrent((CurrentIndex - 1 + _matches.Count) % _matches.Count);
+    }
+
+    public void Clear()
+    {
+        _cancel?.Cancel();
+        _cancel = null;
+        ++_run;
+        Running = false;
+        _matches.Clear();
+        _byPage.Clear();
+        CurrentIndex = -1;
+        ResultsChanged?.Invoke();
+    }
+
+    public void Dispose()
+    {
+        _cancel?.Cancel();
+        ++_run;
+    }
+}

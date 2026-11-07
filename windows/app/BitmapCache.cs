@@ -25,7 +25,8 @@ internal sealed class SharedBitmap(CanvasBitmap bitmap)
 
 /// <summary>
 /// The images shared by every tab. <c>Sharp</c> holds exact renders. <c>Fallback</c> holds the last
-/// image of each page at any scale, which is drawn scaled while the sharp one renders.
+/// image of each page at any scale, which is drawn scaled while the sharp one renders. It ignores the
+/// page version on purpose, so an edited page shows its old image instead of flashing white.
 /// UI thread only, because the LRU caches aren't thread-safe.
 /// </summary>
 internal static class BitmapCache

@@ -5,6 +5,8 @@
 //  - No C++ exception or MuPDF error crosses it. Every call returns a wdl_status, and
 //    wdl_last_error() holds the message for the calling thread.
 //  - Every call may be made from any thread. See core/src/Document.h for how.
+//  - A char** result is either NULL or a string the caller frees with wdl_free. Structured
+//    results that aren't hot paths (links, outline, annotations) are JSON strings.
 #pragma once
 
 #include <stdint.h>
@@ -27,10 +29,40 @@ typedef enum wdl_status {
     WDL_BAD_ARGUMENT = 2,
 } wdl_status;
 
+typedef enum wdl_markup_kind {
+    WDL_MARKUP_HIGHLIGHT = 0,
+    WDL_MARKUP_UNDERLINE = 1,
+    WDL_MARKUP_STRIKE_OUT = 2,
+} wdl_markup_kind;
+
+typedef enum wdl_snap_mode {
+    WDL_SNAP_WORDS = 1,     // FZ_SELECT_WORDS
+    WDL_SNAP_LINES = 2,     // FZ_SELECT_LINES
+} wdl_snap_mode;
+
 // PDF page space, in points. The origin may be non-zero (CropBox).
 typedef struct wdl_rect {
     float x0, y0, x1, y1;
 } wdl_rect;
+
+typedef struct wdl_point {
+    float x, y;
+} wdl_point;
+
+typedef struct wdl_quad {
+    wdl_point ul, ur, ll, lr;
+} wdl_quad;
+
+typedef struct wdl_color {
+    float r, g, b;          // 0 to 1
+} wdl_color;
+
+// One character of a page's text, for searches MuPDF can't do itself.
+typedef struct wdl_char {
+    int32_t codepoint;
+    int32_t line;           // increases with each text line on the page
+    wdl_quad quad;
+} wdl_char;
 
 typedef struct wdl_render_request {
     wdl_rect bounds;        // from wdl_page_bounds
@@ -45,22 +77,27 @@ typedef struct wdl_render_request {
 
 // The message for the last failed call on this thread. Valid until the next call on it.
 WDL_API const char* wdl_last_error(void);
+WDL_API void wdl_free(void* memory);
 
-// Keeps a reference until wdl_close, so close it after the last call that uses it.
+// ---- Document ----------------------------------------------------------------------------
+
+// Reads the whole file into memory, so MuPDF holds no file handle. Saving depends on that:
+// Windows can't replace a file that's open.
 WDL_API wdl_status wdl_open(const char* utf8_path, wdl_document** out);
 WDL_API void wdl_close(wdl_document* doc);
 
 WDL_API wdl_status wdl_needs_password(wdl_document* doc, int32_t* needs);
 WDL_API wdl_status wdl_authenticate(wdl_document* doc, const char* utf8_password, int32_t* ok);
+// Call once the document is unlocked. Turns on undo for PDFs.
+WDL_API wdl_status wdl_finish_open(wdl_document* doc);
 
 WDL_API wdl_status wdl_page_count(wdl_document* doc, int32_t* count);
 WDL_API wdl_status wdl_page_bounds(wdl_document* doc, int32_t page, wdl_rect* bounds);
-
-// Writes a NUL-terminated string. *length gets the size needed, including the NUL.
-// The title is empty when the document has none.
-WDL_API wdl_status wdl_title(wdl_document* doc, char* buffer, int32_t capacity, int32_t* length);
-
+WDL_API wdl_status wdl_page_label(wdl_document* doc, int32_t page, char** label);
+WDL_API wdl_status wdl_title(wdl_document* doc, char** title);   // empty when it has none
 WDL_API wdl_status wdl_is_pdf(wdl_document* doc, int32_t* is_pdf);
+
+// ---- Rendering ---------------------------------------------------------------------------
 
 // Size of the page image at this scale and rotation, in physical pixels.
 WDL_API wdl_status wdl_page_pixel_size(const wdl_rect* bounds, double scale, int32_t rotation,
@@ -71,6 +108,71 @@ WDL_API wdl_status wdl_page_pixel_size(const wdl_rect* bounds, double scale, int
 // is no tile, and must match the request. Runs in parallel with other renders.
 WDL_API wdl_status wdl_render(wdl_document* doc, int32_t page, const wdl_render_request* request,
                               uint8_t* pixels, int32_t width, int32_t height, int32_t stride);
+
+// ---- Text --------------------------------------------------------------------------------
+
+// *count gets the number of quads written, at most capacity.
+WDL_API wdl_status wdl_highlight_selection(wdl_document* doc, int32_t page, wdl_point a, wdl_point b,
+                                           wdl_quad* quads, int32_t capacity, int32_t* count);
+WDL_API wdl_status wdl_copy_selection(wdl_document* doc, int32_t page, wdl_point a, wdl_point b, char** text);
+WDL_API wdl_status wdl_snap_selection(wdl_document* doc, int32_t page, wdl_point* a, wdl_point* b, int32_t mode);
+
+// Ignores case. A non-zero starts[i] means quads[i] begins a new match.
+WDL_API wdl_status wdl_search(wdl_document* doc, int32_t page, const char* utf8_needle,
+                              wdl_quad* quads, int32_t* starts, int32_t capacity, int32_t* count);
+
+// Every character on the page. Pass a null buffer to get the count first.
+WDL_API wdl_status wdl_page_chars(wdl_document* doc, int32_t page, wdl_char* chars, int32_t capacity, int32_t* count);
+
+// ---- Navigation --------------------------------------------------------------------------
+
+// JSON: [{"rect":[x0,y0,x1,y1],"uri":"..."}]
+WDL_API wdl_status wdl_links(wdl_document* doc, int32_t page, char** json);
+// *page gets -1 when the link goes outside the document. x and y are NaN if unset.
+WDL_API wdl_status wdl_resolve_link(wdl_document* doc, const char* utf8_uri, int32_t* page, float* x, float* y);
+// JSON: [{"title":"...","page":3,"x":0,"y":0,"children":[...]}]. x and y are null if unset.
+WDL_API wdl_status wdl_outline(wdl_document* doc, char** json);
+
+// ---- Annotations (PDF only) --------------------------------------------------------------
+
+// JSON: [{"index":0,"type":8,"rect":[...],"contents":"...","movable":true,"color":"#RRGGBB",
+//         "lineWidth":0,"fontSize":0,"quoted":"..."}]. quoted is filled only when with_text is set.
+WDL_API wdl_status wdl_annotations(wdl_document* doc, int32_t page, int32_t with_text, char** json);
+// The topmost annotation at the point, or -1.
+WDL_API wdl_status wdl_annotation_at(wdl_document* doc, int32_t page, wdl_point point, float tolerance, int32_t* index);
+
+WDL_API wdl_status wdl_add_markup(wdl_document* doc, int32_t page, int32_t kind, const wdl_quad* quads,
+                                  int32_t count, wdl_color color);
+WDL_API wdl_status wdl_add_note(wdl_document* doc, int32_t page, wdl_point position, const char* utf8_text, wdl_color color);
+WDL_API wdl_status wdl_add_free_text(wdl_document* doc, int32_t page, wdl_rect rect, const char* utf8_text,
+                                     float font_size, wdl_color color);
+// stroke_sizes[i] is the number of points in stroke i, and points holds all strokes in order.
+WDL_API wdl_status wdl_add_ink(wdl_document* doc, int32_t page, const int32_t* stroke_sizes, int32_t stroke_count,
+                               const wdl_point* points, int32_t point_count, float width, wdl_color color);
+
+WDL_API wdl_status wdl_delete_annotation(wdl_document* doc, int32_t page, int32_t index);
+WDL_API wdl_status wdl_set_annotation_contents(wdl_document* doc, int32_t page, int32_t index, const char* utf8_text);
+WDL_API wdl_status wdl_move_annotation(wdl_document* doc, int32_t page, int32_t index, float dx, float dy);
+WDL_API wdl_status wdl_set_annotation_color(wdl_document* doc, int32_t page, int32_t index, wdl_color color);
+WDL_API wdl_status wdl_set_annotation_line_width(wdl_document* doc, int32_t page, int32_t index, float width);
+WDL_API wdl_status wdl_set_annotation_font_size(wdl_document* doc, int32_t page, int32_t index, float size);
+
+WDL_API wdl_status wdl_can_undo(wdl_document* doc, int32_t* can);
+WDL_API wdl_status wdl_can_redo(wdl_document* doc, int32_t* can);
+WDL_API wdl_status wdl_undo(wdl_document* doc);
+WDL_API wdl_status wdl_redo(wdl_document* doc);
+
+// ---- Saving ------------------------------------------------------------------------------
+
+WDL_API wdl_status wdl_has_signatures(wdl_document* doc, int32_t* has);
+// Non-zero when wdl_save would rewrite the whole file, which invalidates signatures.
+WDL_API wdl_status wdl_save_breaks_signatures(wdl_document* doc, int32_t* breaks);
+// Both write a temp file beside the target and swap it in, then reopen the document.
+// Undo history resets. If they fail, the file on disk and the open document are unchanged.
+WDL_API wdl_status wdl_save(wdl_document* doc);
+WDL_API wdl_status wdl_save_as(wdl_document* doc, const char* utf8_path);
+// Discards unsaved changes and reads the file again.
+WDL_API wdl_status wdl_reload(wdl_document* doc);
 
 #ifdef __cplusplus
 }

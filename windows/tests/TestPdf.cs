@@ -37,6 +37,52 @@ internal static class TestPdf
         return writer.Finish(info, title != null);
     }
 
+    public const int TextX = 72;
+    private const int PageHeight = 792;
+    private const int FirstLineBaseline = 700;
+    private const int LineSpacing = 30;
+    private const int FontSize = 18;
+
+    /// <summary>The middle of a text line, in page space (origin at the top left).</summary>
+    public static float LineY(int line) => PageHeight - FirstLineBaseline + line * LineSpacing - FontSize / 3f;
+
+    /// <summary>Letter pages with one array of text lines each.</summary>
+    public static byte[] CreateWithText(params string[][] pages)
+    {
+        var writer = new Writer(null);
+        var kids = string.Join(' ', pages.Select((_, i) => $"{4 + i * 2} 0 R"));
+        writer.Add(1, "<< /Type /Catalog /Pages 2 0 R >>");
+        writer.Add(2, $"<< /Type /Pages /Kids [{kids}] /Count {pages.Length} >>");
+        writer.Add(3, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+        for (var i = 0; i < pages.Length; ++i) {
+            var page = 4 + i * 2;
+            writer.Add(page, $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 {PageHeight}] " +
+                             $"/Contents {page + 1} 0 R /Resources << /Font << /F1 3 0 R >> >> >>");
+            var content = new StringBuilder();
+            for (var line = 0; line < pages[i].Length; ++line)
+                content.Append($"BT /F1 {FontSize} Tf {TextX} {FirstLineBaseline - line * LineSpacing} Td ({pages[i][line]}) Tj ET\n");
+            writer.AddStream(page + 1, content.ToString());
+        }
+        return writer.Finish(4 + pages.Length * 2, false);
+    }
+
+    /// <summary>Two pages, with a web link and a page link on the first, and a two-level outline.</summary>
+    public static byte[] CreateWithLinks()
+    {
+        var writer = new Writer(null);
+        writer.Add(1, "<< /Type /Catalog /Pages 2 0 R /Outlines 7 0 R >>");
+        writer.Add(2, "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>");
+        writer.Add(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> /Annots [5 0 R 6 0 R] >>");
+        writer.Add(4, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> >>");
+        writer.Add(5, "<< /Type /Annot /Subtype /Link /Rect [50 30 250 50] /Border [0 0 0] " +
+                      "/A << /S /URI /URI (https://example.com/page) >> >>");
+        writer.Add(6, "<< /Type /Annot /Subtype /Link /Rect [50 100 250 120] /Border [0 0 0] /Dest [4 0 R /Fit] >>");
+        writer.Add(7, "<< /Type /Outlines /First 8 0 R /Last 8 0 R /Count 2 >>");
+        writer.Add(8, "<< /Title (Chapter \\\"One\\\") /Parent 7 0 R /First 9 0 R /Last 9 0 R /Count 1 /Dest [3 0 R /Fit] >>");
+        writer.Add(9, "<< /Title (Section) /Parent 8 0 R /Dest [4 0 R /Fit] >>");
+        return writer.Finish(10, false);
+    }
+
     private sealed class Writer
     {
         private readonly MemoryStream _out = new();

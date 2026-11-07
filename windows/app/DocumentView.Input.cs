@@ -1,0 +1,443 @@
+using Microsoft.UI.Input;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Waddle.Engine;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Foundation;
+using Windows.System;
+using Windows.UI.Core;
+
+namespace Waddle;
+
+public sealed partial class DocumentView
+{
+    private const double WheelNotch = 120;
+    private const double WheelStep = 100;     // DIPs per wheel notch
+    private const double WheelZoomFactor = 1.1;
+    private const int MultiClickMs = 450;
+    private const double MultiClickDistance = 5;
+    private const double DragThreshold = 4;
+    private const double HitToleranceDips = 6;
+    private const double EraserToleranceDips = 8;
+
+    private readonly Dictionary<int, LinkInfo[]> _links = [];
+    private readonly HashSet<int> _linksLoading = [];
+
+    private ToolMode _tool = ToolMode.Select;
+    private Point? _panStart;
+    private (double X, double Y) _panScrollStart;
+    private Point _pressPosition;
+    private bool _dragged;
+    private bool _pressed;
+    private long _lastClickTicks;
+    private Point _lastClickPosition;
+    private int _clickCount;
+    private string? _pressedLink;
+
+    // Text selection, on one page at a time.
+    private int _selectionPage = -1;
+    private PagePoint _selectionStart;
+    private PagePoint _selectionEnd;
+    private Quad[] _selectionQuads = [];
+    private bool _selecting;
+
+    public bool HasTextSelection => _selectionPage >= 0 && _selectionQuads.Length > 0;
+
+    public ToolMode Tool
+    {
+        get => _tool;
+        set {
+            CommitTextBox();
+            ClearAnnotationSelection();
+            _tool = !IsPdf && value.NeedsPdf() ? ToolMode.Select : value;
+            UpdateCursor(null);
+        }
+    }
+
+    /// <summary>Asks the window to change the tool, so the toolbar stays in step.</summary>
+    public event Action<ToolMode>? ToolRequested;
+
+    public void CopySelection()
+    {
+        if (!HasTextSelection) return;
+        var text = _document.CopySelection(_selectionPage, _selectionStart, _selectionEnd);
+        if (text.Length == 0) return;
+        var package = new DataPackage();
+        package.SetText(text.Replace("\n", "\r\n"));
+        Clipboard.SetContent(package);
+    }
+
+    public void SelectAllOnPage()
+    {
+        var page = CurrentPage;
+        var bounds = _pages[page];
+        SetSelection(page, new PagePoint(bounds.X0, bounds.Y0), new PagePoint(bounds.X1, bounds.Y1));
+    }
+
+    private void SetSelection(int page, PagePoint start, PagePoint end)
+    {
+        _selectionPage = page;
+        _selectionStart = start;
+        _selectionEnd = end;
+        try {
+            _selectionQuads = _document.HighlightSelection(page, start, end);
+        } catch (EngineException) {
+            _selectionQuads = [];   // a page with broken text just can't be selected
+        }
+        PageCanvas.Invalidate();
+    }
+
+    private void ClearSelection()
+    {
+        if (_selectionPage < 0) return;
+        _selectionPage = -1;
+        _selectionQuads = [];
+        PageCanvas.Invalidate();
+    }
+
+    private (int Page, PagePoint Point)? PageAt(Point position)
+    {
+        if (_layout == null) return null;
+        var (first, last) = _layout.VisibleRange(_scrollY - OffsetY, _scrollY - OffsetY + ViewportHeight);
+        for (var page = first; page <= last; ++page) {
+            var transform = Transform(page);
+            if (transform.Contains(position.X, position.Y)) return (page, transform.ToPage(position.X, position.Y));
+        }
+        return null;
+    }
+
+    private PagePoint PointOnPage(int page, Point position)
+    {
+        var point = Transform(page).ToPage(position.X, position.Y);
+        var bounds = _pages[page];
+        return new PagePoint(Math.Clamp(point.X, bounds.X0, bounds.X1), Math.Clamp(point.Y, bounds.Y0, bounds.Y1));
+    }
+
+    private float Tolerance(double dips) => (float)(dips / (_zoom * PageLayout.DipsPerPoint));
+
+    private void OnPointerWheelChanged(object sender, PointerRoutedEventArgs e)
+    {
+        var point = e.GetCurrentPoint(PageCanvas);
+        var notches = point.Properties.MouseWheelDelta / WheelNotch;
+        if (e.KeyModifiers.HasFlag(VirtualKeyModifiers.Control))
+            SetZoom(_zoom * Math.Pow(WheelZoomFactor, notches), point.Position);
+        else if (point.Properties.IsHorizontalMouseWheel)
+            ScrollTo(_scrollX + notches * WheelStep, _scrollY);
+        else if (e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift))
+            ScrollTo(_scrollX - notches * WheelStep, _scrollY);
+        else
+            ScrollTo(_scrollX, _scrollY - notches * WheelStep);
+        e.Handled = true;
+    }
+
+    private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        Focus(FocusState.Pointer);
+        var point = e.GetCurrentPoint(PageCanvas);
+        var properties = point.Properties;
+        if (properties.IsXButton1Pressed) {
+            GoBack();
+            return;
+        }
+        if (properties.IsXButton2Pressed) {
+            GoForward();
+            return;
+        }
+        if (properties.IsRightButtonPressed) return;
+
+        PageCanvas.CapturePointer(e.Pointer);
+        // Fingers pan unless a drawing tool is on. Middle-drag pans in any tool.
+        var touch = e.Pointer.PointerDeviceType == PointerDeviceType.Touch && _tool != ToolMode.Pen;
+        Press(point.Position, touch || properties.IsMiddleButtonPressed, properties.Pressure);
+    }
+
+    /// <summary>The pointer logic, free of pointer events so the Debug test driver can call it too.</summary>
+    internal void Press(Point position, bool pan, double pressure)
+    {
+        _pressed = true;
+        _dragged = false;
+        _pressPosition = position;
+        CountClick(position);
+
+        if (_tool == ToolMode.Hand || pan) {
+            _panStart = position;
+            _panScrollStart = (_scrollX, _scrollY);
+            return;
+        }
+
+        CommitTextBox();
+        var hit = PageAt(position);
+        if (_tool == ToolMode.Pen) {
+            if (hit is { } at) BeginStroke(at.Page, at.Point, pressure);
+            return;
+        }
+        if (hit is not { } target) {
+            ClearSelection();
+            ClearAnnotationSelection();
+            return;
+        }
+
+        switch (_tool) {
+        case ToolMode.Eraser:
+            EraseAt(target.Page, target.Point);
+            break;
+        case ToolMode.FreeText:
+            BeginTextBox(target.Page, target.Point);
+            break;
+        case ToolMode.Note:
+            break;   // created on release, so a dialog doesn't interrupt the click
+        default:
+            PressOnPage(target.Page, target.Point);
+            break;
+        }
+    }
+
+    private void CountClick(Point position)
+    {
+        var now = Environment.TickCount64;
+        var near = Math.Abs(position.X - _lastClickPosition.X) < MultiClickDistance &&
+                   Math.Abs(position.Y - _lastClickPosition.Y) < MultiClickDistance;
+        _clickCount = near && now - _lastClickTicks < MultiClickMs ? _clickCount + 1 : 1;
+        _lastClickTicks = now;
+        _lastClickPosition = position;
+    }
+
+    private void PressOnPage(int page, PagePoint point)
+    {
+        _pressedLink = null;
+        if (_tool == ToolMode.Select) {
+            if (LinkAt(page, point) is { } link) {
+                _pressedLink = link.Uri;
+                return;
+            }
+            if (TrySelectAnnotation(page, point)) return;
+        }
+
+        if (_clickCount >= 2 && !_tool.IsMarkup()) {
+            var mode = _clickCount == 2 ? SnapMode.Words : SnapMode.Lines;
+            try {
+                var (a, b) = _document.SnapSelection(page, point, point, mode);
+                SetSelection(page, a, b);
+            } catch (EngineException) {
+                ClearSelection();
+            }
+            return;
+        }
+
+        ClearAnnotationSelection();
+        ClearSelection();
+        _selecting = true;
+        _selectionPage = page;
+        _selectionStart = _selectionEnd = point;
+    }
+
+    private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        var point = e.GetCurrentPoint(PageCanvas);
+        Move(point.Position, point.Properties.Pressure);
+    }
+
+    internal void Move(Point position, double pressure)
+    {
+        if (!_pressed) {
+            UpdateCursor(position);
+            return;
+        }
+        if (!_dragged && Math.Abs(position.X - _pressPosition.X) + Math.Abs(position.Y - _pressPosition.Y) > DragThreshold) _dragged = true;
+
+        if (_panStart is { } start) {
+            ScrollTo(_panScrollStart.X + start.X - position.X, _panScrollStart.Y + start.Y - position.Y);
+        } else if (_strokePage >= 0) {
+            ExtendStroke(PointOnPage(_strokePage, position), pressure);
+        } else if (_boxDragging) {
+            _boxEnd = PointOnPage(_boxPage, position);
+            PageCanvas.Invalidate();
+        } else if (_moving) {
+            var at = PointOnPage(_selectedPage, position);
+            _moveDelta = new PagePoint(at.X - _moveStart.X, at.Y - _moveStart.Y);
+            PageCanvas.Invalidate();
+        } else if (_selecting) {
+            SetSelection(_selectionPage, _selectionStart, PointOnPage(_selectionPage, position));
+        } else if (_tool == ToolMode.Eraser && PageAt(position) is { } hit) {
+            EraseAt(hit.Page, hit.Point);
+        }
+    }
+
+    private void OnPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        PageCanvas.ReleasePointerCapture(e.Pointer);
+        Release(e.GetCurrentPoint(PageCanvas).Position);
+    }
+
+    internal void Release(Point position)
+    {
+        if (!_pressed) return;
+        _pressed = false;
+
+        if (_panStart != null) {
+            _panStart = null;
+        } else if (_strokePage >= 0) {
+            EndStroke();
+        } else if (_boxDragging) {
+            EndTextBox();
+        } else if (_moving) {
+            EndMove();
+        } else if (_tool == ToolMode.Note) {
+            if (!_dragged && PageAt(position) is { } hit) _ = CreateNoteAsync(hit.Page, hit.Point);
+        } else if (_selecting) {
+            _selecting = false;
+            if (_tool.IsMarkup()) AddMarkupFromSelection();
+        } else if (_pressedLink is { } link && !_dragged) {
+            _ = FollowLinkAsync(link);
+        }
+        _pressedLink = null;
+    }
+
+    /// <summary>Where a spot of a page is in the view, for the Debug test driver.</summary>
+    internal Point ViewPosition(int page, double fractionX, double fractionY)
+    {
+        var transform = Transform(page);
+        return new Point(transform.Left + fractionX * transform.Width, transform.Top + fractionY * transform.Height);
+    }
+
+    private void OnPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_pressed) UpdateCursor(null);
+    }
+
+    private void UpdateCursor(Point? position)
+    {
+        var shape = _tool switch {
+            ToolMode.Hand => InputSystemCursorShape.Hand,
+            ToolMode.Pen or ToolMode.Note or ToolMode.FreeText or ToolMode.Eraser => InputSystemCursorShape.Cross,
+            _ => InputSystemCursorShape.Arrow,
+        };
+        if (position is { } at && _tool is ToolMode.Select or ToolMode.Highlight or ToolMode.Underline or ToolMode.StrikeOut) {
+            if (PageAt(at) is { } hit) {
+                shape = InputSystemCursorShape.IBeam;
+                if (_tool == ToolMode.Select && LinkAt(hit.Page, hit.Point) != null) shape = InputSystemCursorShape.Hand;
+            }
+        }
+        ProtectedCursor = InputSystemCursor.Create(shape);
+    }
+
+    // The UI thread mustn't wait for the document lock on every mouse move, so hover
+    // only reads this cache, and pages load their links in the background as they appear.
+    private LinkInfo? LinkAt(int page, PagePoint point)
+    {
+        if (!_links.TryGetValue(page, out var links)) return null;
+        return Array.Find(links, link => link.Rect.Contains(point));
+    }
+
+    private void LoadVisibleLinks(int first, int last)
+    {
+        for (var page = first; page <= last; ++page) {
+            if (_links.ContainsKey(page) || !_linksLoading.Add(page)) continue;
+            var number = page;
+            _ = Task.Run(() => {
+                LinkInfo[] links = [];
+                try {
+                    links = _document.GetLinks(number);
+                } catch (Exception e) when (e is EngineException or ObjectDisposedException) {
+                    // No links, then.
+                }
+                _dispatcher.TryEnqueue(() => {
+                    _linksLoading.Remove(number);
+                    _links[number] = links;
+                });
+            });
+        }
+    }
+
+    private async Task FollowLinkAsync(string uri)
+    {
+        var target = _document.ResolveLink(uri);
+        if (target is { } inside) {
+            JumpToLocation(inside.Page, inside.X, inside.Y);
+            return;
+        }
+        if (!PdfDocument.IsSafeExternalLink(uri)) {
+            var open = await Dialogs.Confirm(XamlRoot, "Open link?",
+                $"This document wants to open:\n\n{uri}\n\nOnly open it if you trust this document.", "Open");
+            if (!open) return;
+        }
+        if (Uri.TryCreate(uri, UriKind.Absolute, out var parsed)) await Launcher.LaunchUriAsync(parsed);
+    }
+
+    private void OnRightTapped(object sender, Microsoft.UI.Xaml.Input.RightTappedRoutedEventArgs e)
+    {
+        var position = e.GetPosition(PageCanvas);
+        if (PageAt(position) is not { } hit) return;
+        var menu = new MenuFlyout();
+
+        if (IsPdf && TrySelectAnnotation(hit.Page, hit.Point, moveOnly: false)) {
+            AddAnnotationMenu(menu);
+        } else if (HasTextSelection) {
+            Add(menu, "Copy", CopySelection);
+            if (IsPdf) {
+                menu.Items.Add(new MenuFlyoutSeparator());
+                Add(menu, "Highlight", () => MarkSelection(ToolMode.Highlight));
+                Add(menu, "Underline", () => MarkSelection(ToolMode.Underline));
+                Add(menu, "Strike Out", () => MarkSelection(ToolMode.StrikeOut));
+            }
+        } else {
+            return;
+        }
+        menu.ShowAt(PageCanvas, position);
+        e.Handled = true;
+    }
+
+    private static void Add(MenuFlyout menu, string text, Action action)
+    {
+        var item = new MenuFlyoutItem { Text = text };
+        item.Click += (_, _) => action();
+        menu.Items.Add(item);
+    }
+
+    private void OnKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        var modifiers = e.KeyStatus.IsMenuKeyDown || IsDown(VirtualKey.Control);
+        if (!modifiers && KeyTool(e.Key) is { } tool) {
+            ToolRequested?.Invoke(tool);
+            e.Handled = true;
+            return;
+        }
+
+        var page = ViewportHeight - LineStep;
+        switch (e.Key) {
+        case VirtualKey.Up: ScrollTo(_scrollX, _scrollY - LineStep); break;
+        case VirtualKey.Down: ScrollTo(_scrollX, _scrollY + LineStep); break;
+        case VirtualKey.Left: ScrollTo(_scrollX - LineStep, _scrollY); break;
+        case VirtualKey.Right: ScrollTo(_scrollX + LineStep, _scrollY); break;
+        case VirtualKey.PageUp: ScrollTo(_scrollX, _scrollY - page); break;
+        case VirtualKey.PageDown: ScrollTo(_scrollX, _scrollY + page); break;
+        case VirtualKey.Space: ScrollTo(_scrollX, _scrollY + (IsDown(VirtualKey.Shift) ? -page : page)); break;
+        case VirtualKey.Home: GoToPage(0); break;
+        case VirtualKey.End: GoToPage(_pages.Length - 1); break;
+        case VirtualKey.Delete or VirtualKey.Back: DeleteSelectedAnnotation(); break;
+        case VirtualKey.Escape:
+            CancelStroke();
+            ClearSelection();
+            ClearAnnotationSelection();
+            break;
+        default: return;
+        }
+        e.Handled = true;
+    }
+
+    private static bool IsDown(VirtualKey key) =>
+        InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
+
+    private static ToolMode? KeyTool(VirtualKey key) => key switch {
+        VirtualKey.S => ToolMode.Select,
+        VirtualKey.H => ToolMode.Highlight,
+        VirtualKey.U => ToolMode.Underline,
+        VirtualKey.K => ToolMode.StrikeOut,
+        VirtualKey.N => ToolMode.Note,
+        VirtualKey.T => ToolMode.FreeText,
+        VirtualKey.P => ToolMode.Pen,
+        VirtualKey.E => ToolMode.Eraser,
+        _ => null,
+    };
+}

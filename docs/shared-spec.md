@@ -13,48 +13,48 @@ Waddle is one product built as separate native apps that share no code. This fil
 
 ## Features
 
-**Status:** Yes, No, or a short note where an app does it differently. Add a planned feature with `Planned` in the column of any app that can't have it yet.
+**Status:** Yes, No, or a short note where an app does it differently. 
 
 | Feature | Linux | macOS | Windows |
 |---|---|---|---|
-| Tabs; opening a file adds a tab to the running app | Yes | Yes | Tabs yes; a second launch opens another window |
+| Tabs; opening a file adds a tab to the running app | Yes | Yes | Yes |
 | Sharp rendering on every display, including mixed scales | Yes | Yes | Yes |
 | Continuous scroll, one or two pages | Yes | Yes | Yes |
 | Fit width, fit page, actual size, zoom | Yes | Yes | Yes |
 | Rotate view | Yes | Yes | Yes |
 | Dark pages | Yes | Yes | Yes |
-| Sidebar: thumbnails, outline, bookmarks, annotations | Yes | Yes | No |
-| Printed page numbers | Yes | Yes | No |
-| Links | Yes | Yes | No |
-| Ask before opening links that aren't web or mail addresses | Yes | No | No |
-| Back and forward after jumps | Yes | Yes | No |
-| Bookmarks per file | Yes | Yes | No |
-| Go to page | Yes | Yes | No |
-| Select and copy text | Yes | Yes | No |
-| Search with all matches highlighted, match case, whole words | Yes | Yes | No |
-| Highlight, underline, strike-out | Yes | Yes | No |
-| Sticky notes, text boxes | Yes | Yes | No |
-| Pen with stylus pressure, eraser | Yes | Yes | No |
-| Select, move and delete annotations | Yes | Yes | No |
-| Change colour, line width or font size of an existing annotation | Yes | Yes | No |
-| Undo and redo for annotations | Yes | Yes | No |
-| Export annotations to Markdown | Yes | Yes | No |
-| Save, Save As, unsaved-changes prompts | Yes | Yes | No |
-| Encrypted PDFs | Yes | Yes | Opening only |
-| Reload when the file changes on disk | Yes | Yes | No |
-| Remember page, zoom and rotation per file | Yes | Yes | No |
-| Reopen closed tab, recent files | Yes | Yes | No |
-| Restore the open tabs on launch | Yes | No Waddle code for it; macOS may restore windows itself | No |
-| Presentation mode on a chosen display | Yes | Yes | No |
-| Hand (pan) tool | Yes | No | No; touch drag scrolls |
+| Sidebar: thumbnails, outline, bookmarks, annotations | Yes | Yes | Yes |
+| Printed page numbers | Yes | Yes | Yes |
+| Links | Yes | Yes | Yes |
+| Ask before opening links that aren't web or mail addresses | Yes | No | Yes |
+| Back and forward after jumps | Yes | Yes | Yes |
+| Bookmarks per file | Yes | Yes | Yes |
+| Go to page | Yes | Yes | Yes |
+| Select and copy text | Yes | Yes | Yes |
+| Search with all matches highlighted, match case, whole words | Yes | Yes | Yes |
+| Highlight, underline, strike-out | Yes | Yes | Yes |
+| Sticky notes, text boxes | Yes | Yes | Yes |
+| Pen with stylus pressure, eraser | Yes | Yes | Yes |
+| Select, move and delete annotations | Yes | Yes | Yes |
+| Change colour, line width or font size of an existing annotation | Yes | Yes | Yes |
+| Undo and redo for annotations | Yes | Yes | Yes |
+| Export annotations to Markdown | Yes | Yes | Yes |
+| Save, Save As, unsaved-changes prompts | Yes | Yes | Yes |
+| Encrypted PDFs | Yes | Yes | Yes |
+| Reload when the file changes on disk | Yes | Yes | Yes |
+| Remember page, zoom and rotation per file | Yes | Yes | Yes |
+| Reopen closed tab, recent files | Yes | Yes | Yes |
+| Restore the open tabs on launch | Yes | No Waddle code for it; macOS may restore windows itself | Yes |
+| Presentation mode on a chosen display | Yes | Yes | Yes |
+| Hand (pan) tool | Yes | No | Yes |
 | Print | No | Yes | No |
-| EPUB, XPS, CBZ and FB2, read-only | Yes | No, PDF only | MuPDF supports them; not tested yet |
+| EPUB, XPS, CBZ and FB2, read-only | Yes | No, PDF only | Yes |
 
 Non-goals in every app: editing a PDF's existing text or images, filling forms, and adding digital signatures.
 
 ### Open parity gaps
 
-These rows differ between apps. On Linux and macOS, the print, hand tool, link prompt and session rows are candidates to close. The EPUB row exists because PDFKit only reads PDF. The Windows app is new, so its No rows are its backlog, in the order given in [windows.md](windows.md).
+These rows differ between apps. Print, the hand tool, the link prompt and session restore are candidates to close. The EPUB row exists because PDFKit only reads PDF.
 
 ## File format
 
@@ -65,7 +65,7 @@ This is the contract that lets a file annotated in one app open correctly in ano
 - Text markup must include **QuadPoints**, or other readers won't show it.
 - Text boxes use a standard PDF font (Helvetica) so they look the same everywhere.
 - Annotation geometry is stored in PDF page space, in points.
-- Links, form widgets and popups are never erased, moved or deleted. macOS edits only the six types above, while Linux also edits types such as squares, stamps and carets that other tools created.
+- Links, form widgets and popups are never erased, moved or deleted. macOS edits only the six types above, while Linux and Windows also edit types such as squares, stamps and carets that other tools created.
 - View state stays out of the file. Rotation, zoom and page position are reader state, kept in the app's settings.
 - Nothing changes on disk without an explicit save. Saving keeps encrypted files encrypted, and warns before a save that would invalidate a digital signature.
 
@@ -73,7 +73,7 @@ When you change how an annotation is written, check that the file still opens co
 
 ## Markdown export
 
-The format must match byte for byte across apps. It is implemented in `src/tools/AnnotationExport.cpp` and `macos/Waddle/PDF/AnnotationIndex.swift`.
+The format must match byte for byte across apps. It is implemented in `src/tools/AnnotationExport.cpp`, `macos/Waddle/PDF/AnnotationIndex.swift` and `windows/engine/AnnotationExport.cs`.
 
 ```markdown
 # Annotations: <document title>
@@ -88,7 +88,7 @@ The format must match byte for byte across apps. It is implemented in `src/tools
 
 - There is one section per page, in document order. The heading uses the printed page label.
 - Quoted and note text have runs of whitespace collapsed to single spaces.
-- Kind names are `Highlight`, `Underline`, `Strike-out`, `Note`, `Text box` and `Drawing`. Linux also reads `Squiggly` annotations, and uses `Annotation` for other types.
+- Kind names are `Highlight`, `Underline`, `Strike-out`, `Note`, `Text box` and `Drawing`. Linux and Windows also read `Squiggly` annotations, and use `Annotation` for other types.
 - An item with no text is just its bold kind name.
 
 ## Tools and defaults
@@ -101,7 +101,7 @@ Tool letters work whenever a text field doesn't have focus:
 
 The default pen width is 2 pt and the default text size is 12 pt.
 
-Default colours have drifted between the apps and should be aligned:
+Default colours have drifted between the apps and should be aligned. Windows uses the Linux values:
 
 | Tool | Linux | macOS |
 |---|---|---|
@@ -114,7 +114,7 @@ Default colours have drifted between the apps and should be aligned:
 
 ## Shortcuts
 
-Each app follows its platform's conventions, so these differ on purpose. Windows uses the Linux keys for the actions it has so far.
+Each app follows its platform's conventions, so these differ on purpose. Windows uses the same keys as Linux.
 
 | Action | Linux | macOS |
 |---|---|---|
@@ -134,4 +134,4 @@ Each app follows its platform's conventions, so these differ on purpose. Windows
 | Present from start | `F5` | `⌥⇧⌘P` |
 | Present from current page | `Shift+F5` | `⌥⌘P` |
 
-In presentation mode, the Linux and macOS apps support next and previous with the arrow keys and Page Up/Down (which is what clickers send), Space for next, Home and End, a page number followed by Enter, `B` or `.` for a black screen, `W` or `,` for a white screen, and Esc to leave.
+In presentation mode, every app supports next and previous with the arrow keys and Page Up/Down (which is what clickers send), Space for next, Home and End, a page number followed by Enter, `B` or `.` for a black screen, `W` or `,` for a white screen, and Esc to leave.

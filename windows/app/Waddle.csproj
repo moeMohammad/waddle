@@ -10,6 +10,9 @@
     <UseWinUI>true</UseWinUI>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\waddle.ico</ApplicationIcon>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Program.cs has its own Main, for the single-instance hand-over. -->
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
 
     <!-- Not an MSIX package: a plain folder that runs on its own, carrying .NET and the
          Windows App SDK with it, so installing needs no admin rights. -->

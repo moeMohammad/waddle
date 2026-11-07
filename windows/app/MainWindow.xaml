@@ -16,15 +16,23 @@
         Loaded="OnRootLoaded">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <MenuBar x:Name="Menu" />
 
+        <StackPanel
+            x:Name="Tools"
+            Grid.Row="1"
+            Padding="8,2"
+            Orientation="Horizontal"
+            Spacing="2" />
+
         <TabView
             x:Name="Tabs"
-            Grid.Row="1"
+            Grid.Row="2"
             HorizontalAlignment="Stretch"
             VerticalAlignment="Stretch"
             AddTabButtonClick="OnAddTab"
@@ -33,19 +41,26 @@
 
         <TextBlock
             x:Name="EmptyHint"
-            Grid.Row="1"
+            Grid.Row="2"
             HorizontalAlignment="Center"
             VerticalAlignment="Center"
             Foreground="{ThemeResource TextFillColorSecondaryBrush}"
             IsHitTestVisible="False"
             Text="Press Ctrl+O to open a PDF, or drop one here" />
 
-        <Grid Grid.Row="2" Padding="12,4">
+        <Grid Grid.Row="3" Padding="12,4" ColumnSpacing="16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
             <TextBlock x:Name="PageText" Style="{ThemeResource CaptionTextBlockStyle}" />
             <TextBlock
-                x:Name="ZoomText"
-                HorizontalAlignment="Right"
-                Style="{ThemeResource CaptionTextBlockStyle}" />
+                x:Name="MessageText"
+                Grid.Column="1"
+                Style="{ThemeResource CaptionTextBlockStyle}"
+                TextTrimming="CharacterEllipsis" />
+            <TextBlock x:Name="ZoomText" Grid.Column="2" Style="{ThemeResource CaptionTextBlockStyle}" />
         </Grid>
     </Grid>
 </Window>

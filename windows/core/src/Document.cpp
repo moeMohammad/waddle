@@ -1,13 +1,231 @@
 #include "Document.h"
 
+#include "FileOps.h"
 #include "MuContext.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <limits>
 
 namespace waddle {
 namespace {
 
-constexpr size_t kMaxCachedLists = 64;
+constexpr size_t kMaxCachedLists = 48;
+constexpr size_t kMaxCachedTexts = 16;
 constexpr float kFallbackWidth = 612;    // US Letter, for broken pages
 constexpr float kFallbackHeight = 792;
+constexpr float kNoteSize = 20;
+constexpr const char* kFreeTextFont = "Helv";
+const char* const kTempSuffix = ".waddle-tmp";
+
+// ---- JSON ----------------------------------------------------------------------------------
+
+void appendString(std::string& out, const char* text)
+{
+    out += '"';
+    for (const unsigned char* c = reinterpret_cast<const unsigned char*>(text); c && *c; ++c) {
+        if (*c == '"' || *c == '\\') {
+            out += '\\';
+            out += char(*c);
+        } else if (*c < 0x20) {
+            char escape[8];
+            std::snprintf(escape, sizeof escape, "\\u%04x", *c);
+            out += escape;
+        } else {
+            out += char(*c);
+        }
+    }
+    out += '"';
+}
+
+void appendNumber(std::string& out, double value)
+{
+    if (std::isnan(value) || std::isinf(value)) {
+        out += "null";
+        return;
+    }
+    char text[40];
+    std::snprintf(text, sizeof text, "%.4f", value);
+    out += text;
+}
+
+void appendRect(std::string& out, fz_rect r)
+{
+    out += '[';
+    appendNumber(out, r.x0);
+    out += ',';
+    appendNumber(out, r.y0);
+    out += ',';
+    appendNumber(out, r.x1);
+    out += ',';
+    appendNumber(out, r.y1);
+    out += ']';
+}
+
+// ---- Annotations ---------------------------------------------------------------------------
+
+std::string colorHex(int components, const float c[4])
+{
+    float r = 0, g = 0, b = 0;
+    if (components == 1) {
+        r = g = b = c[0];
+    } else if (components == 3) {
+        r = c[0];
+        g = c[1];
+        b = c[2];
+    } else if (components == 4) {
+        r = (1 - c[0]) * (1 - c[3]);
+        g = (1 - c[1]) * (1 - c[3]);
+        b = (1 - c[2]) * (1 - c[3]);
+    }
+    char text[8];
+    std::snprintf(text, sizeof text, "#%02X%02X%02X", int(std::lround(r * 255)), int(std::lround(g * 255)), int(std::lround(b * 255)));
+    return text;
+}
+
+std::string annotationColor(fz_context* ctx, pdf_annot* a)
+{
+    int components = 0;
+    float c[4] = {0, 0, 0, 0};
+    if (pdf_annot_type(ctx, a) == PDF_ANNOT_FREE_TEXT) {   // /C is the box; the text colour is in /DA
+        const char* font = nullptr;
+        float size = 0;
+        pdf_annot_default_appearance(ctx, a, &font, &size, &components, c);
+    } else {
+        pdf_annot_color(ctx, a, &components, c);
+    }
+    return colorHex(components, c);
+}
+
+float annotationFontSize(fz_context* ctx, pdf_annot* a)
+{
+    const char* font = nullptr;
+    float size = 0, color[4];
+    int components = 0;
+    pdf_annot_default_appearance(ctx, a, &font, &size, &components, color);
+    return size;
+}
+
+bool isTextMarkup(int type)
+{
+    return type == PDF_ANNOT_HIGHLIGHT || type == PDF_ANNOT_UNDERLINE || type == PDF_ANNOT_SQUIGGLY ||
+           type == PDF_ANNOT_STRIKE_OUT;
+}
+
+bool isUserAnnotation(int type)
+{
+    return type != PDF_ANNOT_POPUP && type != PDF_ANNOT_LINK && type != PDF_ANNOT_WIDGET;
+}
+
+bool isMovable(int type)
+{
+    switch (type) {
+    case PDF_ANNOT_TEXT: case PDF_ANNOT_FREE_TEXT: case PDF_ANNOT_INK:
+    case PDF_ANNOT_HIGHLIGHT: case PDF_ANNOT_UNDERLINE: case PDF_ANNOT_SQUIGGLY:
+    case PDF_ANNOT_STRIKE_OUT: case PDF_ANNOT_SQUARE: case PDF_ANNOT_CIRCLE:
+    case PDF_ANNOT_STAMP: case PDF_ANNOT_CARET: case PDF_ANNOT_FILE_ATTACHMENT:
+        return true;
+    default:
+        return false;
+    }
+}
+
+pdf_annot* nthAnnotation(fz_context* ctx, pdf_page* page, int index)
+{
+    int i = 0;
+    for (pdf_annot* a = pdf_first_annot(ctx, page); a; a = pdf_next_annot(ctx, a), ++i)
+        if (i == index) return a;
+    return nullptr;
+}
+
+// The text from the start of the first quad to the end of the last, or nullptr.
+// Plain C so it can run inside fz_try. Free the result with fz_free.
+char* markupText(fz_context* ctx, fz_stext_page* text, pdf_annot* a)
+{
+    const int count = pdf_annot_quad_point_count(ctx, a);
+    if (!text || count <= 0) return nullptr;
+    const fz_quad first = pdf_annot_quad_point(ctx, a, 0);
+    const fz_quad last = pdf_annot_quad_point(ctx, a, count - 1);
+    const fz_point start = fz_make_point((first.ul.x + first.ll.x) / 2, (first.ul.y + first.ll.y) / 2);
+    const fz_point end = fz_make_point((last.ur.x + last.lr.x) / 2, (last.ur.y + last.lr.y) / 2);
+    return fz_copy_selection(ctx, text, start, end, 0);
+}
+
+double segmentDistance(fz_point p, fz_point a, fz_point b)
+{
+    const double dx = b.x - a.x, dy = b.y - a.y;
+    const double lengthSquared = dx * dx + dy * dy;
+    double t = lengthSquared > 0 ? ((p.x - a.x) * dx + (p.y - a.y) * dy) / lengthSquared : 0;
+    t = std::clamp(t, 0.0, 1.0);
+    const double cx = a.x + t * dx - p.x, cy = a.y + t * dy - p.y;
+    return std::sqrt(cx * cx + cy * cy);
+}
+
+// Plain C (no objects with destructors) so it can run inside fz_try.
+bool annotationHit(fz_context* ctx, pdf_annot* a, fz_point point, float tolerance)
+{
+    if (pdf_annot_has_ink_list(ctx, a)) {
+        const double limit = tolerance + pdf_annot_border_width(ctx, a) / 2;
+        const int strokes = pdf_annot_ink_list_count(ctx, a);
+        for (int i = 0; i < strokes; ++i) {
+            const int vertices = pdf_annot_ink_list_stroke_count(ctx, a, i);
+            if (vertices == 1) {
+                const fz_point only = pdf_annot_ink_list_stroke_vertex(ctx, a, i, 0);
+                if (segmentDistance(point, only, only) <= limit) return true;
+            }
+            for (int k = 1; k < vertices; ++k)
+                if (segmentDistance(point, pdf_annot_ink_list_stroke_vertex(ctx, a, i, k - 1),
+                                    pdf_annot_ink_list_stroke_vertex(ctx, a, i, k)) <= limit)
+                    return true;
+        }
+        return false;
+    }
+    if (pdf_annot_has_quad_points(ctx, a)) {
+        const int count = pdf_annot_quad_point_count(ctx, a);
+        for (int i = 0; i < count; ++i)
+            if (fz_is_point_inside_rect(point, fz_expand_rect(fz_rect_from_quad(pdf_annot_quad_point(ctx, a, i)), tolerance)))
+                return true;
+        return false;
+    }
+    return fz_is_point_inside_rect(point, fz_expand_rect(pdf_bound_annot(ctx, a), tolerance));
+}
+
+// ---- Conversions ---------------------------------------------------------------------------
+
+fz_point toFz(wdl_point p) { return fz_make_point(p.x, p.y); }
+wdl_point fromFz(fz_point p) { return {p.x, p.y}; }
+fz_quad toFz(const wdl_quad& q) { return fz_make_quad(q.ul.x, q.ul.y, q.ur.x, q.ur.y, q.ll.x, q.ll.y, q.lr.x, q.lr.y); }
+wdl_quad fromFz(const fz_quad& q) { return {fromFz(q.ul), fromFz(q.ur), fromFz(q.ll), fromFz(q.lr)}; }
+
+std::vector<float> rgb(wdl_color c) { return {c.r, c.g, c.b}; }
+
+int pageNumberOf(fz_context* ctx, fz_document* doc, fz_location location)
+{
+    volatile int page = -1;
+    fz_try(ctx) { page = location.page < 0 ? -1 : fz_page_number_from_location(ctx, doc, location); }
+    fz_catch(ctx) { page = -1; }
+    return page;
+}
+
+void appendOutline(fz_context* ctx, fz_document* doc, fz_outline* item, std::string& out)
+{
+    out += '[';
+    for (bool first = true; item; item = item->next, first = false) {
+        if (!first) out += ',';
+        out += "{\"title\":";
+        appendString(out, item->title ? item->title : "");
+        out += ",\"page\":" + std::to_string(pageNumberOf(ctx, doc, item->page));
+        out += ",\"x\":";
+        appendNumber(out, item->x);
+        out += ",\"y\":";
+        appendNumber(out, item->y);
+        out += ",\"children\":";
+        appendOutline(ctx, doc, item->down, out);
+        out += '}';
+    }
+    out += ']';
+}
 
 } // namespace
 
@@ -23,12 +241,13 @@ fz_matrix pageMatrix(const wdl_rect& b, double scale, int rotation, fz_irect* fu
     return ctm;
 }
 
+// ---- Opening -------------------------------------------------------------------------------
+
 Document::Document(const std::string& path)
+    : m_path(path), m_lists(kMaxCachedLists), m_texts(kMaxCachedTexts)
 {
     fz_context* ctx = muContext();
-    fz_document* volatile doc = nullptr;
-    MU_TRY(ctx, doc = fz_open_document(ctx, path.c_str()));
-    m_doc = doc;
+    m_doc = openFile(ctx, path);
     m_pdf = pdf_specifics(ctx, m_doc);   // nullptr for EPUB, XPS, CBZ, images…
 }
 
@@ -36,8 +255,52 @@ Document::~Document()
 {
     fz_context* ctx = muContext();
     std::lock_guard lock(m_mutex);
-    for (const auto& entry : m_lists) fz_drop_display_list(ctx, entry.second);
+    m_lists.clear(ctx);
+    m_texts.clear(ctx);
     fz_drop_document(ctx, m_doc);
+}
+
+fz_document* Document::openFile(fz_context* ctx, const std::string& path)
+{
+    fz_buffer* volatile buffer = nullptr;
+    fz_document* volatile doc = nullptr;
+    fz_try(ctx)
+    {
+        buffer = fz_read_file(ctx, path.c_str());
+        doc = fz_open_document_with_buffer(ctx, path.c_str(), buffer);
+    }
+    fz_always(ctx) { fz_drop_buffer(ctx, buffer); }
+    fz_catch(ctx) { throw MuError(fz_caught_message(ctx)); }
+    return doc;
+}
+
+// Swaps in a freshly opened document. The caller has already written its edits to disk.
+void Document::adopt(fz_context* ctx, fz_document* fresh)
+{
+    if (m_ready) {
+        // Unlock with the password the user gave the first time.
+        volatile int ok = 1;
+        fz_try(ctx)
+        {
+            if (fz_needs_password(ctx, fresh)) ok = fz_authenticate_password(ctx, fresh, m_password.c_str());
+        }
+        fz_catch(ctx)
+        {
+            fz_drop_document(ctx, fresh);
+            throw MuError(fz_caught_message(ctx));
+        }
+        if (!ok) {
+            fz_drop_document(ctx, fresh);
+            throw MuError("The password for this document is no longer valid");
+        }
+    }
+    m_lists.clear(ctx);
+    m_texts.clear(ctx);
+    fz_drop_document(ctx, m_doc);
+    m_doc = fresh;
+    m_pdf = pdf_specifics(ctx, m_doc);
+    m_usedUndo = false;
+    if (m_pdf && m_ready) MU_TRY(ctx, pdf_enable_journal(ctx, m_pdf));
 }
 
 bool Document::needsPassword()
@@ -55,7 +318,17 @@ bool Document::authenticate(const char* password)
     std::lock_guard lock(m_mutex);
     volatile int ok = 0;
     MU_TRY(ctx, ok = fz_authenticate_password(ctx, m_doc, password));
+    if (ok) m_password = password;
     return ok != 0;
+}
+
+void Document::finishOpen()
+{
+    fz_context* ctx = muContext();
+    std::lock_guard lock(m_mutex);
+    if (m_ready) return;
+    if (m_pdf) MU_TRY(ctx, pdf_enable_journal(ctx, m_pdf));   // enables undo/redo
+    m_ready = true;
 }
 
 int Document::pageCount()
@@ -85,6 +358,22 @@ wdl_rect Document::pageBounds(int page)
     return {r.x0, r.y0, r.x1, r.y1};
 }
 
+std::string Document::pageLabel(int page)
+{
+    fz_context* ctx = muContext();
+    std::lock_guard lock(m_mutex);
+    fz_page* volatile p = nullptr;
+    char label[64] = "";
+    fz_try(ctx)
+    {
+        p = fz_load_page(ctx, m_doc, page);
+        fz_page_label(ctx, p, label, sizeof label);
+    }
+    fz_always(ctx) { fz_drop_page(ctx, p); }
+    fz_catch(ctx) { label[0] = 0; }
+    return label[0] ? label : std::to_string(page + 1);
+}
+
 std::string Document::title()
 {
     fz_context* ctx = muContext();
@@ -98,18 +387,17 @@ std::string Document::title()
 
 bool Document::isPdf()
 {
+    std::lock_guard lock(m_mutex);
     return m_pdf != nullptr;
 }
+
+// ---- Rendering -----------------------------------------------------------------------------
 
 fz_display_list* Document::displayList(int page)
 {
     fz_context* ctx = muContext();
     std::lock_guard lock(m_mutex);
-    if (auto found = m_lists.find(page); found != m_lists.end()) {
-        m_listOrder.remove(page);
-        m_listOrder.push_back(page);
-        return fz_keep_display_list(ctx, found->second);
-    }
+    if (fz_display_list* cached = m_lists.find(page)) return fz_keep_display_list(ctx, cached);
 
     fz_page* volatile p = nullptr;
     fz_display_list* volatile list = nullptr;
@@ -121,14 +409,7 @@ fz_display_list* Document::displayList(int page)
     fz_always(ctx) { fz_drop_page(ctx, p); }
     fz_catch(ctx) { throw MuError(fz_caught_message(ctx)); }
 
-    m_lists[page] = list;
-    m_listOrder.push_back(page);
-    while (m_listOrder.size() > kMaxCachedLists) {
-        const int oldest = m_listOrder.front();
-        m_listOrder.pop_front();
-        fz_drop_display_list(ctx, m_lists[oldest]);
-        m_lists.erase(oldest);
-    }
+    m_lists.insert(ctx, page, list);
     return fz_keep_display_list(ctx, list);
 }
 
@@ -169,6 +450,546 @@ void Document::render(int page, const wdl_render_request& request, uint8_t* pixe
         fz_drop_display_list(ctx, list);
     }
     fz_catch(ctx) { throw MuError(fz_caught_message(ctx)); }
+}
+
+// ---- Text ----------------------------------------------------------------------------------
+
+fz_stext_page* Document::textPageLocked(fz_context* ctx, int page)
+{
+    if (fz_stext_page* cached = m_texts.find(page)) return cached;
+    fz_page* volatile p = nullptr;
+    fz_stext_page* volatile text = nullptr;
+    fz_stext_options options{};
+    options.flags = FZ_STEXT_PRESERVE_WHITESPACE;
+    fz_try(ctx)
+    {
+        p = fz_load_page(ctx, m_doc, page);
+        text = fz_new_stext_page_from_page(ctx, p, &options);
+    }
+    fz_always(ctx) { fz_drop_page(ctx, p); }
+    fz_catch(ctx) { throw MuError(fz_caught_message(ctx)); }
+    m_texts.insert(ctx, page, text);
+    return text;
+}
+
+int Document::highlightSelection(int page, wdl_point a, wdl_point b, wdl_quad* quads, int capacity)
+{
+    fz_context* ctx = muContext();
+    std::lock_guard lock(m_mutex);
+    fz_stext_page* text = textPageLocked(ctx, page);
+    std::vector<fz_quad> found(size_t(capacity), fz_quad{});
+    volatile int count = 0;
+    MU_TRY(ctx, count = fz_highlight_selection(ctx, text, toFz(a), toFz(b), found.data(), capacity));
+    for (int i = 0; i < count; ++i) quads[i] = fromFz(found[size_t(i)]);
+    return count;
+}
+
+std::string Document::copySelection(int page, wdl_point a, wdl_point b)
+{
+    fz_context* ctx = muContext();
+    std::lock_guard lock(m_mutex);
+    fz_stext_page* text = textPageLocked(ctx, page);
+    char* volatile copied = nullptr;
+    MU_TRY(ctx, copied = fz_copy_selection(ctx, text, toFz(a), toFz(b), 0));
+    std::string out = copied ? copied : "";
+    fz_free(ctx, copied);
+    return out;
+}
+
+void Document::snapSelection(int page, wdl_point* a, wdl_point* b, int mode)
+{
+    fz_context* ctx = muContext();
+    std::lock_guard lock(m_mutex);
+    fz_stext_page* text = textPageLocked(ctx, page);
+    fz_point start = toFz(*a), end = toFz(*b);
+    MU_TRY(ctx, fz_snap_selection(ctx, text, &start, &end, mode));
+    *a = fromFz(start);
+    *b = fromFz(end);
+}
+
+int Document::search(int page, const char* needle, wdl_quad* quads, int* starts, int capacity)
+{
+    fz_context* ctx = muContext();
+    std::vector<fz_quad> hits(size_t(capacity), fz_quad{});
+    volatile int count = 0;
+    {
+        std::lock_guard lock(m_mutex);
+        fz_stext_page* text = textPageLocked(ctx, page);
+        MU_TRY(ctx, count = fz_search_stext_page(ctx, text, needle, starts, hits.data(), capacity));
+    }
+    for (int i = 0; i < count; ++i) quads[i] = fromFz(hits[size_t(i)]);
+    return count;
+}
+
+int Document::pageChars(int page, wdl_char* chars, int capacity)
+{
+    fz_context* ctx = muContext();
+    std::lock_guard lock(m_mutex);
+    fz_stext_page* text = textPageLocked(ctx, page);
+    int count = 0;
+    int lineNumber = 0;
+    for (fz_stext_block* block = text->first_block; block; block = block->next) {
+        if (block->type != FZ_STEXT_BLOCK_TEXT) continue;
+        for (fz_stext_line* line = block->u.t.first_line; line; line = line->next, ++lineNumber) {
+            for (fz_stext_char* c = line->first_char; c; c = c->next, ++count) {
+                if (chars && count < capacity) chars[count] = {c->c, lineNumber, fromFz(c->quad)};
+            }
+        }
+    }
+    return chars ? std::min(count, capacity) : count;
+}
+
+// ---- Navigation ----------------------------------------------------------------------------
+
+std::string Document::linksJson(int page)
+{
+    fz_context* ctx = muContext();
+    std::lock_guard lock(m_mutex);
+    fz_page* volatile p = nullptr;
+    fz_link* volatile links = nullptr;
+    fz_try(ctx)
+    {
+        p = fz_load_page(ctx, m_doc, page);
+        links = fz_load_links(ctx, p);
+    }
+    fz_catch(ctx)
+    {
+        fz_drop_page(ctx, p);
+        throw MuError(fz_caught_message(ctx));
+    }
+    std::string out = "[";
+    for (fz_link* link = links; link; link = link->next) {
+        if (!link->uri) continue;
+        if (out.size() > 1) out += ',';
+        out += "{\"rect\":";
+        appendRect(out, link->rect);
+        out += ",\"uri\":";
+        appendString(out, link->uri);
+        out += '}';
+    }
+    out += ']';
+    fz_drop_link(ctx, links);
+    fz_drop_page(ctx, p);
+    return out;
+}
+
+void Document::resolveLink(const char* uri, int* page, float* x, float* y)
+{
+    fz_context* ctx = muContext();
+    std::lock_guard lock(m_mutex);
+    float linkX = std::numeric_limits<float>::quiet_NaN();
+    float linkY = linkX;
+    volatile int number = -1;
+    fz_try(ctx)
+    {
+        const fz_location location = fz_resolve_link(ctx, m_doc, uri, &linkX, &linkY);
+        number = location.page < 0 ? -1 : fz_page_number_from_location(ctx, m_doc, location);
+    }
+    fz_catch(ctx) { number = -1; }
+    *page = number;
+    *x = linkX;
+    *y = linkY;
+}
+
+std::string Document::outlineJson()
+{
+    fz_context* ctx = muContext();
+    std::lock_guard lock(m_mutex);
+    fz_outline* volatile outline = nullptr;
+    fz_try(ctx) { outline = fz_load_outline(ctx, m_doc); }
+    fz_catch(ctx) { outline = nullptr; }   // a broken outline shouldn't stop the document
+    std::string out;
+    appendOutline(ctx, m_doc, outline, out);
+    fz_drop_outline(ctx, outline);
+    return out;
+}
+
+// ---- Annotations ---------------------------------------------------------------------------
+
+std::string Document::annotationsJson(int page, bool withText)
+{
+    if (!isPdf()) return "[]";
+    fz_context* ctx = muContext();
+    std::lock_guard lock(m_mutex);
+    fz_stext_page* text = withText ? textPageLocked(ctx, page) : nullptr;
+    fz_page* volatile p = nullptr;
+    std::string out = "[";
+    fz_try(ctx)
+    {
+        p = fz_load_page(ctx, m_doc, page);
+        pdf_page* pdfPage = pdf_page_from_fz_page(ctx, p);
+        int index = 0;
+        for (pdf_annot* a = pdf_first_annot(ctx, pdfPage); a; a = pdf_next_annot(ctx, a), ++index) {
+            const int type = pdf_annot_type(ctx, a);
+            if (!isUserAnnotation(type)) continue;
+            if (out.size() > 1) out += ',';
+            out += "{\"index\":" + std::to_string(index) + ",\"type\":" + std::to_string(type) + ",\"rect\":";
+            appendRect(out, pdf_bound_annot(ctx, a));
+            out += ",\"contents\":";
+            appendString(out, pdf_annot_contents(ctx, a));
+            out += isMovable(type) ? ",\"movable\":true" : ",\"movable\":false";
+            out += ",\"color\":";
+            appendString(out, annotationColor(ctx, a).c_str());
+            out += ",\"lineWidth\":";
+            appendNumber(out, pdf_annot_has_ink_list(ctx, a) ? pdf_annot_border_width(ctx, a) : 0);
+            out += ",\"fontSize\":";
+            appendNumber(out, type == PDF_ANNOT_FREE_TEXT ? annotationFontSize(ctx, a) : 0);
+            out += ",\"quoted\":";
+            if (withText && isTextMarkup(type)) {
+                char* quoted = markupText(ctx, text, a);
+                appendString(out, quoted ? quoted : "");
+                fz_free(ctx, quoted);
+            } else {
+                out += "\"\"";
+            }
+            out += '}';
+        }
+    }
+    fz_always(ctx) { fz_drop_page(ctx, p); }
+    fz_catch(ctx) { throw MuError(fz_caught_message(ctx)); }
+    out += ']';
+    return out;
+}
+
+int Document::annotationAt(int page, wdl_point point, float tolerance)
+{
+    if (!isPdf()) return -1;
+    fz_context* ctx = muContext();
+    std::lock_guard lock(m_mutex);
+    fz_page* volatile p = nullptr;
+    volatile int hit = -1;
+    fz_try(ctx)
+    {
+        p = fz_load_page(ctx, m_doc, page);
+        pdf_page* pdfPage = pdf_page_from_fz_page(ctx, p);
+        int index = 0;
+        for (pdf_annot* a = pdf_first_annot(ctx, pdfPage); a; a = pdf_next_annot(ctx, a), ++index)
+            if (isUserAnnotation(pdf_annot_type(ctx, a)) && annotationHit(ctx, a, toFz(point), tolerance))
+                hit = index;   // keep going: the last one is drawn on top
+    }
+    fz_always(ctx) { fz_drop_page(ctx, p); }
+    fz_catch(ctx) { hit = -1; }
+    return hit;
+}
+
+void Document::edit(int page, const char* name, const std::function<void(fz_context*, pdf_page*)>& change)
+{
+    fz_context* ctx = muContext();
+    std::lock_guard lock(m_mutex);
+    if (!m_pdf) throw MuError("Only PDF documents can be edited");
+    char failure[512] = "";
+    fz_page* volatile p = nullptr;
+    volatile int began = 0;
+    fz_try(ctx)
+    {
+        pdf_begin_operation(ctx, m_pdf, name);   // one undo step
+        began = 1;
+        p = fz_load_page(ctx, m_doc, page);
+        change(ctx, pdf_page_from_fz_page(ctx, p));
+        pdf_end_operation(ctx, m_pdf);
+        began = 0;
+    }
+    fz_always(ctx) { fz_drop_page(ctx, p); }
+    fz_catch(ctx)
+    {
+        if (began) pdf_abandon_operation(ctx, m_pdf);
+        std::snprintf(failure, sizeof failure, "%s", fz_caught_message(ctx));
+    }
+    // The page's display list and text are stale now.
+    m_lists.erase(ctx, page);
+    m_texts.erase(ctx, page);
+    if (failure[0]) throw MuError(failure);
+}
+
+void Document::addMarkup(int page, int kind, const wdl_quad* quads, int count, wdl_color color)
+{
+    std::vector<fz_quad> converted;
+    converted.reserve(size_t(count));
+    for (int i = 0; i < count; ++i) converted.push_back(toFz(quads[i]));
+    std::vector<float> components = rgb(color);
+    const enum pdf_annot_type type = kind == WDL_MARKUP_HIGHLIGHT ? PDF_ANNOT_HIGHLIGHT
+                                   : kind == WDL_MARKUP_UNDERLINE ? PDF_ANNOT_UNDERLINE
+                                                                  : PDF_ANNOT_STRIKE_OUT;
+    edit(page, "Markup", [&](fz_context* ctx, pdf_page* p) {
+        pdf_annot* a = pdf_create_annot(ctx, p, type);
+        pdf_set_annot_quad_points(ctx, a, count, converted.data());
+        pdf_set_annot_color(ctx, a, 3, components.data());
+        pdf_update_annot(ctx, a);   // regenerates the appearance stream
+        pdf_drop_annot(ctx, a);
+    });
+}
+
+void Document::addNote(int page, wdl_point position, const char* text, wdl_color color)
+{
+    std::vector<float> components = rgb(color);
+    const fz_rect rect = fz_make_rect(position.x, position.y, position.x + kNoteSize, position.y + kNoteSize);
+    edit(page, "Note", [&](fz_context* ctx, pdf_page* p) {
+        pdf_annot* a = pdf_create_annot(ctx, p, PDF_ANNOT_TEXT);
+        pdf_set_annot_rect(ctx, a, rect);
+        pdf_set_annot_contents(ctx, a, text);
+        pdf_set_annot_color(ctx, a, 3, components.data());
+        pdf_update_annot(ctx, a);
+        pdf_drop_annot(ctx, a);
+    });
+}
+
+void Document::addFreeText(int page, wdl_rect rect, const char* text, float fontSize, wdl_color color)
+{
+    std::vector<float> components = rgb(color);
+    edit(page, "Text box", [&](fz_context* ctx, pdf_page* p) {
+        pdf_annot* a = pdf_create_annot(ctx, p, PDF_ANNOT_FREE_TEXT);
+        pdf_set_annot_rect(ctx, a, fz_make_rect(rect.x0, rect.y0, rect.x1, rect.y1));
+        pdf_set_annot_contents(ctx, a, text);
+        pdf_set_annot_default_appearance(ctx, a, kFreeTextFont, fontSize, 3, components.data());
+        pdf_update_annot(ctx, a);
+        pdf_drop_annot(ctx, a);
+    });
+}
+
+void Document::addInk(int page, const int* strokeSizes, int strokeCount, const wdl_point* points, int pointCount,
+                      float width, wdl_color color)
+{
+    std::vector<fz_point> converted;
+    converted.reserve(size_t(pointCount));
+    for (int i = 0; i < pointCount; ++i) converted.push_back(toFz(points[i]));
+    std::vector<float> components = rgb(color);
+    edit(page, "Ink", [&](fz_context* ctx, pdf_page* p) {
+        pdf_annot* a = pdf_create_annot(ctx, p, PDF_ANNOT_INK);
+        pdf_set_annot_border_width(ctx, a, width);
+        pdf_set_annot_ink_list(ctx, a, strokeCount, strokeSizes, converted.data());
+        pdf_set_annot_color(ctx, a, 3, components.data());
+        pdf_update_annot(ctx, a);
+        pdf_drop_annot(ctx, a);
+    });
+}
+
+void Document::deleteAnnotation(int page, int index)
+{
+    edit(page, "Delete annotation", [&](fz_context* ctx, pdf_page* p) {
+        if (pdf_annot* a = nthAnnotation(ctx, p, index)) pdf_delete_annot(ctx, p, a);
+    });
+}
+
+void Document::setAnnotationContents(int page, int index, const char* text)
+{
+    edit(page, "Edit note", [&](fz_context* ctx, pdf_page* p) {
+        if (pdf_annot* a = nthAnnotation(ctx, p, index)) {
+            pdf_set_annot_contents(ctx, a, text);
+            pdf_update_annot(ctx, a);
+        }
+    });
+}
+
+void Document::moveAnnotation(int page, int index, float dx, float dy)
+{
+    std::vector<int> sizes;
+    std::vector<fz_point> points;
+    std::vector<fz_quad> quads;
+    edit(page, "Move annotation", [&](fz_context* ctx, pdf_page* p) {
+        pdf_annot* a = nthAnnotation(ctx, p, index);
+        if (!a) return;
+        if (pdf_annot_has_ink_list(ctx, a)) {
+            const int strokes = pdf_annot_ink_list_count(ctx, a);
+            sizes.resize(size_t(strokes));
+            for (int i = 0; i < strokes; ++i) {
+                sizes[size_t(i)] = pdf_annot_ink_list_stroke_count(ctx, a, i);
+                for (int k = 0; k < sizes[size_t(i)]; ++k) {
+                    const fz_point v = pdf_annot_ink_list_stroke_vertex(ctx, a, i, k);
+                    points.push_back(fz_make_point(v.x + dx, v.y + dy));
+                }
+            }
+            pdf_set_annot_ink_list(ctx, a, strokes, sizes.data(), points.data());
+        } else if (pdf_annot_has_quad_points(ctx, a)) {
+            const int count = pdf_annot_quad_point_count(ctx, a);
+            for (int i = 0; i < count; ++i)
+                quads.push_back(fz_transform_quad(pdf_annot_quad_point(ctx, a, i), fz_translate(dx, dy)));
+            pdf_set_annot_quad_points(ctx, a, count, quads.data());
+        } else {
+            const fz_rect r = pdf_annot_rect(ctx, a);
+            pdf_set_annot_rect(ctx, a, fz_make_rect(r.x0 + dx, r.y0 + dy, r.x1 + dx, r.y1 + dy));
+        }
+        pdf_update_annot(ctx, a);
+    });
+}
+
+void Document::setAnnotationColor(int page, int index, wdl_color color)
+{
+    std::vector<float> components = rgb(color);
+    edit(page, "Change colour", [&](fz_context* ctx, pdf_page* p) {
+        pdf_annot* a = nthAnnotation(ctx, p, index);
+        if (!a) return;
+        if (pdf_annot_type(ctx, a) == PDF_ANNOT_FREE_TEXT)   // /C is the box; the text colour is in /DA
+            pdf_set_annot_default_appearance(ctx, a, kFreeTextFont, annotationFontSize(ctx, a), 3, components.data());
+        else
+            pdf_set_annot_color(ctx, a, 3, components.data());
+        pdf_update_annot(ctx, a);
+    });
+}
+
+void Document::setAnnotationLineWidth(int page, int index, float width)
+{
+    edit(page, "Change line width", [&](fz_context* ctx, pdf_page* p) {
+        pdf_annot* a = nthAnnotation(ctx, p, index);
+        if (!a) return;
+        pdf_set_annot_border_width(ctx, a, width);
+        pdf_update_annot(ctx, a);
+    });
+}
+
+void Document::setAnnotationFontSize(int page, int index, float size)
+{
+    edit(page, "Change font size", [&](fz_context* ctx, pdf_page* p) {
+        pdf_annot* a = nthAnnotation(ctx, p, index);
+        if (!a) return;
+        const char* font = nullptr;
+        float oldSize = 0, color[4] = {0, 0, 0, 0};
+        int components = 0;
+        pdf_annot_default_appearance(ctx, a, &font, &oldSize, &components, color);
+        pdf_set_annot_default_appearance(ctx, a, kFreeTextFont, size, components, color);
+        pdf_update_annot(ctx, a);
+    });
+}
+
+bool Document::canUndo()
+{
+    fz_context* ctx = muContext();
+    std::lock_guard lock(m_mutex);
+    if (!m_pdf) return false;
+    volatile int can = 0;
+    fz_try(ctx) { can = pdf_can_undo(ctx, m_pdf); }
+    fz_catch(ctx) { can = 0; }
+    return can != 0;
+}
+
+bool Document::canRedo()
+{
+    fz_context* ctx = muContext();
+    std::lock_guard lock(m_mutex);
+    if (!m_pdf) return false;
+    volatile int can = 0;
+    fz_try(ctx) { can = pdf_can_redo(ctx, m_pdf); }
+    fz_catch(ctx) { can = 0; }
+    return can != 0;
+}
+
+void Document::undo()
+{
+    fz_context* ctx = muContext();
+    std::lock_guard lock(m_mutex);
+    if (!m_pdf) return;
+    m_usedUndo = true;
+    MU_TRY(ctx, pdf_undo(ctx, m_pdf));
+    m_lists.clear(ctx);   // we don't know which page changed
+    m_texts.clear(ctx);
+}
+
+void Document::redo()
+{
+    fz_context* ctx = muContext();
+    std::lock_guard lock(m_mutex);
+    if (!m_pdf) return;
+    m_usedUndo = true;
+    MU_TRY(ctx, pdf_redo(ctx, m_pdf));
+    m_lists.clear(ctx);
+    m_texts.clear(ctx);
+}
+
+// ---- Saving --------------------------------------------------------------------------------
+
+bool Document::hasSignaturesLocked(fz_context* ctx)
+{
+    if (!m_pdf) return false;
+    volatile int flags = 0;
+    // SigFlags bit 1 is the PDF spec's "SignaturesExist".
+    fz_try(ctx) { flags = pdf_to_int(ctx, pdf_dict_getp(ctx, pdf_trailer(ctx, m_pdf), "Root/AcroForm/SigFlags")); }
+    fz_catch(ctx) { flags = 0; }
+    return (flags & 1) != 0;
+}
+
+bool Document::hasSignatures()
+{
+    fz_context* ctx = muContext();
+    std::lock_guard lock(m_mutex);
+    return hasSignaturesLocked(ctx);
+}
+
+bool Document::saveBreaksSignatures()
+{
+    fz_context* ctx = muContext();
+    std::lock_guard lock(m_mutex);
+    if (!hasSignaturesLocked(ctx)) return false;
+    if (m_usedUndo) return true;
+    volatile int incremental = 0;
+    fz_try(ctx) { incremental = pdf_can_be_saved_incrementally(ctx, m_pdf); }
+    fz_catch(ctx) { incremental = 0; }
+    return incremental == 0;
+}
+
+// Never writes over the target directly: a failed save must leave it untouched.
+void Document::writeAndReplace(fz_context* ctx, const std::string& target, bool incremental)
+{
+    const std::string temp = target + kTempSuffix;
+    files::remove(temp);
+    pdf_write_options options = pdf_default_write_options;
+    if (incremental) {
+        // Append the changes to a copy. Fast, and keeps signatures valid.
+        files::copy(target, temp);
+        options.do_incremental = 1;
+    } else {
+        options.do_garbage = 1;
+        options.do_compress = 1;
+    }
+    char failure[512] = "";
+    fz_try(ctx) { pdf_save_document(ctx, m_pdf, temp.c_str(), &options); }
+    fz_catch(ctx) { std::snprintf(failure, sizeof failure, "%s", fz_caught_message(ctx)); }
+    if (failure[0]) {
+        files::remove(temp);
+        throw MuError(failure);
+    }
+    try {
+        files::replace(temp, target);
+    } catch (const MuError&) {
+        files::remove(temp);
+        m_usedUndo = true;   // MuPDF has seen this save, so the next one must be a full rewrite
+        throw;
+    }
+}
+
+void Document::save()
+{
+    fz_context* ctx = muContext();
+    std::lock_guard lock(m_mutex);
+    if (!m_pdf) throw MuError("Only PDF documents can be saved");
+    const std::string target = files::finalPath(m_path);
+    files::requireWritable(target);
+    volatile int incremental = 0;
+    MU_TRY(ctx, incremental = pdf_can_be_saved_incrementally(ctx, m_pdf));
+    // MuPDF 1.26 can drop redone changes from an incremental save, so
+    // after any undo/redo the whole file is rewritten instead.
+    writeAndReplace(ctx, target, incremental != 0 && !m_usedUndo);
+    // MuPDF's state doesn't follow its own appends, so a second incremental
+    // save into the same open document would corrupt the file. Reopen instead.
+    adopt(ctx, openFile(ctx, m_path));
+}
+
+void Document::saveAs(const std::string& path)
+{
+    fz_context* ctx = muContext();
+    std::lock_guard lock(m_mutex);
+    if (!m_pdf) throw MuError("Only PDF documents can be saved");
+    const std::string target = files::finalPath(path);
+    files::requireWritable(target);
+    // A full save, because an incremental one needs the original bytes at the new path.
+    writeAndReplace(ctx, target, false);
+    adopt(ctx, openFile(ctx, path));
+    m_path = path;
+}
+
+void Document::reload()
+{
+    fz_context* ctx = muContext();
+    std::lock_guard lock(m_mutex);
+    adopt(ctx, openFile(ctx, m_path));
 }
 
 } // namespace waddle

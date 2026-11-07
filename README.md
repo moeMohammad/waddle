@@ -90,13 +90,13 @@ This builds `Waddle.app` and installs it into `/Applications`. Run the tests wit
 
 ## Windows
 
-`windows/` holds an early native Windows app (C#, WinUI 3, and a C++ core around MuPDF). It opens and displays documents, with tabs, zoom, rotation, two-page view and dark pages. Annotations, search and the rest are still to come. It builds on Windows with Visual Studio's C++ tools and the .NET 10 SDK, and installs for the current user without admin rights:
+`windows/` holds a native Windows app (C#, WinUI 3, and a C++ core around MuPDF) with the same features, annotation format and Linux-style shortcuts. Printing isn't there yet. It builds on Windows with Visual Studio's C++ tools and the .NET 10 SDK, and installs for the current user without admin rights:
 
 ```powershell
 windows\scripts\install.ps1
 ```
 
-[docs/windows.md](docs/windows.md) describes the design and what's next.
+That adds Waddle to the Start menu and to "Open with" in Explorer. To make it the default PDF app, choose it in *Settings → Apps → Default apps*. [docs/windows.md](docs/windows.md) describes the design.
 
 ## License
 

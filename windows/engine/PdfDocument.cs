@@ -1,9 +1,16 @@
+using System.Text.Json;
+
 namespace Waddle.Engine;
 
-/// <summary>One open document. Every member may be called from any thread.</summary>
-public sealed class PdfDocument : IDisposable
+/// <summary>
+/// One open document. Every member may be called from any thread, and each one waits for the
+/// document lock in the core, so call the slow ones from a worker.
+/// </summary>
+public sealed unsafe class PdfDocument : IDisposable
 {
     private const int BytesPerPixel = 4;
+    private const int MaxSelectionQuads = 1000;
+    private const int MaxSearchQuads = 512;
     private static long s_nextUid;
 
     private readonly DocumentHandle _handle;
@@ -14,7 +21,7 @@ public sealed class PdfDocument : IDisposable
         _handle = handle;
     }
 
-    public string Path { get; }
+    public string Path { get; private set; }
 
     /// <summary>Never reused, so it is safe in cache keys after a tab closes.</summary>
     public long Uid { get; } = Interlocked.Increment(ref s_nextUid);
@@ -47,6 +54,9 @@ public sealed class PdfDocument : IDisposable
         return ok != 0;
     }
 
+    /// <summary>Call once the document is unlocked. Turns on undo for PDFs.</summary>
+    public void FinishOpen() => NativeMethods.Check(NativeMethods.wdl_finish_open(_handle));
+
     public int PageCount
     {
         get {
@@ -64,14 +74,11 @@ public sealed class PdfDocument : IDisposable
     }
 
     /// <summary>The document's own title, or an empty string if it has none.</summary>
-    public unsafe string Title
+    public string Title
     {
         get {
-            NativeMethods.Check(NativeMethods.wdl_title(_handle, null, 0, out var length));
-            var buffer = new byte[length];
-            fixed (byte* p = buffer)
-                NativeMethods.Check(NativeMethods.wdl_title(_handle, p, buffer.Length, out _));
-            return System.Text.Encoding.UTF8.GetString(buffer, 0, length - 1).Trim();
+            var status = NativeMethods.wdl_title(_handle, out var title);
+            return NativeMethods.TakeString(status, title).Trim();
         }
     }
 
@@ -82,6 +89,13 @@ public sealed class PdfDocument : IDisposable
         return bounds;
     }
 
+    /// <summary>The printed page number, such as "iv". Falls back to the position.</summary>
+    public string GetPageLabel(int page)
+    {
+        var status = NativeMethods.wdl_page_label(_handle, page, out var label);
+        return NativeMethods.TakeString(status, label);
+    }
+
     public static (int Width, int Height) PagePixelSize(PageBounds bounds, double scale, int rotation)
     {
         NativeMethods.Check(NativeMethods.wdl_page_pixel_size(bounds, scale, rotation, out var width, out var height));
@@ -89,7 +103,7 @@ public sealed class PdfDocument : IDisposable
     }
 
     /// <summary>Renders to opaque BGRA. Renders of one document run in parallel.</summary>
-    public unsafe RenderedImage Render(RenderRequest request)
+    public RenderedImage Render(RenderRequest request)
     {
         var (width, height) = request.OutputSize();
         var stride = width * BytesPerPixel;
@@ -109,7 +123,197 @@ public sealed class PdfDocument : IDisposable
         return new RenderedImage(pixels, width, height);
     }
 
+    // ---- Text ----------------------------------------------------------------------------
+
+    public Quad[] HighlightSelection(int page, PagePoint a, PagePoint b)
+    {
+        var quads = new Quad[MaxSelectionQuads];
+        int count;
+        fixed (Quad* p = quads)
+            NativeMethods.Check(NativeMethods.wdl_highlight_selection(_handle, page, a, b, p, quads.Length, out count));
+        return quads[..count];
+    }
+
+    public string CopySelection(int page, PagePoint a, PagePoint b)
+    {
+        var status = NativeMethods.wdl_copy_selection(_handle, page, a, b, out var text);
+        return NativeMethods.TakeString(status, text);
+    }
+
+    public (PagePoint A, PagePoint B) SnapSelection(int page, PagePoint a, PagePoint b, SnapMode mode)
+    {
+        NativeMethods.Check(NativeMethods.wdl_snap_selection(_handle, page, ref a, ref b, (int)mode));
+        return (a, b);
+    }
+
+    /// <summary>Every match on the page. A match can span lines, so each one is a list of quads.</summary>
+    public List<Quad[]> Search(int page, string needle, SearchOptions options = default)
+    {
+        if (options.MatchCase || options.WholeWord) return TextSearch.FindExact(GetPageChars(page), needle, options);
+
+        var quads = new Quad[MaxSearchQuads];
+        var starts = new int[MaxSearchQuads];
+        int count;
+        fixed (Quad* q = quads)
+        fixed (int* s = starts)
+            NativeMethods.Check(NativeMethods.wdl_search(_handle, page, needle, q, s, quads.Length, out count));
+
+        var matches = new List<Quad[]>();
+        var current = new List<Quad>();
+        for (var i = 0; i < count; ++i) {
+            if (starts[i] != 0 && current.Count > 0) {
+                matches.Add([.. current]);
+                current.Clear();
+            }
+            current.Add(quads[i]);
+        }
+        if (current.Count > 0) matches.Add([.. current]);
+        return matches;
+    }
+
+    public PageChar[] GetPageChars(int page)
+    {
+        NativeMethods.Check(NativeMethods.wdl_page_chars(_handle, page, null, 0, out var count));
+        var chars = new PageChar[count];
+        fixed (PageChar* p = chars)
+            NativeMethods.Check(NativeMethods.wdl_page_chars(_handle, page, p, chars.Length, out count));
+        return chars[..count];
+    }
+
+    // ---- Navigation ----------------------------------------------------------------------
+
+    public LinkInfo[] GetLinks(int page)
+    {
+        var status = NativeMethods.wdl_links(_handle, page, out var json);
+        return Parse<LinkInfo[]>(NativeMethods.TakeString(status, json));
+    }
+
+    /// <summary>Null when the link goes outside the document.</summary>
+    public LinkTarget? ResolveLink(string uri)
+    {
+        NativeMethods.Check(NativeMethods.wdl_resolve_link(_handle, uri, out var page, out var x, out var y));
+        return page < 0 ? null : new LinkTarget(page, x, y);
+    }
+
+    public OutlineItem[] GetOutline()
+    {
+        var status = NativeMethods.wdl_outline(_handle, out var json);
+        return Parse<OutlineItem[]>(NativeMethods.TakeString(status, json));
+    }
+
+    /// <summary>http, https and mailto open directly. Anything else needs the user's confirmation.</summary>
+    public static bool IsSafeExternalLink(string uri) =>
+        Uri.TryCreate(uri, UriKind.Absolute, out var parsed) && parsed.Scheme is "http" or "https" or "mailto";
+
+    // ---- Annotations ---------------------------------------------------------------------
+
+    /// <param name="withText">Also fills <see cref="AnnotationInfo.Quoted"/>, which needs the page's text.</param>
+    public AnnotationInfo[] GetAnnotations(int page, bool withText = false)
+    {
+        var status = NativeMethods.wdl_annotations(_handle, page, withText ? 1 : 0, out var json);
+        return Parse<AnnotationInfo[]>(NativeMethods.TakeString(status, json));
+    }
+
+    /// <summary>The topmost annotation at the point, or -1.</summary>
+    public int AnnotationAt(int page, PagePoint point, float tolerance)
+    {
+        NativeMethods.Check(NativeMethods.wdl_annotation_at(_handle, page, point, tolerance, out var index));
+        return index;
+    }
+
+    public void AddMarkup(int page, MarkupKind kind, Quad[] quads, RgbColor color)
+    {
+        fixed (Quad* q = quads)
+            NativeMethods.Check(NativeMethods.wdl_add_markup(_handle, page, (int)kind, q, quads.Length, color));
+    }
+
+    public void AddNote(int page, PagePoint position, string text, RgbColor color) =>
+        NativeMethods.Check(NativeMethods.wdl_add_note(_handle, page, position, text, color));
+
+    public void AddFreeText(int page, PageBounds rect, string text, float fontSize, RgbColor color) =>
+        NativeMethods.Check(NativeMethods.wdl_add_free_text(_handle, page, rect, text, fontSize, color));
+
+    public void AddInk(int page, PagePoint[] stroke, float width, RgbColor color)
+    {
+        var size = stroke.Length;
+        fixed (PagePoint* points = stroke)
+            NativeMethods.Check(NativeMethods.wdl_add_ink(_handle, page, &size, 1, points, stroke.Length, width, color));
+    }
+
+    public void DeleteAnnotation(int page, int index) =>
+        NativeMethods.Check(NativeMethods.wdl_delete_annotation(_handle, page, index));
+
+    public void SetAnnotationContents(int page, int index, string text) =>
+        NativeMethods.Check(NativeMethods.wdl_set_annotation_contents(_handle, page, index, text));
+
+    public void MoveAnnotation(int page, int index, float dx, float dy) =>
+        NativeMethods.Check(NativeMethods.wdl_move_annotation(_handle, page, index, dx, dy));
+
+    public void SetAnnotationColor(int page, int index, RgbColor color) =>
+        NativeMethods.Check(NativeMethods.wdl_set_annotation_color(_handle, page, index, color));
+
+    public void SetAnnotationLineWidth(int page, int index, float width) =>
+        NativeMethods.Check(NativeMethods.wdl_set_annotation_line_width(_handle, page, index, width));
+
+    public void SetAnnotationFontSize(int page, int index, float size) =>
+        NativeMethods.Check(NativeMethods.wdl_set_annotation_font_size(_handle, page, index, size));
+
+    public bool CanUndo
+    {
+        get {
+            NativeMethods.Check(NativeMethods.wdl_can_undo(_handle, out var can));
+            return can != 0;
+        }
+    }
+
+    public bool CanRedo
+    {
+        get {
+            NativeMethods.Check(NativeMethods.wdl_can_redo(_handle, out var can));
+            return can != 0;
+        }
+    }
+
+    public void Undo() => NativeMethods.Check(NativeMethods.wdl_undo(_handle));
+
+    public void Redo() => NativeMethods.Check(NativeMethods.wdl_redo(_handle));
+
+    // ---- Saving --------------------------------------------------------------------------
+
+    public bool HasSignatures
+    {
+        get {
+            NativeMethods.Check(NativeMethods.wdl_has_signatures(_handle, out var has));
+            return has != 0;
+        }
+    }
+
+    /// <summary>True when <see cref="Save"/> would rewrite the whole file, invalidating signatures.</summary>
+    public bool SaveBreaksSignatures
+    {
+        get {
+            NativeMethods.Check(NativeMethods.wdl_save_breaks_signatures(_handle, out var breaks));
+            return breaks != 0;
+        }
+    }
+
+    /// <summary>Undo history resets. If this throws, the file and the open document are unchanged.</summary>
+    public void Save() => NativeMethods.Check(NativeMethods.wdl_save(_handle));
+
+    public void SaveAs(string path)
+    {
+        var fullPath = System.IO.Path.GetFullPath(path);
+        NativeMethods.Check(NativeMethods.wdl_save_as(_handle, fullPath));
+        Path = fullPath;
+    }
+
+    /// <summary>Discards unsaved changes and reads the file again.</summary>
+    public void Reload() => NativeMethods.Check(NativeMethods.wdl_reload(_handle));
+
     public void Dispose() => _handle.Dispose();
+
+    private static T Parse<T>(string json) =>
+        JsonSerializer.Deserialize<T>(json) ?? throw new EngineException("The core returned bad JSON");
 }
 
 /// <summary>A part of a page image, in physical pixels. A zero width means the whole page.</summary>
@@ -118,9 +322,12 @@ public readonly record struct PixelRect(int X, int Y, int Width, int Height)
     public bool IsEmpty => Width <= 0 || Height <= 0;
 }
 
-/// <summary>Also the cache key: two equal requests give the same pixels.</summary>
+/// <summary>
+/// Also the cache key: two equal requests give the same pixels. <paramref name="Version"/> changes
+/// whenever the page does, and must never repeat for a document, or old images get drawn.
+/// </summary>
 public readonly record struct RenderRequest(long DocumentUid, int Page, PageBounds Bounds, double Scale,
-                                            int Rotation, bool Dark, PixelRect Tile = default)
+                                            int Rotation, bool Dark, PixelRect Tile = default, long Version = 0)
 {
     public (int Width, int Height) OutputSize()
     {
