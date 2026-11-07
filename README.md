@@ -35,7 +35,7 @@ sudo dnf install gcc-c++ cmake qt6-qtbase-devel qt6-qtwayland rpm-build
 
 If you can't install `qt6-qtbase-devel`, run `packaging/qt-sysroot.sh`. It unpacks the matching Qt headers into `third_party/qt-sysroot` without root, and CMake uses them automatically when the system headers are missing.
 
-Contributors and coding agents: see [AGENTS.md](AGENTS.md) for the architecture and the rebuild/install routine.
+Contributors and coding agents: start with [AGENTS.md](AGENTS.md), which points to the architecture and rebuild/install docs for each platform in [docs/](docs/).
 
 ## Development
 
@@ -49,7 +49,7 @@ cmake --build build -j
 
 To build the `.rpm` (and the `.deb`, if an `ubuntu-build` distrobox exists), run `./packaging/build-packages.sh`. The packages land in `dist/`.
 
-`waddle-implementation-guide.md` explains the architecture: threading model, render pipeline, HiDPI handling and annotations.
+[docs/linux.md](docs/linux.md) explains the architecture: threading model, render pipeline, HiDPI handling and saving. `waddle-implementation-guide.md` is the original design spec.
 
 ## Shortcuts
 
