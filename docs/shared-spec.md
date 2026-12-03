@@ -116,7 +116,7 @@ Default colours have drifted between the apps and should be aligned. Windows use
 
 ## Shortcuts
 
-Each app follows its platform's conventions, so these differ on purpose. Windows uses the same keys as Linux, plus `Ctrl+P` to print.
+Each app follows its platform's conventions, so these differ on purpose. Windows uses the same keys as Linux (with `Win` as `Super`), plus `Ctrl+P` to print.
 
 | Action | Linux | macOS |
 |---|---|---|
@@ -125,6 +125,7 @@ Each app follows its platform's conventions, so these differ on purpose. Windows
 | Undo / Redo | `Ctrl+Z` / `Ctrl+Shift+Z` | `⌘Z` / `⇧⌘Z` |
 | Find / next / previous | `Ctrl+F` / `F3` / `Shift+F3` | `⌘F` / `⌘G` / `⇧⌘G` |
 | Zoom in / out / actual size | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | `⌘+` / `⌘-` / `⌘0` |
+| Zoom at cursor | `Ctrl+wheel`, `Super+wheel`, pinch | `⌘+scroll`, pinch |
 | Fit width / fit page / two pages | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | `⌘1` / `⌘2` / `⌘3` |
 | Rotate right / left | `Ctrl+R` / `Ctrl+Shift+R` | `⌘R` / `⌘L` |
 | Go to page | `Ctrl+G` | `⌥⌘G` |

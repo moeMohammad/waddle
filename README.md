@@ -4,7 +4,7 @@ A Wayland-native PDF reader for Linux, built with C++20, Qt 6 and MuPDF.
 
 - **Tabs.** Opening a file from the file manager adds a tab to the running window.
 - **Sharp on every monitor**, including fractional scaling. Pages re-render when the window moves to another screen.
-- **Viewing.** Continuous scroll, one or two pages side by side, fit width, fit page, zoom at the cursor (Ctrl+wheel or pinch), rotation, dark pages, thumbnails, outline, printed page numbers and clickable links. Links that aren't web or mail addresses ask first.
+- **Viewing.** Continuous scroll, one or two pages side by side, fit width, fit page, zoom at the cursor (Ctrl+wheel, Super+wheel or pinch), rotation, dark pages, thumbnails, outline, printed page numbers and clickable links. Links that aren't web or mail addresses ask first.
 - **Navigation.** Back and forward after following a link or jumping to a page, and bookmarks per file.
 - **Text.** Select, copy, and search with highlighted results, optionally matching case or whole words.
 - **Annotations.** Highlight, underline, strike-out, sticky notes, text boxes, freehand pen with stylus pressure, and an eraser, with undo/redo. Change the colour, line width or font size of existing ones from their context menu. A sidebar lists them all and exports them to Markdown. They are saved as standard PDF annotations, so other readers show them too.
@@ -61,6 +61,7 @@ To build the `.rpm` (and the `.deb`, if an `ubuntu-build` distrobox exists), run
 | Find / next / previous | `Ctrl+F` / `F3` / `Shift+F3` |
 | Undo / redo | `Ctrl+Z` / `Ctrl+Shift+Z` |
 | Zoom in / out / 100% | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` |
+| Zoom at cursor | `Ctrl+wheel` / `Super+wheel` |
 | Fit width / fit page | `Ctrl+1` / `Ctrl+2` |
 | Rotate right / left | `Ctrl+R` / `Ctrl+Shift+R` |
 | Go to page | `Ctrl+G` |

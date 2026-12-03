@@ -194,7 +194,7 @@ Each of these has already cost time here:
 - **Tests must only print to `Microsoft Print to PDF`,** with an output path, so nothing reaches a real printer. To check the print dialog, open it and only ever close it. On Windows 11 it runs in its own process, as a window titled `Waddle - Print`, so looking for it inside Waddle finds nothing, and the main window stays blocked until it closes. Check the print queue is empty afterwards.
 - **To test typing,** post `WM_KEYDOWN` and `WM_KEYUP` to the `InputSiteWindowClass` child window. Windows makes the character, so don't post `WM_CHAR` too. The driver's `ctrl` command holds Ctrl for that thread, and `state` reports the focus, tool, typed text and annotations.
 - The driver can also measure scrolling: `glide` starts one, and `frames` gives the longest frame. A display refresh is about 7 to 17 ms, so frames should stay near that.
-- Check these by hand when relevant, because the driver skips the real pointer events: a real mouse and keyboard, focus after a real click, Ctrl+wheel zoom, touch and stylus pressure, drag and drop, the file pickers, opening from Explorer, presentation keys, and moving the window between monitors with different scales.
+- Check these by hand when relevant, because the driver skips the real pointer events: a real mouse and keyboard, focus after a real click, Ctrl/Win+wheel zoom, touch and stylus pressure, drag and drop, the file pickers, opening from Explorer, presentation keys, and moving the window between monitors with different scales.
 
 ## Definition of done for a change
 

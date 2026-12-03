@@ -744,10 +744,10 @@ void DocumentView::scrollContentsBy(int, int)
 
 void DocumentView::wheelEvent(QWheelEvent* e)
 {
-    if (e->modifiers() & Qt::ControlModifier) {
+    if (e->modifiers() & (Qt::ControlModifier | Qt::MetaModifier)) {
         double steps = e->angleDelta().y() / 120.0;
         if (steps == 0 && !e->pixelDelta().isNull()) steps = e->pixelDelta().y() / 50.0;
-        setZoom(m_zoom * std::pow(1.1, steps), e->position());
+        if (steps != 0) setZoom(m_zoom * std::pow(1.1, steps), e->position());
         e->accept();
         return;
     }

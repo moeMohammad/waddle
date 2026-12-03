@@ -116,13 +116,20 @@ public sealed partial class DocumentView
 
     private float Tolerance(double dips) => (float)(dips / (_zoom * PageLayout.DipsPerPoint));
 
+    private static bool IsZoomModifierDown(VirtualKeyModifiers modifiers) =>
+        modifiers.HasFlag(VirtualKeyModifiers.Control)
+        || modifiers.HasFlag(VirtualKeyModifiers.Windows)
+        || IsDown(VirtualKey.LeftWindows)
+        || IsDown(VirtualKey.RightWindows);
+
     private void OnPointerWheelChanged(object sender, PointerRoutedEventArgs e)
     {
         var point = e.GetCurrentPoint(PageCanvas);
         var notches = point.Properties.MouseWheelDelta / WheelNotch;
-        if (e.KeyModifiers.HasFlag(VirtualKeyModifiers.Control))
-            SetZoom(_zoom * Math.Pow(WheelZoomFactor, notches), point.Position);
-        else if (point.Properties.IsHorizontalMouseWheel)
+        if (IsZoomModifierDown(e.KeyModifiers)) {
+            if (!point.Properties.IsHorizontalMouseWheel)
+                SetZoom(_zoom * Math.Pow(WheelZoomFactor, notches), point.Position);
+        } else if (point.Properties.IsHorizontalMouseWheel)
             GlideBy(notches * WheelStep, 0);
         else if (e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift))
             GlideBy(-notches * WheelStep, 0);
@@ -400,7 +407,8 @@ public sealed partial class DocumentView
         // Keys typed into a text box bubble up to here. Tool letters would close it mid-word.
         if (_editor != null) return;
 
-        var modifiers = e.KeyStatus.IsMenuKeyDown || IsDown(VirtualKey.Control);
+        var modifiers = e.KeyStatus.IsMenuKeyDown || IsDown(VirtualKey.Control)
+            || IsDown(VirtualKey.LeftWindows) || IsDown(VirtualKey.RightWindows);
         if (!modifiers && KeyTool(e.Key) is { } tool) {
             ToolRequested?.Invoke(tool);
             e.Handled = true;

@@ -57,6 +57,8 @@ final class WaddlePDFView: PDFView {
     var markupPending = false
 
     private var applyingZoom = false
+    private var zoomingScrollGesture = false
+    nonisolated(unsafe) private var scrollMonitor: Any?
     private weak var observedClipView: NSClipView?
 
     override init(frame: NSRect) {
@@ -69,6 +71,19 @@ final class WaddlePDFView: PDFView {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    deinit {
+        if let monitor = scrollMonitor { NSEvent.removeMonitor(monitor) }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            installScrollMonitor()
+        } else {
+            removeScrollMonitor()
+        }
+    }
 
     /// Call after setting `document`. Don't override `document` instead: PDFKit reads it on a
     /// background queue (form-field detection), where a main-actor override traps.
@@ -158,6 +173,87 @@ final class WaddlePDFView: PDFView {
         super.zoomOut(sender)
         autoScales = false
         zoomMode = .custom
+    }
+
+    // PDFView's internal NSScrollView swallows scrollWheel(with:), so intercept ⌘+scroll first.
+    private func installScrollMonitor() {
+        guard scrollMonitor == nil else { return }
+        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self, self.shouldHandleScrollEvent(event), self.handleScrollWheel(event) else {
+                return event
+            }
+            return nil
+        }
+    }
+
+    private func removeScrollMonitor() {
+        if let monitor = scrollMonitor {
+            NSEvent.removeMonitor(monitor)
+            scrollMonitor = nil
+        }
+        zoomingScrollGesture = false
+    }
+
+    private func shouldHandleScrollEvent(_ event: NSEvent) -> Bool {
+        guard let window, event.window === window, window.attachedSheet == nil,
+              !isHiddenOrHasHiddenAncestor,
+              let hit = window.contentView?.hitTest(event.locationInWindow) else { return false }
+        return hit === self || hit.isDescendant(of: self)
+    }
+
+    /// Handles ⌘+scroll to zoom around the cursor. Returns true when the event was consumed.
+    @discardableResult
+    func handleScrollWheel(_ event: NSEvent) -> Bool {
+        guard document != nil else { return false }
+        if event.phase == .began { zoomingScrollGesture = false }
+        if event.momentumPhase != [] {
+            guard zoomingScrollGesture else { return false }
+            if event.momentumPhase == .ended || event.momentumPhase == .cancelled {
+                zoomingScrollGesture = false
+            }
+            return true
+        }
+        if event.phase == .ended || event.phase == .cancelled {
+            let consumed = zoomingScrollGesture
+            if event.phase == .cancelled { zoomingScrollGesture = false }
+            return consumed
+        }
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard mods.contains(.command) else { return false }
+        if event.phase != [] { zoomingScrollGesture = true }
+        let dy = event.scrollingDeltaY
+        guard dy != 0 else { return true }
+        let steps = event.hasPreciseScrollingDeltas ? dy / 50.0 : dy
+        zoom(by: pow(1.1, steps), around: convert(event.locationInWindow, from: nil))
+        return true
+    }
+
+    private func zoom(by factor: CGFloat, around point: NSPoint) {
+        let target = min(max(scaleFactor * factor, minScaleFactor), maxScaleFactor)
+        guard abs(target - scaleFactor) > 1e-6 else { return }
+        let anchorPage = page(for: point, nearest: true)
+        let anchorInPage = anchorPage.map { convert(point, to: $0) }
+
+        applyingZoom = true
+        autoScales = false
+        scaleFactor = target
+        applyingZoom = false
+        zoomMode = .custom
+        textBoxEditor?.commit()
+        layoutSubtreeIfNeeded()
+
+        if let anchorPage, let anchorInPage, let scrollView = documentView?.enclosingScrollView {
+            let clipView = scrollView.contentView
+            let afterInClip = clipView.convert(convert(anchorInPage, from: anchorPage), from: self)
+            let pointInClip = clipView.convert(point, from: self)
+            var origin = clipView.bounds.origin
+            origin.x += afterInClip.x - pointInClip.x
+            origin.y += afterInClip.y - pointInClip.y
+            let constrained = clipView.constrainBoundsRect(NSRect(origin: origin, size: clipView.bounds.size)).origin
+            clipView.scroll(to: constrained)
+            scrollView.reflectScrolledClipView(clipView)
+        }
+        refreshOverlay()
     }
 
     @objc private func scaleChanged(_ note: Notification) {

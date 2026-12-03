@@ -179,4 +179,52 @@ final class FeatureTests: XCTestCase {
         await fulfillment(of: [rebuilt], timeout: 5)
         XCTAssertGreaterThanOrEqual(changes, 2)
     }
+
+    // MARK: Command+scroll zoom
+
+    @MainActor func testCommandScrollZoomsAroundCursor() throws {
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                           styleMask: [.titled], backing: .buffered, defer: false)
+        let view = WaddlePDFView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        view.displayMode = .singlePageContinuous
+        view.minScaleFactor = 0.1
+        view.maxScaleFactor = 8.0
+        view.document = TestPDF.blank(pages: 4)
+        view.documentChanged()
+        win.contentView = view
+        view.layoutSubtreeIfNeeded()
+        view.autoScales = false
+        view.scaleFactor = 2.0
+        view.zoomMode = .fitWidth
+        view.autoScales = false
+        view.scaleFactor = 2.0
+        view.layoutSubtreeIfNeeded()
+
+        func wheel(delta: Int32, units: CGScrollEventUnit = .line, flags: CGEventFlags = []) throws -> NSEvent {
+            let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: units,
+                                           wheelCount: 1, wheel1: delta, wheel2: 0, wheel3: 0))
+            cg.flags = flags
+            return try XCTUnwrap(NSEvent(cgEvent: cg))
+        }
+
+        // Plain scroll is not intercepted.
+        XCTAssertFalse(view.handleScrollWheel(try wheel(delta: 2)))
+        XCTAssertEqual(view.scaleFactor, 2.0, accuracy: 0.001)
+
+        // ⌘+scroll up zooms in and leaves fit mode.
+        XCTAssertTrue(view.handleScrollWheel(try wheel(delta: 2, flags: .maskCommand)))
+        XCTAssertEqual(view.scaleFactor, 2.0 * pow(1.1, 2), accuracy: 0.01)
+        XCTAssertEqual(view.zoomMode, .custom)
+        XCTAssertFalse(view.autoScales)
+
+        // ⌘+scroll down zooms back out.
+        let zoomed = view.scaleFactor
+        XCTAssertTrue(view.handleScrollWheel(try wheel(delta: -2, flags: .maskCommand)))
+        XCTAssertEqual(view.scaleFactor, zoomed * pow(1.1, -2), accuracy: 0.01)
+
+        // Trackpad precise scrolling deltas scale by /50 per step.
+        let beforePrecise = view.scaleFactor
+        XCTAssertTrue(view.handleScrollWheel(try wheel(delta: 50, units: .pixel, flags: .maskCommand)))
+        XCTAssertEqual(view.scaleFactor, beforePrecise * 1.1, accuracy: 0.01)
+    }
 }

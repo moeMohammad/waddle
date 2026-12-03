@@ -23,6 +23,7 @@
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTextEdit>
+#include <QWheelEvent>
 #include <QtTest>
 
 class WaddleTests : public QObject {
@@ -60,6 +61,7 @@ private slots:
     void navigationHistory();
     void twoPageLayout();
     void tryLinksDoesNotBlock();
+    void wheelZoomWithCtrlAndSuper();
     void mainWindowScreenshot();
 
 private:
@@ -798,6 +800,40 @@ void WaddleTests::tryLinksDoesNotBlock()
     QVector<LinkInfo> links;
     QVERIFY(doc->tryLinks(0, &links));
     QVERIFY(links.isEmpty());
+}
+
+void WaddleTests::wheelZoomWithCtrlAndSuper()
+{
+    auto doc = Document::open(makePdf(QStringLiteral("wheelzoom.pdf"), 2));
+    doc->finishOpen();
+    DocumentView view(doc);
+    view.resize(800, 600);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    view.setZoom(1.0);
+
+    auto sendWheel = [&](int angleY, Qt::KeyboardModifiers mods) {
+        const QPointF pos(400, 300);
+        QWheelEvent ev(pos, view.viewport()->mapToGlobal(pos), QPoint(), QPoint(0, angleY),
+                       Qt::NoButton, mods, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(view.viewport(), &ev);
+    };
+
+    // Plain wheel scrolls without zooming.
+    sendWheel(120, Qt::NoModifier);
+    QCOMPARE(view.zoom(), 1.0);
+
+    // Ctrl+wheel zooms in and out.
+    sendWheel(120, Qt::ControlModifier);
+    QVERIFY(qAbs(view.zoom() - 1.1) < 1e-4);
+    sendWheel(-120, Qt::ControlModifier);
+    QVERIFY(qAbs(view.zoom() - 1.0) < 1e-4);
+
+    // Super (Meta)+wheel zooms in and out.
+    sendWheel(120, Qt::MetaModifier);
+    QVERIFY(qAbs(view.zoom() - 1.1) < 1e-4);
+    sendWheel(-120, Qt::MetaModifier);
+    QVERIFY(qAbs(view.zoom() - 1.0) < 1e-4);
 }
 
 void WaddleTests::mainWindowScreenshot()
