@@ -227,4 +227,92 @@ final class FeatureTests: XCTestCase {
         XCTAssertTrue(view.handleScrollWheel(try wheel(delta: 50, units: .pixel, flags: .maskCommand)))
         XCTAssertEqual(view.scaleFactor, beforePrecise * 1.1, accuracy: 0.01)
     }
+
+    // MARK: Printing
+
+    @MainActor private func printToPDF(_ doc: WaddleDocument,
+                                       extraSettings: [NSPrintInfo.AttributeKey: Any] = [:]) throws -> PDFDocument {
+        let url = TestPDF.tempURL("print-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: url) }
+        var settings: [NSPrintInfo.AttributeKey: Any] = [
+            .jobDisposition: NSPrintInfo.JobDisposition.save,
+            .jobSavingURL: url,
+        ]
+        for (k, v) in extraSettings { settings[k] = v }
+        let op = try doc.printOperation(withSettings: settings)
+        op.showsPrintPanel = false
+        op.showsProgressPanel = false
+        XCTAssertTrue(op.run())
+        return try XCTUnwrap(PDFDocument(data: Data(contentsOf: url)))
+    }
+
+    @MainActor func testPrintAllPagesAndRange() throws {
+        let data = try XCTUnwrap(TestPDF.blank(pages: 4).dataRepresentation())
+        let doc = WaddleDocument()
+        try doc.read(from: data, ofType: "com.adobe.pdf")
+
+        let all = try printToPDF(doc)
+        XCTAssertEqual(all.pageCount, 4)
+
+        let range = try printToPDF(doc, extraSettings: [
+            .allPages: false,
+            .firstPage: 2,
+            .lastPage: 3,
+        ])
+        XCTAssertEqual(range.pageCount, 2)
+    }
+
+    @MainActor func testPrintIncludesAnnotationsAndIgnoresViewRotation() throws {
+        let plainData = try XCTUnwrap(TestPDF.withText(["Printed content check"]).dataRepresentation())
+        let plainDoc = WaddleDocument()
+        try plainDoc.read(from: plainData, ofType: "com.adobe.pdf")
+        let printedPlain = try printToPDF(plainDoc)
+        XCTAssertEqual(printedPlain.pageCount, 1)
+        XCTAssertTrue(printedPlain.string?.contains("Printed content check") == true)
+
+        let markedDoc = WaddleDocument()
+        try markedDoc.read(from: plainData, ofType: "com.adobe.pdf")
+        let page = try XCTUnwrap(markedDoc.pdf?.page(at: 0))
+        page.addAnnotation(AnnotationFactory.freeText(
+            "Visible print note", in: NSRect(x: 72, y: 400, width: 300, height: 60), color: .blue))
+        markedDoc.setViewRotation(90)
+
+        let printedMarked = try printToPDF(markedDoc)
+        XCTAssertEqual(markedDoc.pdf?.page(at: 0)?.rotation, 90, "the open document keeps its view rotation")
+        XCTAssertEqual(printedMarked.pageCount, 1)
+
+        // Compare rendered bitmaps: the annotation must appear, and view rotation must not alter orientation.
+        func bitmap(_ pdf: PDFDocument) throws -> Data {
+            let p = try XCTUnwrap(pdf.page(at: 0))
+            let img = p.thumbnail(of: NSSize(width: 200, height: 260), for: .mediaBox)
+            return try XCTUnwrap(img.tiffRepresentation)
+        }
+        XCTAssertNotEqual(try bitmap(printedPlain), try bitmap(printedMarked))
+        let plainSize = try XCTUnwrap(printedPlain.page(at: 0)).bounds(for: .mediaBox).size
+        let markedSize = try XCTUnwrap(printedMarked.page(at: 0)).bounds(for: .mediaBox).size
+        XCTAssertEqual(markedSize.width, plainSize.width, accuracy: 1)
+        XCTAssertEqual(markedSize.height, plainSize.height, accuracy: 1)
+    }
+
+    @MainActor func testPrintValidationForLockedDocument() throws {
+        let printItem = NSMenuItem(title: "Print…", action: #selector(NSDocument.printDocument(_:)), keyEquivalent: "p")
+        let setupItem = NSMenuItem(title: "Page Setup…", action: #selector(NSDocument.runPageLayout(_:)), keyEquivalent: "p")
+
+        let empty = WaddleDocument()
+        XCTAssertFalse(empty.validateUserInterfaceItem(printItem))
+        XCTAssertFalse(empty.validateUserInterfaceItem(setupItem))
+
+        let url = TestPDF.tempURL("locked-print")
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertTrue(TestPDF.blank(pages: 1).write(to: url, withOptions: WaddleDocument.writeOptions(password: "duck")))
+        let locked = WaddleDocument()
+        try locked.read(from: Data(contentsOf: url), ofType: "com.adobe.pdf")
+        XCTAssertEqual(locked.pdf?.isLocked, true)
+        XCTAssertFalse(locked.validateUserInterfaceItem(printItem))
+        XCTAssertFalse(locked.validateUserInterfaceItem(setupItem))
+
+        XCTAssertEqual(locked.pdf?.unlock(withPassword: "duck"), true)
+        XCTAssertTrue(locked.validateUserInterfaceItem(printItem))
+        XCTAssertTrue(locked.validateUserInterfaceItem(setupItem))
+    }
 }

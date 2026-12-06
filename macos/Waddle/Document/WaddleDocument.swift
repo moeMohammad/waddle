@@ -128,12 +128,37 @@ final class WaddleDocument: NSDocument {
         addWindowController(DocumentWindowController(document: self))
     }
 
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(printDocument(_:)) || item.action == #selector(runPageLayout(_:)) {
+            guard let pdf else { return false }
+            return !pdf.isLocked && pdf.pageCount > 0
+        }
+        return super.validateUserInterfaceItem(item)
+    }
+
     override func printOperation(withSettings printSettings: [NSPrintInfo.AttributeKey: Any]) throws -> NSPrintOperation {
-        guard let op = pdf?.printOperation(for: printInfo, scalingMode: .pageScaleToFit, autoRotate: true) else {
+        commitEditing()
+        guard let pdf, !pdf.isLocked, pdf.pageCount > 0 else {
+            throw CocoaError(.featureUnsupported)
+        }
+        let info = (printInfo.copy() as? NSPrintInfo) ?? printInfo
+        info.dictionary().addEntries(from: printSettings)
+        let printable = printablePDF(from: pdf)
+        guard let op = printable.printOperation(for: info, scalingMode: .pageScaleToFit, autoRotate: true) else {
             throw CocoaError(.featureUnsupported)
         }
         op.showsPrintPanel = true
+        op.showsProgressPanel = true
         return op
+    }
+
+    /// Returns a document without temporary view rotation so rotated viewing doesn't affect printing.
+    private func printablePDF(from pdf: PDFDocument) -> PDFDocument {
+        guard viewRotation != 0 else { return pdf }
+        Self.rotate(pdf, by: -viewRotation)
+        defer { Self.rotate(pdf, by: viewRotation) }
+        guard let data = pdf.dataRepresentation(), let copy = PDFDocument(data: data) else { return pdf }
+        return copy
     }
 
     // MARK: Signatures

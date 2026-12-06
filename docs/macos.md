@@ -39,7 +39,7 @@ Ask the user before changing any of these.
 | Saving | Explicit: `autosavesInPlace` is false, so the file never changes without a save |
 | Loading | `PDFDocument(data:)`, with the whole file in memory |
 | Dependencies | Apple frameworks only, no third-party Swift packages |
-| Sandbox | App Sandbox on, with read/write access to user-selected files |
+| Sandbox | App Sandbox on, with read/write access to user-selected files and printing |
 | Minimum macOS | 14.0 |
 | Signing | Ad-hoc, automatic on every build |
 

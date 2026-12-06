@@ -5,6 +5,7 @@
 #include "Sidebar.h"
 #include "mupdf/Document.h"
 #include "mupdf/MuError.h"
+#include "print/DocumentPrinter.h"
 #include "render/PageCache.h"
 #include "tools/AnnotationController.h"
 #include "tools/AnnotationExport.h"
@@ -253,6 +254,18 @@ void DocumentTab::exportAnnotations()
         return;
     }
     emit statusMessage(tr("Exported %n annotation(s)", nullptr, int(items.size())));
+}
+
+void DocumentTab::print()
+{
+    m_view->annotations()->commitTextBox();
+    QString err;
+    const auto result = DocumentPrinter::printWithDialog(m_doc, m_view->currentPage(), displayName(), this, &err);
+    if (result == DocumentPrinter::Result::Printed) {
+        emit statusMessage(tr("Sent %1 to the printer").arg(displayName()));
+    } else if (result == DocumentPrinter::Result::Failed) {
+        QMessageBox::critical(this, tr("Printing Failed"), err.isEmpty() ? tr("Could not print the document.") : err);
+    }
 }
 
 bool DocumentTab::maybeSave()

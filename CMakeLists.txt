@@ -18,7 +18,7 @@ if(NOT EXISTS "/usr/lib64/cmake/Qt6Widgets/Qt6WidgetsConfig.cmake"
   list(PREPEND CMAKE_PREFIX_PATH "${WADDLE_QT_SYSROOT}")
 endif()
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Network DBus)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Network DBus PrintSupport)
 
 # --- MuPDF -------------------------------------------------------------
 # Three ways to find MuPDF, in order:
@@ -56,9 +56,10 @@ add_library(waddle_core STATIC
   src/tools/AnnotationController.cpp src/tools/AnnotationExport.cpp
   src/tools/SelectionController.cpp src/tools/SearchController.cpp
   src/present/PresentationWindow.cpp
+  src/print/DocumentPrinter.cpp
 )
 target_include_directories(waddle_core PUBLIC src)
-target_link_libraries(waddle_core PUBLIC Qt6::Widgets Qt6::Network Qt6::DBus)
+target_link_libraries(waddle_core PUBLIC Qt6::Widgets Qt6::Network Qt6::DBus Qt6::PrintSupport)
 target_compile_definitions(waddle_core PUBLIC
   WADDLE_VERSION="${PROJECT_VERSION}"
   WADDLE_APP_ID="${WADDLE_APP_ID}")

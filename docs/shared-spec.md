@@ -48,14 +48,14 @@ Waddle is one product built as separate native apps that share no code. This fil
 | Presentation mode on a chosen display | Yes | Yes | Yes |
 | Hand (pan) tool | Yes | No | Yes |
 | Smooth wheel and key scrolling | No | Yes | Yes |
-| Print | No | Yes | Yes |
+| Print | Yes | Yes | Yes |
 | EPUB, XPS, CBZ and FB2, read-only | Yes | No, PDF only | Yes |
 
 Non-goals in every app: editing a PDF's existing text or images, filling forms, and adding digital signatures.
 
 ### Open parity gaps
 
-These rows differ between apps. Print, the hand tool, the link prompt and session restore are candidates to close. The EPUB row exists because PDFKit only reads PDF.
+These rows differ between apps. The hand tool, the link prompt and session restore are candidates to close. The EPUB row exists because PDFKit only reads PDF.
 
 ## File format
 
@@ -116,11 +116,12 @@ Default colours have drifted between the apps and should be aligned. Windows use
 
 ## Shortcuts
 
-Each app follows its platform's conventions, so these differ on purpose. Windows uses the same keys as Linux (with `Win` as `Super`), plus `Ctrl+P` to print.
+Each app follows its platform's conventions, so these differ on purpose. Windows uses the same keys as Linux (with `Win` as `Super`).
 
 | Action | Linux | macOS |
 |---|---|---|
 | Open / Save / Save As | `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` | `⌘O` / `⌘S` / `⇧⌘S` |
+| Print | `Ctrl+P` | `⌘P` |
 | Close tab / Reopen closed tab | `Ctrl+W` / `Ctrl+Shift+T` | `⌘W` / `⇧⌘T` |
 | Undo / Redo | `Ctrl+Z` / `Ctrl+Shift+Z` | `⌘Z` / `⇧⌘Z` |
 | Find / next / previous | `Ctrl+F` / `F3` / `Shift+F3` | `⌘F` / `⌘G` / `⇧⌘G` |

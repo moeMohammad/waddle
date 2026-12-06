@@ -43,6 +43,7 @@ public:
     void findPrevious();
     void toggleBookmark();
     void exportAnnotations();
+    void print();
 
     Settings::FileState state() const;
     void applyState(const Settings::FileState& s);

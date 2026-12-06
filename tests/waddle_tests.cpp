@@ -4,6 +4,7 @@
 #include "app/MainWindow.h"
 #include "mupdf/Document.h"
 #include "mupdf/MuContext.h"
+#include "print/DocumentPrinter.h"
 #include "render/PageCache.h"
 #include "render/RenderQueue.h"
 #include "tools/AnnotationController.h"
@@ -19,6 +20,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPdfWriter>
+#include <QPrinter>
 #include <QSignalSpy>
 #include <QTabWidget>
 #include <QTemporaryDir>
@@ -62,6 +64,7 @@ private slots:
     void twoPageLayout();
     void tryLinksDoesNotBlock();
     void wheelZoomWithCtrlAndSuper();
+    void printDocument();
     void mainWindowScreenshot();
 
 private:
@@ -834,6 +837,88 @@ void WaddleTests::wheelZoomWithCtrlAndSuper()
     QVERIFY(qAbs(view.zoom() - 1.1) < 1e-4);
     sendWheel(-120, Qt::MetaModifier);
     QVERIFY(qAbs(view.zoom() - 1.0) < 1e-4);
+}
+
+void WaddleTests::printDocument()
+{
+    // Page collection: all, current, range, reverse order and manual copies (PDF output doesn't do native copies).
+    {
+        QPrinter p(QPrinter::HighResolution);
+        p.setOutputFormat(QPrinter::PdfFormat);
+        p.setPrintRange(QPrinter::AllPages);
+        QCOMPARE(DocumentPrinter::collectPages(p, 4, 1), QVector<int>({0, 1, 2, 3}));
+
+        p.setPrintRange(QPrinter::CurrentPage);
+        QCOMPARE(DocumentPrinter::collectPages(p, 4, 2), QVector<int>({2}));
+
+        p.setPrintRange(QPrinter::PageRange);
+        p.setFromTo(2, 3);
+        QCOMPARE(DocumentPrinter::collectPages(p, 4, 0), QVector<int>({1, 2}));
+
+        p.setPageOrder(QPrinter::LastPageFirst);
+        QCOMPARE(DocumentPrinter::collectPages(p, 4, 0), QVector<int>({2, 1}));
+
+        p.setPageOrder(QPrinter::FirstPageFirst);
+        p.setCopyCount(2);
+        p.setCollateCopies(true);
+        QCOMPARE(DocumentPrinter::collectPages(p, 4, 0), QVector<int>({1, 2, 1, 2}));
+        p.setCollateCopies(false);
+        QCOMPARE(DocumentPrinter::collectPages(p, 4, 0), QVector<int>({1, 1, 2, 2}));
+    }
+
+    auto printToPdf = [&](Document* doc, const QString& name, const QVector<int>& pages) {
+        const QString out = m_dir.filePath(name);
+        QPrinter printer(QPrinter::HighResolution);
+        printer.setOutputFormat(QPrinter::PdfFormat);
+        printer.setOutputFileName(out);
+        QString err;
+        QVERIFY2(DocumentPrinter::printPages(doc, printer, pages, {}, &err), qPrintable(err));
+        auto printed = Document::open(out);
+        printed->finishOpen();
+        return printed;
+    };
+
+    const QString srcPath = makePdf(QStringLiteral("print-src.pdf"), 4, true);
+    auto doc = Document::open(srcPath);
+    doc->finishOpen();
+
+    auto all = printToPdf(doc.get(), QStringLiteral("printed-all.pdf"), {0, 1, 2, 3});
+    QCOMPARE(all->pageCount(), 4);
+    const QImage firstImg = RenderQueue::render(all.get(), 0, all->pageBounds(0), 1.0, 0, false, {});
+    QVERIFY(!firstImg.isNull());
+    bool hasInk = false;
+    for (int y = 0; y < firstImg.height() && !hasInk; y += 2)
+        for (int x = 0; x < firstImg.width() && !hasInk; x += 2)
+            if (firstImg.pixelColor(x, y) != QColor(255, 255, 255)) hasInk = true;
+    QVERIFY(hasInk);
+
+    auto range = printToPdf(doc.get(), QStringLiteral("printed-range.pdf"), {1, 2});
+    QCOMPARE(range->pageCount(), 2);
+
+    // Annotations must appear in the printed output.
+    const QString plainPath = makePdf(QStringLiteral("print-plain.pdf"), 1);
+    auto plain = Document::open(plainPath);
+    plain->finishOpen();
+    auto marked = Document::open(plainPath);
+    marked->finishOpen();
+    QVERIFY(marked->addFreeText(0, QRectF(80, 250, 350, 80), QStringLiteral("Printed annotation"), 32.0f, Qt::blue));
+
+    auto printedPlain = printToPdf(plain.get(), QStringLiteral("out-plain.pdf"), {0});
+    auto printedMarked = printToPdf(marked.get(), QStringLiteral("out-marked.pdf"), {0});
+    const QImage imgPlain = RenderQueue::render(printedPlain.get(), 0, printedPlain->pageBounds(0), 1.0, 0, false, {});
+    const QImage imgMarked = RenderQueue::render(printedMarked.get(), 0, printedMarked->pageBounds(0), 1.0, 0, false, {});
+    QVERIFY(imgPlain != imgMarked);
+
+    // Cancelling via the progress callback aborts cleanly without reporting an error.
+    {
+        QPrinter printer(QPrinter::HighResolution);
+        printer.setOutputFormat(QPrinter::PdfFormat);
+        printer.setOutputFileName(m_dir.filePath(QStringLiteral("printed-cancel.pdf")));
+        QString err;
+        const bool ok = DocumentPrinter::printPages(doc.get(), printer, {0, 1, 2}, [](int, int) { return false; }, &err);
+        QVERIFY(!ok);
+        QVERIFY(err.isEmpty());
+    }
 }
 
 void WaddleTests::mainWindowScreenshot()

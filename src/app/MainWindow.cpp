@@ -126,6 +126,9 @@ void MainWindow::createActions()
     m_exportAnnots = make(tr("&Export Annotations…"), {"document-export"}, QKeySequence(), [this] {
         if (auto* t = currentTab()) t->exportAnnotations();
     });
+    m_print = make(tr("&Print…"), {"document-print"}, QKeySequence::Print, [this] {
+        if (auto* t = currentTab()) t->print();
+    });
     m_quit = make(tr("&Quit"), {"application-exit"}, QKeySequence::Quit, [] {
         // Ask first, so Cancel leaves every window open, and save the session
         // while all the windows still exist.
@@ -299,6 +302,7 @@ void MainWindow::createMenus()
     file->addAction(m_reopenAct);
     file->addSeparator();
     file->addAction(m_exportAnnots);
+    file->addAction(m_print);
     file->addSeparator();
     file->addAction(m_quit);
 
@@ -366,6 +370,7 @@ void MainWindow::createToolBar()
     tb->setIconSize(QSize(20, 20));
     tb->addAction(m_open);
     tb->addAction(m_save);
+    tb->addAction(m_print);
     tb->addSeparator();
     tb->addAction(m_sidebar);
     tb->addSeparator();
@@ -595,7 +600,7 @@ void MainWindow::updateActions()
     DocumentTab* t = currentTab();
     const bool has = t != nullptr;
     const bool pdf = has && t->document()->isPdf();
-    for (QAction* a : {m_saveAs, m_closeTabAct, m_copy, m_selectAll, m_find, m_findNext, m_findPrev, m_zoomIn,
+    for (QAction* a : {m_saveAs, m_closeTabAct, m_print, m_copy, m_selectAll, m_find, m_findNext, m_findPrev, m_zoomIn,
                        m_zoomOut, m_zoomReset, m_fitWidth, m_fitPage, m_rotateCw, m_rotateCcw, m_presentStart,
                        m_presentCurrent, m_goTo, m_nextPage, m_prevPage, m_firstPage, m_lastPage, m_sidebar,
                        m_twoPage, m_bookmark})
