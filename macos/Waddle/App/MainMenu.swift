@@ -73,8 +73,8 @@ enum MainMenu {
         m.addItem(.separator())
         m.addItem(item("Export Annotations…", #selector(DocumentWindowController.exportAnnotations(_:))))
         m.addItem(.separator())
-        m.addItem(item("Page Setup…", #selector(NSDocument.runPageLayout(_:)), "p", [.command, .shift]))
-        m.addItem(item("Print…", #selector(NSDocument.printDocument(_:)), "p"))
+        m.addItem(item("Page Setup…", #selector(DocumentWindowController.pageSetup(_:)), "p", [.command, .shift]))
+        m.addItem(item("Print…", #selector(DocumentWindowController.printCurrentDocument(_:)), "p"))
         return m
     }
 

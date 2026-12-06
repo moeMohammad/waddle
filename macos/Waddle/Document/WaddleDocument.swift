@@ -7,6 +7,7 @@ final class WaddleDocument: NSDocument {
     /// The password that unlocked an encrypted PDF, so saving can keep the file encrypted.
     var password: String?
     private var signatureWarningShown = false
+    private var printOrientationConfigured = false
     /// Degrees added to every page for viewing. The saved file keeps its own rotation.
     private(set) var viewRotation = 0
     private var watcher: FileWatcher?
@@ -136,20 +137,52 @@ final class WaddleDocument: NSDocument {
         return super.validateUserInterfaceItem(item)
     }
 
+    override func runPageLayout(_ sender: Any?) {
+        configureDefaultPrintOrientationIfNeeded()
+        super.runPageLayout(sender)
+    }
+
     override func printOperation(withSettings printSettings: [NSPrintInfo.AttributeKey: Any]) throws -> NSPrintOperation {
         commitEditing()
         guard let pdf, !pdf.isLocked, pdf.pageCount > 0 else {
             throw CocoaError(.featureUnsupported)
         }
+        configureDefaultPrintOrientationIfNeeded()
         let info = (printInfo.copy() as? NSPrintInfo) ?? printInfo
+        info.leftMargin = 0
+        info.rightMargin = 0
+        info.topMargin = 0
+        info.bottomMargin = 0
+        info.scalingFactor = 1
+        info.horizontalPagination = .clip
+        info.verticalPagination = .clip
         info.dictionary().addEntries(from: printSettings)
+
         let printable = printablePDF(from: pdf)
-        guard let op = printable.printOperation(for: info, scalingMode: .pageScaleToFit, autoRotate: true) else {
-            throw CocoaError(.featureUnsupported)
-        }
+        let view = PrintView(document: printable, printInfo: info, jobTitle: displayName ?? "Document")
+        let op = NSPrintOperation(view: view, printInfo: info)
         op.showsPrintPanel = true
         op.showsProgressPanel = true
+        op.printPanel.options = [
+            .showsCopies,
+            .showsPageRange,
+            .showsPaperSize,
+            .showsOrientation,
+            .showsPreview,
+        ]
+        op.printPanel.addAccessoryController(PrintAccessoryViewController(document: printable))
         return op
+    }
+
+    /// Matches the initial paper orientation to the document's first page so landscape decks
+    /// preview and print upright instead of being auto-rotated 90° onto portrait paper.
+    private func configureDefaultPrintOrientationIfNeeded() {
+        guard !printOrientationConfigured, let pdf, !pdf.isLocked, let first = pdf.page(at: 0) else { return }
+        printOrientationConfigured = true
+        let box = first.bounds(for: .cropBox)
+        let docRotation = ((first.rotation - viewRotation) % 180 + 180) % 180
+        let landscape = docRotation == 90 ? box.height > box.width : box.width > box.height
+        printInfo.orientation = landscape ? .landscape : .portrait
     }
 
     /// Returns a document without temporary view rotation so rotated viewing doesn't affect printing.

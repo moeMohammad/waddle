@@ -6,10 +6,10 @@ import XCTest
 enum TestPDF {
     static let pageSize = NSSize(width: 612, height: 792)
 
-    static func blank(pages: Int = 2) -> PDFDocument {
+    static func blank(pages: Int = 2, size: NSSize = pageSize) -> PDFDocument {
         let doc = PDFDocument()
         for i in 0..<pages {
-            let img = NSImage(size: pageSize, flipped: false) { r in
+            let img = NSImage(size: size, flipped: false) { r in
                 NSColor.white.setFill(); r.fill(); return true
             }
             doc.insert(PDFPage(image: img)!, at: i)

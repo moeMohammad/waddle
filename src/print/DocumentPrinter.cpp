@@ -6,6 +6,7 @@
 #include <QAbstractPrintDialog>
 #include <QCoreApplication>
 #include <QImage>
+#include <QPageLayout>
 #include <QPainter>
 #include <QPrintDialog>
 #include <QPrinter>
@@ -156,6 +157,8 @@ Result printWithDialog(const std::shared_ptr<Document>& doc, int currentPage, co
 
     QPrinter printer(QPrinter::HighResolution);
     printer.setDocName(title);
+    const QRectF firstBounds = doc->pageBounds(0);
+    if (firstBounds.width() > firstBounds.height()) printer.setPageOrientation(QPageLayout::Landscape);
 
     QPrintDialog dlg(&printer, parent);
     dlg.setWindowTitle(QCoreApplication::translate("DocumentPrinter", "Print"));

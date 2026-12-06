@@ -188,6 +188,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
     @objc func toggleSearchMatchCase(_ sender: Any?) { search.toggleMatchCase(sender) }
     @objc func toggleSearchWholeWord(_ sender: Any?) { search.toggleWholeWord(sender) }
 
+    @objc func printCurrentDocument(_ sender: Any?) { waddleDocument.printDocument(sender) }
+    @objc func pageSetup(_ sender: Any?) { waddleDocument.runPageLayout(sender) }
+
     @objc func exportAnnotations(_ sender: Any?) {
         guard let window, let pdf = pdfView.document else { return }
         let title = waddleDocument.displayName ?? "Document"
@@ -294,6 +297,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
         case #selector(toggleSearchWholeWord(_:)):
             item.state = search.wholeWord ? .on : .off
             return true
+        case #selector(printCurrentDocument(_:)), #selector(pageSetup(_:)):
+            guard let pdf = waddleDocument.pdf else { return false }
+            return !pdf.isLocked && pdf.pageCount > 0
         default:
             return hasPDF
         }

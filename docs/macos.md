@@ -72,6 +72,8 @@ macos/
       OverlayView.swift               live pen stroke, rubber band, selected annotation
       SearchController.swift          toolbar search with all matches highlighted
       PageLabels.swift                printed page numbers
+      PrintView.swift                 vector PDF print view, auto-rotate, scaling, copies per page
+      PrintAccessoryViewController.swift  print panel options (Auto Rotate, Scale/Fit, Annotations, Copies)
       ToolMode.swift                  the tools and their letter shortcuts
     Present/
       PresentationController.swift    full screen on a chosen display, using the tab's PDFDocument

@@ -281,13 +281,19 @@ final class FeatureTests: XCTestCase {
         XCTAssertEqual(markedDoc.pdf?.page(at: 0)?.rotation, 90, "the open document keeps its view rotation")
         XCTAssertEqual(printedMarked.pageCount, 1)
 
-        // Compare rendered bitmaps: the annotation must appear, and view rotation must not alter orientation.
+        // Compare rendered bitmaps: the annotation must appear when enabled and hide when disabled,
+        // and view rotation must not alter orientation.
         func bitmap(_ pdf: PDFDocument) throws -> Data {
             let p = try XCTUnwrap(pdf.page(at: 0))
             let img = p.thumbnail(of: NSSize(width: 200, height: 260), for: .mediaBox)
             return try XCTUnwrap(img.tiffRepresentation)
         }
-        XCTAssertNotEqual(try bitmap(printedPlain), try bitmap(printedMarked))
+        let plainBits = try bitmap(printedPlain)
+        XCTAssertNotEqual(plainBits, try bitmap(printedMarked))
+
+        let printedNoAnnots = try printToPDF(markedDoc, extraSettings: [PrintOptions.Key.showAnnotations: false])
+        XCTAssertEqual(plainBits, try bitmap(printedNoAnnots), "turning off Show Annotations hides annotations")
+
         let plainSize = try XCTUnwrap(printedPlain.page(at: 0)).bounds(for: .mediaBox).size
         let markedSize = try XCTUnwrap(printedMarked.page(at: 0)).bounds(for: .mediaBox).size
         XCTAssertEqual(markedSize.width, plainSize.width, accuracy: 1)
@@ -314,5 +320,83 @@ final class FeatureTests: XCTestCase {
         XCTAssertEqual(locked.pdf?.unlock(withPassword: "duck"), true)
         XCTAssertTrue(locked.validateUserInterfaceItem(printItem))
         XCTAssertTrue(locked.validateUserInterfaceItem(setupItem))
+    }
+
+    @MainActor func testPrintOrientationAndOptions() throws {
+        // Landscape slide (960x540) with a red block at top-left and blue block at bottom-right.
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 960, height: 540)
+        let consumer = try XCTUnwrap(CGDataConsumer(data: data as CFMutableData))
+        let ctx = try XCTUnwrap(CGContext(consumer: consumer, mediaBox: &box, nil))
+        ctx.beginPDFPage(nil)
+        ctx.setFillColor(NSColor.white.cgColor)
+        ctx.fill(box)
+        ctx.setFillColor(NSColor.red.cgColor)
+        ctx.fill(CGRect(x: 20, y: 380, width: 240, height: 140))
+        ctx.setFillColor(NSColor.blue.cgColor)
+        ctx.fill(CGRect(x: 700, y: 20, width: 240, height: 140))
+        ctx.endPDFPage()
+        ctx.closePDF()
+
+        let landscapeDoc = WaddleDocument()
+        try landscapeDoc.read(from: data as Data, ofType: "com.adobe.pdf")
+        let landscapeOp = try landscapeDoc.printOperation(withSettings: [:])
+        XCTAssertEqual(landscapeOp.printInfo.orientation, .landscape)
+        XCTAssertTrue(landscapeOp.printPanel.options.contains(.showsOrientation))
+        XCTAssertTrue(landscapeOp.printPanel.options.contains(.showsPaperSize))
+        XCTAssertTrue(landscapeOp.printPanel.options.contains(.showsPreview))
+        XCTAssertEqual(landscapeOp.printPanel.accessoryControllers.count, 1)
+
+        // Default print of a landscape deck produces upright landscape output (red top-left, blue bottom-right).
+        let printedLandscape = try printToPDF(landscapeDoc)
+        let lPage = try XCTUnwrap(printedLandscape.page(at: 0))
+        let lSize = lPage.bounds(for: .mediaBox).size
+        XCTAssertGreaterThan(lSize.width, lSize.height)
+        let thumb = lPage.thumbnail(of: NSSize(width: 200, height: 140), for: .mediaBox)
+        let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(thumb.tiffRepresentation)))
+        let tl = try XCTUnwrap(rep.colorAt(x: rep.pixelsWide / 8, y: rep.pixelsHigh / 4)?.usingColorSpace(.deviceRGB))
+        let br = try XCTUnwrap(rep.colorAt(x: rep.pixelsWide * 7 / 8, y: rep.pixelsHigh * 3 / 4)?.usingColorSpace(.deviceRGB))
+        XCTAssertGreaterThan(tl.redComponent, 0.7, "top-left stays red (upright, not rotated 90°)")
+        XCTAssertLessThan(tl.blueComponent, 0.3)
+        XCTAssertGreaterThan(br.blueComponent, 0.7, "bottom-right stays blue")
+        XCTAssertLessThan(br.redComponent, 0.3)
+
+        // Portrait paper with Auto Rotate OFF keeps the slide upright; ON rotates it 90° to fill portrait.
+        let portraitNoRotate = try printToPDF(landscapeDoc, extraSettings: [
+            .orientation: NSPrintInfo.PaperOrientation.portrait.rawValue,
+            PrintOptions.Key.autoRotate: false,
+        ])
+        let portraitAutoRotate = try printToPDF(landscapeDoc, extraSettings: [
+            .orientation: NSPrintInfo.PaperOrientation.portrait.rawValue,
+            PrintOptions.Key.autoRotate: true,
+        ])
+        let pNoRotThumb = try XCTUnwrap(portraitNoRotate.page(at: 0)).thumbnail(of: NSSize(width: 140, height: 200), for: .mediaBox)
+        let pAutoThumb = try XCTUnwrap(portraitAutoRotate.page(at: 0)).thumbnail(of: NSSize(width: 140, height: 200), for: .mediaBox)
+        XCTAssertNotEqual(pNoRotThumb.tiffRepresentation, pAutoThumb.tiffRepresentation)
+
+        // Copies per page = 4 produces a different tiled layout than 1 copy per page.
+        let fourUp = try printToPDF(landscapeDoc, extraSettings: [PrintOptions.Key.copiesPerPage: 4])
+        let fourThumb = try XCTUnwrap(fourUp.page(at: 0)).thumbnail(of: NSSize(width: 200, height: 140), for: .mediaBox)
+        XCTAssertNotEqual(thumb.tiffRepresentation, fourThumb.tiffRepresentation)
+
+        // Portrait document defaults to portrait orientation.
+        let portraitData = try XCTUnwrap(
+            TestPDF.blank(pages: 1, size: NSSize(width: 612, height: 792)).dataRepresentation())
+        let portraitDoc = WaddleDocument()
+        try portraitDoc.read(from: portraitData, ofType: "com.adobe.pdf")
+        let portraitOp = try portraitDoc.printOperation(withSettings: [:])
+        XCTAssertEqual(portraitOp.printInfo.orientation, .portrait)
+        let printedPortrait = try printToPDF(portraitDoc)
+        let pSize = try XCTUnwrap(printedPortrait.page(at: 0)).bounds(for: .mediaBox).size
+        XCTAssertGreaterThan(pSize.height, pSize.width)
+
+        // Accessory view controller loads cleanly, exposes KVO preview keys and summary items.
+        let accessory = try XCTUnwrap(landscapeOp.printPanel.accessoryControllers.first as? PrintAccessoryViewController)
+        accessory.representedObject = landscapeOp.printInfo
+        accessory.view.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(accessory.view.fittingSize.width, 100)
+        XCTAssertGreaterThan(accessory.view.fittingSize.height, 60)
+        XCTAssertFalse(accessory.keyPathsForValuesAffectingPreview().isEmpty)
+        XCTAssertEqual(accessory.localizedSummaryItems().count, 4)
     }
 }
