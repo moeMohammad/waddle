@@ -866,13 +866,17 @@ void WaddleTests::printDocument()
         QCOMPARE(DocumentPrinter::collectPages(p, 4, 0), QVector<int>({1, 1, 2, 2}));
     }
 
-    auto printToPdf = [&](Document* doc, const QString& name, const QVector<int>& pages) {
+    // QVERIFY can't be used here: it returns void. Returns null on failure instead.
+    auto printToPdf = [&](Document* doc, const QString& name, const QVector<int>& pages) -> std::shared_ptr<Document> {
         const QString out = m_dir.filePath(name);
         QPrinter printer(QPrinter::HighResolution);
         printer.setOutputFormat(QPrinter::PdfFormat);
         printer.setOutputFileName(out);
         QString err;
-        QVERIFY2(DocumentPrinter::printPages(doc, printer, pages, {}, &err), qPrintable(err));
+        if (!DocumentPrinter::printPages(doc, printer, pages, {}, &err)) {
+            qWarning() << "printPages failed:" << err;
+            return {};
+        }
         auto printed = Document::open(out);
         printed->finishOpen();
         return printed;
@@ -883,6 +887,7 @@ void WaddleTests::printDocument()
     doc->finishOpen();
 
     auto all = printToPdf(doc.get(), QStringLiteral("printed-all.pdf"), {0, 1, 2, 3});
+    QVERIFY(all);
     QCOMPARE(all->pageCount(), 4);
     const QImage firstImg = RenderQueue::render(all.get(), 0, all->pageBounds(0), 1.0, 0, false, {});
     QVERIFY(!firstImg.isNull());
@@ -893,6 +898,7 @@ void WaddleTests::printDocument()
     QVERIFY(hasInk);
 
     auto range = printToPdf(doc.get(), QStringLiteral("printed-range.pdf"), {1, 2});
+    QVERIFY(range);
     QCOMPARE(range->pageCount(), 2);
 
     // Annotations must appear in the printed output.
@@ -905,6 +911,7 @@ void WaddleTests::printDocument()
 
     auto printedPlain = printToPdf(plain.get(), QStringLiteral("out-plain.pdf"), {0});
     auto printedMarked = printToPdf(marked.get(), QStringLiteral("out-marked.pdf"), {0});
+    QVERIFY(printedPlain && printedMarked);
     const QImage imgPlain = RenderQueue::render(printedPlain.get(), 0, printedPlain->pageBounds(0), 1.0, 0, false, {});
     const QImage imgMarked = RenderQueue::render(printedMarked.get(), 0, printedMarked->pageBounds(0), 1.0, 0, false, {});
     QVERIFY(imgPlain != imgMarked);
