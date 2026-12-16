@@ -12,9 +12,9 @@ Behaviour shared with the other apps is in [shared-spec.md](shared-spec.md).
 
 ## Machine facts (read first)
 
-- **OS:** Fedora 44, KDE Plasma on **Wayland**, with multiple monitors at different scales.
+- **OS:** Fedora 45, KDE Plasma on **Wayland**, with multiple monitors at different scales.
 - **No passwordless `sudo`.** You can't `dnf install` anything. If a system package is truly needed, ask the user to run the command. Otherwise use rootless workarounds.
-- **Qt headers:** `qt6-qtbase-devel` is **not** installed. `packaging/qt-sysroot.sh` unpacked it into `third_party/qt-sysroot/`, symlinked to the system Qt 6.11 runtime. `CMakeLists.txt` uses this sysroot automatically when the system headers are missing. If a dnf update changes the system Qt version, rerun `./packaging/qt-sysroot.sh`.
+- **Qt headers:** `qt6-qtbase-devel` is **not** installed. `packaging/qt-sysroot.sh` unpacked it into `third_party/qt-sysroot/`, symlinked to the system Qt 6.12 runtime. `CMakeLists.txt` uses this sysroot automatically when the system headers are missing. If a dnf update changes the system Qt version, rerun `./packaging/qt-sysroot.sh` (no sudo needed). You'll know it's needed when configuring fails with `The imported target "Qt6::Core" references the file …/libQt6Core.so.<old version> but this file does not exist`.
 - **MuPDF:** 1.26.11 is built as **static** libraries in `third_party/mupdf/` (see `packaging/build-mupdf.sh`). CMake picks it up automatically, and the binary has no runtime MuPDF dependency.
 - **`third_party/` is gitignored.** Never delete it. Rebuilding it costs minutes and needs network access.
 - **Install location:** `~/.local/bin/waddle`, plus the `.desktop` file, icons and metainfo under `~/.local/share`. The `.desktop` `Exec=` uses an absolute path, generated from `data/*.desktop.in` at configure time.

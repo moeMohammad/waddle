@@ -41,4 +41,5 @@ If the user asks for work on a platform you can't build here, still write its co
 ## Keeping these docs current
 
 - Keep this file short: it's loaded in every session. Platform detail goes in the platform doc.
+- **Update every Markdown file a change affects, in the same change** (`AGENTS.md`, `README.md`, `docs/*.md`), so the docs never describe an old state. That includes machine facts such as OS and toolchain versions, paths and scripts. A change is not done while a doc is out of date.
 - `docs/linux.md`, `docs/macos.md` and `docs/windows.md` describe the code as it is now. `waddle-implementation-guide.md` and `waddle-macos-implementation-guide.md` are the original design specs, so read them for background and don't treat them as current.
