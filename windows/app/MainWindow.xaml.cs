@@ -231,7 +231,7 @@ public sealed partial class MainWindow : Window
         foreach (var path in App.Settings.RecentFiles) {
             var item = new MenuFlyoutItem { Text = Path.GetFileName(path) };
             ToolTipService.SetToolTip(item, path);
-            item.Click += (_, _) => _ = OpenFilesAsync([path]);
+            item.Click += (_, _) => _ = OpenFilesAsync(new[] { path });
             _recentMenu.Items.Add(item);
         }
         if (_recentMenu.Items.Count > 0) {
@@ -616,7 +616,7 @@ public sealed partial class MainWindow : Window
     {
         while (_closedFiles.TryPop(out var path)) {
             if (!File.Exists(path)) continue;
-            await OpenFilesAsync([path]);
+            await OpenFilesAsync(new[] { path });
             return;
         }
     }
