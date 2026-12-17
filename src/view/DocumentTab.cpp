@@ -268,19 +268,6 @@ void DocumentTab::print()
     }
 }
 
-void DocumentTab::printPreview()
-{
-    m_view->annotations()->commitTextBox();
-    QString err;
-    const auto result = DocumentPrinter::printPreview(m_doc, m_view->currentPage(), displayName(), this, &err);
-    if (result == DocumentPrinter::Result::Printed) {
-        emit statusMessage(tr("Sent %1 to the printer").arg(displayName()));
-    } else if (result == DocumentPrinter::Result::Failed) {
-        QMessageBox::critical(this, tr("Print Preview Failed"),
-                              err.isEmpty() ? tr("Could not preview the document.") : err);
-    }
-}
-
 bool DocumentTab::maybeSave()
 {
     m_view->annotations()->commitTextBox();   // otherwise closing would lose it without a prompt

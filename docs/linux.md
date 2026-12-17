@@ -112,8 +112,8 @@ src/
   present/
     PresentationWindow.*  full-screen one-page view, keys/clicker, black/white screen, screensaver inhibit (DBus)
   print/
-    DocumentPrinter.*     QPrintDialog + QPrinter rendering (capped at 300 DPI, auto-rotate, cancelable progress)
-    PrintPreviewDialog.*  QPrintPreviewWidget dialog with page setup, orientation, zoom, view modes and direct print
+    DocumentPrinter.*     Print layout math, page-range parsing, async CUPS discovery, QPrinter rendering (capped at 300 DPI)
+    PrintDialog.*         Unified print dialog with async single-page live preview, Save as PDF, margins/scale/grayscale, and CUPS fallback
 tests/waddle_tests.cpp    Qt Test suite (makes its own PDFs with QPdfWriter)
 ```
 

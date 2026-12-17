@@ -126,10 +126,6 @@ void MainWindow::createActions()
     m_exportAnnots = make(tr("&Export Annotations…"), {"document-export"}, QKeySequence(), [this] {
         if (auto* t = currentTab()) t->exportAnnotations();
     });
-    m_printPreview = make(tr("Print Pre&view…"), {"document-print-preview"},
-                          QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P), [this] {
-        if (auto* t = currentTab()) t->printPreview();
-    });
     m_print = make(tr("&Print…"), {"document-print"}, QKeySequence::Print, [this] {
         if (auto* t = currentTab()) t->print();
     });
@@ -306,7 +302,6 @@ void MainWindow::createMenus()
     file->addAction(m_reopenAct);
     file->addSeparator();
     file->addAction(m_exportAnnots);
-    file->addAction(m_printPreview);
     file->addAction(m_print);
     file->addSeparator();
     file->addAction(m_quit);
@@ -605,10 +600,10 @@ void MainWindow::updateActions()
     DocumentTab* t = currentTab();
     const bool has = t != nullptr;
     const bool pdf = has && t->document()->isPdf();
-    for (QAction* a : {m_saveAs, m_closeTabAct, m_printPreview, m_print, m_copy, m_selectAll, m_find, m_findNext,
-                       m_findPrev, m_zoomIn, m_zoomOut, m_zoomReset, m_fitWidth, m_fitPage, m_rotateCw, m_rotateCcw,
-                       m_presentStart, m_presentCurrent, m_goTo, m_nextPage, m_prevPage, m_firstPage, m_lastPage,
-                       m_sidebar, m_twoPage, m_bookmark})
+    for (QAction* a : {m_saveAs, m_closeTabAct, m_print, m_copy, m_selectAll, m_find, m_findNext, m_findPrev, m_zoomIn,
+                       m_zoomOut, m_zoomReset, m_fitWidth, m_fitPage, m_rotateCw, m_rotateCcw, m_presentStart,
+                       m_presentCurrent, m_goTo, m_nextPage, m_prevPage, m_firstPage, m_lastPage, m_sidebar,
+                       m_twoPage, m_bookmark})
         a->setEnabled(has);
     m_save->setEnabled(pdf && t->hasUnsavedWork());
     m_saveAs->setEnabled(pdf);

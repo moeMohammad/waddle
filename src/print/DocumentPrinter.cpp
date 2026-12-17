@@ -1,38 +1,108 @@
 #include "DocumentPrinter.h"
 
-#include "PrintPreviewDialog.h"
+#include "PrintDialog.h"
 #include "mupdf/Document.h"
 #include "render/RenderQueue.h"
 
 #include <QAbstractPrintDialog>
 #include <QCoreApplication>
 #include <QImage>
+#include <QMetaObject>
 #include <QPageLayout>
 #include <QPaintEngine>
 #include <QPainter>
 #include <QPrintDialog>
 #include <QPrinter>
+#include <QPrinterInfo>
 #include <QProgressDialog>
 #include <QRectF>
+#include <QThreadPool>
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 
 namespace DocumentPrinter {
 
 namespace {
 constexpr double kPointsPerInch = 72.0;
-constexpr double kMaxRenderDpi = 300.0;       // finer printers need huge images for no visible gain
-constexpr double kMaxPreviewDpi = 150.0;      // sharp in the preview pane without slowing down rendering
-constexpr double kMinPreviewDpi = 72.0;
-constexpr double kFullDpiPreviewPages = 25.0; // above this, scale DPI down to bound preview memory
+constexpr double kMaxRenderDpi = 300.0;   // finer printers need huge images for no visible gain
+
+struct DiscoveryState {
+    std::mutex mutex;
+    QVector<PrinterEntry> cached;
+    bool inFlight = false;
+    QVector<std::function<void(const QVector<PrinterEntry>&)>> waiters;
+};
+
+DiscoveryState& discoveryState()
+{
+    static DiscoveryState state;
+    return state;
+}
+
+QVector<PrinterEntry> queryPrintersBlocking()
+{
+    QVector<PrinterEntry> result;
+    const QList<QPrinterInfo> infos = QPrinterInfo::availablePrinters();
+    result.reserve(infos.size());
+    for (const QPrinterInfo& info : infos) {
+        if (info.isNull() || info.printerName().isEmpty()) continue;
+        PrinterEntry e;
+        e.info = info;
+        e.name = info.printerName();
+        e.description = info.description();
+        e.isDefault = info.isDefault();
+        e.pageSizes = info.supportedPageSizes();
+        e.defaultPageSize = info.defaultPageSize();
+        e.duplexModes = info.supportedDuplexModes();
+        e.defaultDuplex = info.defaultDuplexMode();
+        result.append(std::move(e));
+    }
+    return result;
+}
 } // namespace
 
-double previewRenderDpi(int pageCount)
+QVector<PrinterEntry> cachedPrinters()
 {
-    if (pageCount <= int(kFullDpiPreviewPages)) return kMaxPreviewDpi;
-    return std::clamp(kMaxPreviewDpi * std::sqrt(kFullDpiPreviewPages / double(pageCount)), kMinPreviewDpi,
-                      kMaxPreviewDpi);
+    auto& s = discoveryState();
+    std::lock_guard lock(s.mutex);
+    return s.cached;
+}
+
+void discoverPrintersAsync(const std::function<void(const QVector<PrinterEntry>&)>& onDone)
+{
+    auto& s = discoveryState();
+    bool start = false;
+    {
+        std::lock_guard lock(s.mutex);
+        if (onDone) s.waiters.append(onDone);
+        if (!s.inFlight) {
+            s.inFlight = true;
+            start = true;
+        }
+    }
+    if (!start) return;
+
+    QThreadPool::globalInstance()->start([] {
+        QVector<PrinterEntry> found = queryPrintersBlocking();
+        QVector<std::function<void(const QVector<PrinterEntry>&)>> callbacks;
+        {
+            auto& st = discoveryState();
+            std::lock_guard lock(st.mutex);
+            st.cached = found;
+            st.inFlight = false;
+            callbacks.swap(st.waiters);
+        }
+        if (qApp && !callbacks.isEmpty()) {
+            QMetaObject::invokeMethod(
+                qApp,
+                [callbacks = std::move(callbacks), found = std::move(found)] {
+                    for (const auto& cb : callbacks) cb(found);
+                },
+                Qt::QueuedConnection);
+        }
+    });
 }
 
 void configurePrinter(QPrinter& printer, const Document& doc, const QString& title)
@@ -42,6 +112,113 @@ void configurePrinter(QPrinter& printer, const Document& doc, const QString& tit
         const QRectF firstBounds = doc.pageBounds(0);
         if (firstBounds.width() > firstBounds.height()) printer.setPageOrientation(QPageLayout::Landscape);
     }
+}
+
+bool parsePageRange(const QString& spec, int pageCount, QVector<int>& outPages, QString* error)
+{
+    outPages.clear();
+    if (error) error->clear();
+    if (pageCount <= 0) {
+        if (error) *error = QCoreApplication::translate("DocumentPrinter", "The document has no pages.");
+        return false;
+    }
+
+    const QString trimmed = spec.trimmed();
+    if (trimmed.isEmpty()) {
+        if (error) *error = QCoreApplication::translate("DocumentPrinter", "Enter pages, e.g. 1-3, 5.");
+        return false;
+    }
+
+    const QStringList parts = trimmed.split(',', Qt::KeepEmptyParts);
+    for (const QString& raw : parts) {
+        const QString part = raw.trimmed();
+        if (part.isEmpty()) {
+            if (error) *error = QCoreApplication::translate("DocumentPrinter", "Invalid page range syntax.");
+            return false;
+        }
+        const int dash = part.indexOf('-');
+        if (dash < 0) {
+            bool ok = false;
+            const int p = part.toInt(&ok);
+            if (!ok || p < 1 || p > pageCount) {
+                if (error) {
+                    *error = QCoreApplication::translate("DocumentPrinter", "Page must be between 1 and %1.")
+                                 .arg(pageCount);
+                }
+                return false;
+            }
+            outPages.append(p - 1);
+        } else {
+            if (part.indexOf('-', dash + 1) >= 0) {
+                if (error) *error = QCoreApplication::translate("DocumentPrinter", "Invalid range \"%1\".").arg(part);
+                return false;
+            }
+            const QString left = part.left(dash).trimmed();
+            const QString right = part.mid(dash + 1).trimmed();
+            bool okA = true, okB = true;
+            const int a = left.isEmpty() ? 1 : left.toInt(&okA);
+            const int b = right.isEmpty() ? pageCount : right.toInt(&okB);
+            if ((left.isEmpty() && right.isEmpty()) || !okA || !okB || a < 1 || a > pageCount || b < 1 ||
+                b > pageCount) {
+                if (error) {
+                    *error = QCoreApplication::translate("DocumentPrinter", "Pages must be between 1 and %1.")
+                                 .arg(pageCount);
+                }
+                return false;
+            }
+            if (a <= b) {
+                for (int p = a; p <= b; ++p) outPages.append(p - 1);
+            } else {
+                for (int p = a; p >= b; --p) outPages.append(p - 1);
+            }
+        }
+    }
+    return !outPages.isEmpty();
+}
+
+PagePlacement computePageLayout(const QRectF& pageBoundsPt, const QSizeF& basePaperPt, const QMarginsF& marginsPt,
+                                OrientationMode orientation, ScaleMode scaleMode,
+                                QPageLayout::Orientation autoBaseOrientation)
+{
+    PagePlacement out;
+    const double minSide = std::min(basePaperPt.width(), basePaperPt.height());
+    const double maxSide = std::max(basePaperPt.width(), basePaperPt.height());
+
+    bool landscapePaper = false;
+    switch (orientation) {
+    case OrientationMode::Portrait:
+        landscapePaper = false;
+        break;
+    case OrientationMode::Landscape:
+        landscapePaper = true;
+        break;
+    case OrientationMode::Auto:
+    default:
+        landscapePaper = (autoBaseOrientation == QPageLayout::Landscape);
+        break;
+    }
+
+    out.paperPt = landscapePaper ? QSizeF(maxSide, minSide) : QSizeF(minSide, maxSide);
+    const double availW = std::max(1.0, out.paperPt.width() - marginsPt.left() - marginsPt.right());
+    const double availH = std::max(1.0, out.paperPt.height() - marginsPt.top() - marginsPt.bottom());
+    out.printablePt = QRectF(marginsPt.left(), marginsPt.top(), availW, availH);
+
+    const double pageW = pageBoundsPt.width();
+    const double pageH = pageBoundsPt.height();
+    if (pageW <= 0 || pageH <= 0) return out;
+
+    const bool turn = (orientation == OrientationMode::Auto) && pageW != pageH &&
+                      ((pageW > pageH) != (availW > availH));
+    out.rotation = turn ? 90 : 0;
+    const double shownW = turn ? pageH : pageW;
+    const double shownH = turn ? pageW : pageH;
+
+    out.scale = (scaleMode == ScaleMode::ActualSize) ? 1.0 : std::min(availW / shownW, availH / shownH);
+    const double destW = shownW * out.scale;
+    const double destH = shownH * out.scale;
+    out.destPt = QRectF(out.printablePt.left() + (availW - destW) / 2.0,
+                        out.printablePt.top() + (availH - destH) / 2.0, destW, destH);
+    return out;
 }
 
 QVector<int> collectPages(const QPrinter& printer, int pageCount, int currentPage)
@@ -91,7 +268,7 @@ QVector<int> collectPages(const QPrinter& printer, int pageCount, int currentPag
     return expanded;
 }
 
-bool printPages(Document* doc, QPrinter& printer, const QVector<int>& pages,
+bool printPages(Document* doc, QPrinter& printer, const QVector<int>& pages, const PrintOptions& options,
                 const std::function<bool(int done, int total)>& onProgress, QString* error, double maxRenderDpi)
 {
     if (error) error->clear();
@@ -118,6 +295,7 @@ bool printPages(Document* doc, QPrinter& printer, const QVector<int>& pages,
     const int total = int(pages.size());
     const int dpi = std::max(1, printer.resolution());
     const double dpiCap = maxRenderDpi > 0.0 ? maxRenderDpi : kMaxRenderDpi;
+    const QPageLayout::Orientation paperOrient = printer.pageLayout().orientation();
 
     for (int i = 0; i < total; ++i) {
         if (onProgress && !onProgress(i, total)) {
@@ -137,18 +315,14 @@ bool printPages(Document* doc, QPrinter& printer, const QVector<int>& pages,
         const double pageH = bounds.height();
         if (pageW <= 0 || pageH <= 0 || area.width() <= 0 || area.height() <= 0) continue;
 
-        const double paperPtW = area.width() * kPointsPerInch / dpi;
-        const double paperPtH = area.height() * kPointsPerInch / dpi;
-        const bool turn = pageW != pageH && (pageW > pageH) != (paperPtW > paperPtH);
-        const double shownW = turn ? pageH : pageW;
-        const double shownH = turn ? pageW : pageH;
-        const double fit = std::min(paperPtW / shownW, paperPtH / shownH);
+        const QSizeF areaPt(area.width() * kPointsPerInch / dpi, area.height() * kPointsPerInch / dpi);
+        const PagePlacement place =
+            computePageLayout(bounds, areaPt, QMarginsF(0, 0, 0, 0), options.orientation, options.scale, paperOrient);
 
         const double renderDpi = std::min(dpiCap, double(dpi));
-        const double scale = fit * renderDpi / kPointsPerInch;
-        const int rotation = turn ? 90 : 0;
+        const double scale = place.scale * renderDpi / kPointsPerInch;
 
-        const QImage img = RenderQueue::render(doc, page, bounds, scale, rotation, false, {});
+        QImage img = RenderQueue::render(doc, page, bounds, scale, place.rotation, false, {});
         if (img.isNull()) {
             abortJob();
             if (error) {
@@ -157,11 +331,15 @@ bool printPages(Document* doc, QPrinter& printer, const QVector<int>& pages,
             }
             return false;
         }
+        if (options.grayscale) img = img.convertToFormat(QImage::Format_Grayscale8);
 
-        const double destW = shownW * fit * dpi / kPointsPerInch;
-        const double destH = shownH * fit * dpi / kPointsPerInch;
-        const QRectF dest((area.width() - destW) / 2.0, (area.height() - destH) / 2.0, destW, destH);
+        const double pxPerPt = double(dpi) / kPointsPerInch;
+        const QRectF dest(place.destPt.left() * pxPerPt, place.destPt.top() * pxPerPt, place.destPt.width() * pxPerPt,
+                          place.destPt.height() * pxPerPt);
+        painter.save();
+        painter.setClipRect(area);
         painter.drawImage(dest, img);
+        painter.restore();
     }
 
     if (onProgress && !onProgress(total, total)) {
@@ -176,14 +354,38 @@ bool printPages(Document* doc, QPrinter& printer, const QVector<int>& pages,
     return true;
 }
 
-Result printWithDialog(const std::shared_ptr<Document>& doc, QPrinter& printer, int currentPage, const QString& title,
-                       QWidget* parent, QString* error)
+bool printPages(Document* doc, QPrinter& printer, const QVector<int>& pages,
+                const std::function<bool(int done, int total)>& onProgress, QString* error, double maxRenderDpi)
+{
+    return printPages(doc, printer, pages, PrintOptions{}, onProgress, error, maxRenderDpi);
+}
+
+Result printWithDialog(const std::shared_ptr<Document>& doc, int currentPage, const QString& title, QWidget* parent,
+                       QString* error)
 {
     if (error) error->clear();
     if (!doc || doc->pageCount() <= 0) {
         if (error) *error = QCoreApplication::translate("DocumentPrinter", "The document has no pages.");
         return Result::Failed;
     }
+
+    PrintDialog dlg(doc, currentPage, title, parent);
+    dlg.exec();
+    if (error) *error = dlg.errorString();
+    return dlg.printResult();
+}
+
+Result printWithSystemDialog(const std::shared_ptr<Document>& doc, int currentPage, const QString& title,
+                             QWidget* parent, QString* error)
+{
+    if (error) error->clear();
+    if (!doc || doc->pageCount() <= 0) {
+        if (error) *error = QCoreApplication::translate("DocumentPrinter", "The document has no pages.");
+        return Result::Failed;
+    }
+
+    QPrinter printer(QPrinter::HighResolution);
+    configurePrinter(printer, *doc, title);
 
     QPrintDialog dlg(&printer, parent);
     dlg.setWindowTitle(QCoreApplication::translate("DocumentPrinter", "Print"));
@@ -204,7 +406,7 @@ Result printWithDialog(const std::shared_ptr<Document>& doc, QPrinter& printer, 
 
     QString err;
     const bool ok = printPages(
-        doc.get(), printer, pages,
+        doc.get(), printer, pages, PrintOptions{},
         [&](int done, int total) {
             progress.setMaximum(total);
             progress.setValue(done);
@@ -217,35 +419,6 @@ Result printWithDialog(const std::shared_ptr<Document>& doc, QPrinter& printer, 
     if (progress.wasCanceled() && err.isEmpty()) return Result::Cancelled;
     if (error) *error = err;
     return Result::Failed;
-}
-
-Result printWithDialog(const std::shared_ptr<Document>& doc, int currentPage, const QString& title, QWidget* parent,
-                       QString* error)
-{
-    if (error) error->clear();
-    if (!doc || doc->pageCount() <= 0) {
-        if (error) *error = QCoreApplication::translate("DocumentPrinter", "The document has no pages.");
-        return Result::Failed;
-    }
-
-    QPrinter printer(QPrinter::HighResolution);
-    configurePrinter(printer, *doc, title);
-    return printWithDialog(doc, printer, currentPage, title, parent, error);
-}
-
-Result printPreview(const std::shared_ptr<Document>& doc, int currentPage, const QString& title, QWidget* parent,
-                    QString* error)
-{
-    if (error) error->clear();
-    if (!doc || doc->pageCount() <= 0) {
-        if (error) *error = QCoreApplication::translate("DocumentPrinter", "The document has no pages.");
-        return Result::Failed;
-    }
-
-    PrintPreviewDialog dlg(doc, currentPage, title, parent);
-    dlg.exec();
-    if (error) *error = dlg.errorString();
-    return dlg.printResult();
 }
 
 } // namespace DocumentPrinter

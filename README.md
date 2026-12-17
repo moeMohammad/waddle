@@ -19,7 +19,7 @@ The apps share no code, only the feature set, shortcuts and annotation format ([
 - **Text.** Select, copy, and search with highlighted results, optionally matching case or whole words.
 - **Annotations.** Highlight, underline, strike-out, sticky notes, text boxes, freehand pen with stylus pressure, and an eraser, with undo/redo. Change the colour, line width or font size of existing ones from their context menu. A sidebar lists them all and exports them to Markdown. They are saved as standard PDF annotations, so other readers show them too.
 - **Presentation mode** on a monitor you choose, with clicker support and black/white screen.
-- **Printing** via the native print dialog and a print preview dialog (`Ctrl+Shift+P`), with annotations and automatic page fitting/rotation.
+- **Printing** with live print preview right in the print dialog (`Ctrl+P`), Save as PDF, custom page ranges, margins, scaling, grayscale, annotations, and background printer discovery so opening Print never stalls.
 - Also opens EPUB, XPS, CBZ and FB2 files, read-only.
 
 ## Install (per user, no root)
@@ -67,7 +67,7 @@ To build the `.rpm` (and the `.deb`, if an `ubuntu-build` distrobox exists), run
 | Action | Shortcut |
 |---|---|
 | Open / Save / Save as | `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` |
-| Print / Print preview | `Ctrl+P` / `Ctrl+Shift+P` |
+| Print | `Ctrl+P` |
 | Close tab / Reopen closed tab | `Ctrl+W` / `Ctrl+Shift+T` |
 | Next / previous tab, jump to tab | `Ctrl+Tab` / `Ctrl+Shift+Tab`, `Alt+1..9` |
 | Find / next / previous | `Ctrl+F` / `F3` / `Shift+F3` |
