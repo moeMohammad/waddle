@@ -1,0 +1,282 @@
+using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Printing;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
+using Waddle.Engine;
+using Windows.Foundation;
+using Windows.Graphics.DirectX;
+using Windows.Graphics.Printing;
+using WinRT.Interop;
+
+namespace Waddle;
+
+/// <summary>
+/// Prints a document through the Windows print dialog with live print preview, using Win2D's
+/// <see cref="CanvasPrintDocument"/> and <see cref="PrintManagerInterop"/>.
+/// </summary>
+internal sealed class DocumentPrinter : IDisposable
+{
+    private readonly Window _window;
+    private readonly DispatcherQueue _dispatcher;
+    private readonly Action<string> _showMessage;
+    private readonly Func<string, string, Task> _showError;
+    private PrintManager? _printManager;
+    private PrintSession? _active;
+    private bool _disposed;
+
+    public DocumentPrinter(Window window, Action<string> showMessage, Func<string, string, Task> showError)
+    {
+        _window = window;
+        _dispatcher = window.DispatcherQueue;
+        _showMessage = showMessage;
+        _showError = showError;
+    }
+
+    public static bool IsSupported => PrintManager.IsSupported();
+
+    public async Task PrintAsync(PdfDocument document, PageBounds[] pages, int currentPage, string title)
+    {
+        if (_disposed || pages.Length == 0) return;
+        if (_active != null) return;   // a print dialog or print job is already in progress
+
+        var hwnd = WindowNative.GetWindowHandle(_window);
+        if (hwnd == IntPtr.Zero) return;
+
+        EnsureRegistered(hwnd);
+
+        var session = new PrintSession(document, pages, Math.Clamp(currentPage, 0, pages.Length - 1), title,
+                                       () => _dispatcher.TryEnqueue(() => _showMessage($"Printing {title}…")));
+        _active = session;
+        try {
+            var shown = await PrintManagerInterop.ShowPrintUIForWindowAsync(hwnd);
+            if (!shown && ReferenceEquals(_active, session)) ClearSession(session);
+        } catch (Exception error) {
+            if (ReferenceEquals(_active, session)) ClearSession(session);
+            await _showError("Printing failed", error.Message);
+        }
+    }
+
+    private void EnsureRegistered(IntPtr hwnd)
+    {
+        if (_printManager != null) return;
+        _printManager = PrintManagerInterop.GetForWindow(hwnd);
+        _printManager.PrintTaskRequested += OnPrintTaskRequested;
+    }
+
+    private void OnPrintTaskRequested(PrintManager sender, PrintTaskRequestedEventArgs args)
+    {
+        var session = _active;
+        if (session == null) return;
+
+        var printTask = args.Request.CreatePrintTask(session.Title, sourceArgs => {
+            sourceArgs.SetSource(session.PrintDocument);
+        });
+
+        ConfigureOptions(printTask.Options, session.Pages);
+
+        printTask.Completed += (task, completedArgs) => {
+            _dispatcher.TryEnqueue(() => _ = OnCompletedAsync(session, completedArgs.Completion));
+        };
+    }
+
+    private static void ConfigureOptions(PrintTaskOptions options, PageBounds[] pages)
+    {
+        if (!options.DisplayedOptions.Contains(StandardPrintTaskOptions.CustomPageRanges))
+            options.DisplayedOptions.Add(StandardPrintTaskOptions.CustomPageRanges);
+
+        options.PageRangeOptions.AllowAllPages = true;
+        options.PageRangeOptions.AllowCurrentPage = true;
+        options.PageRangeOptions.AllowCustomSetOfPages = true;
+
+        try {
+            if (pages.Length > 0 && pages[0].Width > pages[0].Height)
+                options.Orientation = PrintOrientation.Landscape;
+        } catch {
+            // Some virtual printers reject explicit orientation defaults.
+        }
+    }
+
+    private async Task OnCompletedAsync(PrintSession session, PrintTaskCompletion completion)
+    {
+        ClearSession(session);
+        if (_disposed) return;
+
+        switch (completion) {
+        case PrintTaskCompletion.Submitted:
+            _showMessage($"Sent {session.Title} to the printer");
+            break;
+        case PrintTaskCompletion.Failed:
+            await _showError("Printing failed", session.Error ?? "The document could not be printed.");
+            break;
+        }
+    }
+
+    private void ClearSession(PrintSession session)
+    {
+        if (ReferenceEquals(_active, session)) _active = null;
+        session.Dispose();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        if (_printManager != null) {
+            _printManager.PrintTaskRequested -= OnPrintTaskRequested;
+            _printManager = null;
+        }
+        _active?.Dispose();
+        _active = null;
+    }
+
+    private sealed class PrintSession : IDisposable
+    {
+        private readonly PdfDocument _document;
+        private readonly int _initialPage;
+        private readonly Action _onPrintingStarted;
+        private bool _firstOptions = true;
+        private bool _disposed;
+
+        public PrintSession(PdfDocument document, PageBounds[] pages, int initialPage, string title, Action onPrintingStarted)
+        {
+            _document = document;
+            Pages = pages;
+            _initialPage = initialPage;
+            Title = title;
+            _onPrintingStarted = onPrintingStarted;
+
+            PrintDocument = new CanvasPrintDocument();
+            PrintDocument.PrintTaskOptionsChanged += OnPrintTaskOptionsChanged;
+            PrintDocument.Preview += OnPreview;
+            PrintDocument.Print += OnPrint;
+        }
+
+        public PageBounds[] Pages { get; }
+        public string Title { get; }
+        public CanvasPrintDocument PrintDocument { get; }
+        public string? Error { get; private set; }
+
+        private void OnPrintTaskOptionsChanged(CanvasPrintDocument sender, CanvasPrintTaskOptionsChangedEventArgs args)
+        {
+            if (_disposed) return;
+            sender.SetPageCount((uint)Pages.Length);
+
+            var page = _firstOptions ? (uint)(_initialPage + 1) : args.CurrentPreviewPageNumber;
+            _firstOptions = false;
+            args.NewPreviewPageNumber = Math.Clamp(page, 1u, (uint)Pages.Length);
+        }
+
+        private async void OnPreview(CanvasPrintDocument sender, CanvasPreviewEventArgs args)
+        {
+            var deferral = args.GetDeferral();
+            try {
+                if (_disposed) return;
+                var pageIndex = (int)args.PageNumber - 1;
+                if (pageIndex < 0 || pageIndex >= Pages.Length) return;
+
+                var desc = args.PrintTaskOptions.GetPageDescription(args.PageNumber);
+                var placement = Fit(pageIndex, desc, PrintLayout.MaxPreviewDpi);
+                if (placement.IsEmpty) return;
+
+                var image = await RenderAsync(pageIndex, placement);
+                if (image == null || _disposed) return;
+
+                DrawPage(args.DrawingSession, image, placement);
+            } catch (Exception error) when (error is ObjectDisposedException or EngineException) {
+                Error ??= error.Message;
+            } finally {
+                Complete(deferral);
+            }
+        }
+
+        private async void OnPrint(CanvasPrintDocument sender, CanvasPrintEventArgs args)
+        {
+            var deferral = args.GetDeferral();
+            try {
+                if (_disposed) return;
+                _onPrintingStarted();
+                var options = args.PrintTaskOptions;
+                var ranges = options.CustomPageRanges
+                    .Select(range => (range.FirstPageNumber, range.LastPageNumber))
+                    .ToArray();
+                var pageIndices = PrintLayout.ResolvePages(Pages.Length, ranges);
+                if (pageIndices.Length == 0) return;
+
+                var firstDesc = options.GetPageDescription(1);
+                var printerDpi = Math.Max(firstDesc.DpiX, firstDesc.DpiY);
+                args.Dpi = (float)(printerDpi > 0 ? Math.Min(PrintLayout.MaxPrintDpi, printerDpi) : PrintLayout.MaxPrintDpi);
+
+                for (var i = 0; i < pageIndices.Length; ++i) {
+                    if (_disposed) return;
+                    var pageIndex = pageIndices[i];
+                    var desc = options.GetPageDescription((uint)(i + 1));
+                    var placement = Fit(pageIndex, desc, PrintLayout.MaxPrintDpi);
+                    if (placement.IsEmpty) continue;
+
+                    var image = await RenderAsync(pageIndex, placement);
+                    if (image == null || _disposed) return;
+
+                    using var drawingSession = args.CreateDrawingSession();
+                    DrawPage(drawingSession, image, placement);
+                }
+            } catch (ObjectDisposedException) {
+                // The tab closed while it printed.
+            } catch (EngineException error) {
+                Error = error.Message;
+            } finally {
+                Complete(deferral);
+            }
+        }
+
+        private static void Complete(CanvasPrintDeferral deferral)
+        {
+            try {
+                deferral.Complete();
+            } catch (ObjectDisposedException) {
+                // The print document was disposed while a render was in flight.
+            }
+        }
+
+        private PrintPagePlacement Fit(int pageIndex, PrintPageDescription desc, double maxDpi)
+        {
+            var imageable = new ViewRect(desc.ImageableRect.X, desc.ImageableRect.Y,
+                                         desc.ImageableRect.Width, desc.ImageableRect.Height);
+            var paper = new Waddle.Engine.Size(desc.PageSize.Width, desc.PageSize.Height);
+            return PrintLayout.FitPage(Pages[pageIndex], imageable, paper, Math.Max(desc.DpiX, desc.DpiY), maxDpi);
+        }
+
+        private Task<RenderedImage?> RenderAsync(int pageIndex, PrintPagePlacement placement)
+        {
+            var request = new RenderRequest(_document.Uid, pageIndex, Pages[pageIndex],
+                                            placement.RenderScale, Rotation: 0, Dark: false);
+            return Task.Run<RenderedImage?>(() => {
+                try {
+                    return _document.Render(request);
+                } catch (ObjectDisposedException) {
+                    return null;
+                }
+            });
+        }
+
+        private static void DrawPage(CanvasDrawingSession session, RenderedImage image, PrintPagePlacement placement)
+        {
+            using var bitmap = CanvasBitmap.CreateFromBytes(
+                session, image.Pixels, image.Width, image.Height,
+                DirectXPixelFormat.B8G8R8A8UIntNormalized, placement.RenderDpi,
+                CanvasAlphaMode.Premultiplied);
+            var destination = new Rect(placement.Destination.X, placement.Destination.Y,
+                                       placement.Destination.Width, placement.Destination.Height);
+            session.DrawImage(bitmap, destination, bitmap.Bounds, 1, CanvasImageInterpolation.HighQualityCubic);
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            PrintDocument.PrintTaskOptionsChanged -= OnPrintTaskOptionsChanged;
+            PrintDocument.Preview -= OnPreview;
+            PrintDocument.Print -= OnPrint;
+            PrintDocument.Dispose();
+        }
+    }
+}

@@ -59,6 +59,7 @@ public sealed partial class MainWindow : Window
     private Button _colorButton = null!;
     private Button _presentButton = null!;
     private PresentationWindow? _presentation;
+    private readonly DocumentPrinter _printer;
     private bool _closeConfirmed;
 
     public MainWindow(string[] initialFiles)
@@ -70,6 +71,7 @@ public sealed partial class MainWindow : Window
         _messageTimer.Interval = s_messageTime;
         _messageTimer.IsRepeating = false;
         _messageTimer.Tick += (_, _) => MessageText.Text = "";
+        _printer = new DocumentPrinter(this, ShowMessage, (title, message) => Dialogs.Error(Root.XamlRoot, title, message));
         BuildMenus();
         BuildToolbar();
         AppWindow.Closing += OnClosing;
@@ -412,6 +414,11 @@ public sealed partial class MainWindow : Window
     {
         if (CurrentTab is not { } tab) return;
         tab.View.CommitTextBox();
+        if (DocumentPrinter.IsSupported) {
+            await _printer.PrintAsync(tab.View.Document, tab.Pages, tab.View.CurrentPage, tab.DisplayName);
+            return;
+        }
+        // Fallback for Windows editions without the modern print UI.
         var document = tab.View.Document;
         var pages = tab.Pages.Length;
         var name = tab.DisplayName;
@@ -649,6 +656,7 @@ public sealed partial class MainWindow : Window
 
     private void DisposeTabs()
     {
+        _printer.Dispose();
         _presentation?.Close();
         foreach (var tab in AllTabs.ToArray()) (tab.Content as DocumentTab)?.Dispose();
         Tabs.TabItems.Clear();

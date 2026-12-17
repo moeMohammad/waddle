@@ -63,7 +63,7 @@ windows/
     src/Document.*             wraps fz_document: open, render, text, links, annotations, undo, save
     src/FileOps.*              Win32 file work with UTF-8 paths: atomic replace, final path
     src/MuContext.*            per-thread fz_context, MU_TRY, MuError
-    src/Print.*                print dialog, printer output through GDI
+    src/Print.*                fallback GDI print dialog and headless printer output for tests
   engine/                      Waddle.Engine: everything that needs no window
     NativeMethods.cs           LibraryImport bindings, DocumentHandle (SafeHandle)
     Models.cs                  PageBounds, Quad, RgbColor, LinkInfo, AnnotationInfo and so on
@@ -79,7 +79,8 @@ windows/
     NavigationHistory.cs       back and forward
     InkSmoothing.cs            pen stroke smoothing and pressure
     SmoothScroller.cs          the easing behind smooth scrolling
-    PrintJob.cs                a printer and the pages to send it
+    PrintJob.cs                a GDI printer job (fallback and headless print tests)
+    PrintLayout.cs             page fitting and custom page-range expansion for printing
   app/                         Waddle.exe (WinUI 3)
     Program.cs                 Main: single-instance hand-over, --new-window
     App.xaml*                  startup, the settings object, the window list
@@ -92,6 +93,7 @@ windows/
     Sidebar.xaml*              thumbnails, outline, bookmarks, annotation list
     SearchBar.xaml*            the find bar
     PresentationWindow.cs      full-screen presentation
+    DocumentPrinter.cs         modern Windows print dialog with live print preview via Win2D
     Dialogs.cs                 every dialog; queues them, because WinUI can only show one
     BitmapCache.cs             GPU bitmaps shared by all tabs
     ToolMode.cs                the tools and their colours
@@ -143,7 +145,7 @@ The rules in `core/src/MuContext.h` are the same as on Linux: never `return` out
 - `PagesAhead` renders beyond the visible pages, so a glide reaches sharp pages.
 
 ### Printing
-`Print.cpp` uses `PrintDlgEx` and a GDI printer context, because WinUI 3 has no simple print path for unpackaged apps. Each page is rendered by MuPDF, capped at 300 DPI, and sent as a 24-bit image, fitted to the paper and turned if that fills it better. Annotations print, and dark pages don't.
+`DocumentPrinter.cs` uses `PrintManagerInterop` (`GetForWindow` and `ShowPrintUIForWindowAsync`) with Win2D's `CanvasPrintDocument`, which gives the native Windows print dialog with live print preview, orientation and custom page ranges in an unpackaged app. Each page is rendered by MuPDF on a worker thread (capped at 150 DPI for preview and 300 DPI for printing), fitted and centred upright inside the printer's printable area by `PrintLayout.FitPage`. Annotations print, and dark pages don't. `Print.cpp` (GDI via `PrintDlgEx`) stays as a fallback if `PrintManager.IsSupported()` is false, and for the headless `PrintingTests`.
 
 ### Coordinates and layout
 `PageLayout` positions pages in DIPs, with the same margins, gaps and zoom limits as Linux. `PageTransform` maps page space to the view and back, including rotation and the CropBox origin. Never hand-roll this maths, because the tests check the round trips.
@@ -191,7 +193,7 @@ Each of these has already cost time here:
   - UI Automation drives menus, buttons and dialogs without taking over the keyboard or mouse.
   - A **Debug** build with `WADDLE_TEST_PIPE` set accepts pointer input over a named pipe. See `TestDriver.cs`. It isn't in Release builds.
   - Capture **the app's window only**, with `PrintWindow` and the `PW_RENDERFULLCONTENT` flag. Never use `CopyFromScreen`: it captures whatever is on the user's screen.
-- **Tests must only print to `Microsoft Print to PDF`,** with an output path, so nothing reaches a real printer. To check the print dialog, open it and only ever close it. On Windows 11 it runs in its own process, as a window titled `Waddle - Print`, so looking for it inside Waddle finds nothing, and the main window stays blocked until it closes. Check the print queue is empty afterwards.
+- **Tests must only print to `Microsoft Print to PDF`,** with an output path, so nothing reaches a real printer. To check the print dialog, open it and only ever close it. On Windows 11 it runs in its own `ApplicationFrameWindow` titled `<file name> - Print` (hosted by `PrintDialog.exe`), so looking for it inside Waddle finds nothing. Check the print queue is empty afterwards.
 - **To test typing,** post `WM_KEYDOWN` and `WM_KEYUP` to the `InputSiteWindowClass` child window. Windows makes the character, so don't post `WM_CHAR` too. The driver's `ctrl` command holds Ctrl for that thread, and `state` reports the focus, tool, typed text and annotations.
 - The driver can also measure scrolling: `glide` starts one, and `frames` gives the longest frame. A display refresh is about 7 to 17 ms, so frames should stay near that.
 - Check these by hand when relevant, because the driver skips the real pointer events: a real mouse and keyboard, focus after a real click, Ctrl/Win+wheel zoom, touch and stylus pressure, drag and drop, the file pickers, opening from Explorer, presentation keys, and moving the window between monitors with different scales.
