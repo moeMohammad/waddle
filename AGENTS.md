@@ -39,6 +39,7 @@ Every push builds all three apps and runs their tests on GitHub Actions (`.githu
 - **Don't kill a running Waddle.** It may hold unsaved annotations. Tell the user to quit and reopen it.
 - **Never write to the user's documents or real settings.** Tests make their own PDFs and use test settings.
 - **Keep files compatible across apps.** A PDF annotated in one app must open correctly in the others, as defined in `docs/shared-spec.md`.
+- **Check a dependency's license before adding it,** and update `THIRD_PARTY_NOTICES.md` in the same change. See [docs/licensing.md](docs/licensing.md).
 - **Never delete `third_party/`.** It's gitignored, and rebuilding it costs minutes and needs network access.
 - **Don't commit or push unless the user asks.**
 

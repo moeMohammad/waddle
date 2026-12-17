@@ -4,6 +4,10 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+### Added
+
+- Every download includes Waddle's license, the licenses of the components it bundles, and links to the exact source code. Releases also carry MuPDF's source.
+
 ## [0.2.0] - 2026-12-17
 
 The first public release.

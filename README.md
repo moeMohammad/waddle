@@ -127,4 +127,4 @@ That adds Waddle to the Start menu and to "Open with" in Explorer. To make it th
 
 ## License
 
-Copyright © 2026 Mohammad Mohammad. Licensed under AGPL-3.0-or-later (see [LICENSE](LICENSE)), because MuPDF is AGPL. Waddle uses MuPDF © Artifex Software and Qt (LGPL-3.0).
+Copyright © 2026 Mohammad Mohammad. Licensed under AGPL-3.0-or-later (see [LICENSE](LICENSE)), because MuPDF is AGPL. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists the components each download bundles, and [docs/licensing.md](docs/licensing.md) explains the licensing. Waddle uses MuPDF © Artifex Software and Qt (LGPL-3.0).

@@ -215,4 +215,4 @@ Each of these has already cost time here:
 
 - **Polish:** a resizable sidebar, remembering the window size, hiding the cursor during presentations, and a way to cancel a print.
 
-**Before distributing it:** `waddle_core.dll` needs the Visual C++ runtime (`MSVCP140.dll`, `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll`). `package.ps1` copies it into the release zip and installer, but `install.ps1` doesn't, which works only because this PC already has it. Also check that the Windows App SDK's license terms fit with the AGPL before shipping binaries.
+**Before distributing it:** `waddle_core.dll` needs the Visual C++ runtime (`MSVCP140.dll`, `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll`). `package.ps1` copies it into the release zip and installer, but `install.ps1` doesn't, which works only because this PC already has it. Whether the bundled Windows App SDK and Win2D binaries fit the AGPL is still open: see [licensing.md](licensing.md). `package.ps1` copies their license files into `licenses\microsoft\`.

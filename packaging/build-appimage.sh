@@ -81,7 +81,31 @@ for dir in wayland-shell-integration wayland-decoration-client wayland-graphics-
 done
 (( ${#extra[@]} )) && linuxdeploy-x86_64.AppImage --appdir "$APPDIR" "${extra[@]}"
 
-# 4. Pack
+# 4. License files: Waddle, MuPDF and Qt, plus the package copyright file of every
+# other bundled library (Debian/Ubuntu /usr/share/doc/<pkg>/copyright, or Fedora's
+# /usr/share/licenses/<pkg>). Libraries from Qt's own binaries have no package; THIRD_PARTY_NOTICES covers them.
+NOTICES="$APPDIR/usr/share/doc/waddle"
+rm -rf "$NOTICES"
+./packaging/write-notices.sh "$NOTICES" linux "$VERSION" "$("$QMAKE" -query QT_VERSION)"
+mkdir -p "$NOTICES/licenses/system"
+for lib in "$APPDIR"/usr/lib/*.so*; do
+  name=$(basename "$lib")
+  src=$(ls {/usr/lib/x86_64-linux-gnu,/lib/x86_64-linux-gnu,/usr/lib64,/usr/lib}/"$name" 2>/dev/null | head -1 || true)
+  [[ -n "$src" ]] || continue
+  if command -v dpkg >/dev/null; then
+    pkg=$( (dpkg -S "$src" || dpkg -S "$(readlink -f "$src")") 2>/dev/null | head -1 | cut -d: -f1 || true)
+    [[ -n "$pkg" && -f "/usr/share/doc/$pkg/copyright" ]] && cp "/usr/share/doc/$pkg/copyright" "$NOTICES/licenses/system/$pkg.copyright"
+  elif command -v rpm >/dev/null; then
+    pkg=$(rpm -qf --qf '%{NAME}\n' "$src" 2>/dev/null | head -1 || true)
+    if [[ -n "$pkg" && -d "/usr/share/licenses/$pkg" ]]; then
+      mkdir -p "$NOTICES/licenses/system/$pkg"
+      cp -r "/usr/share/licenses/$pkg"/. "$NOTICES/licenses/system/$pkg/"
+    fi
+  fi
+done
+echo "Bundled licenses: $(find "$NOTICES/licenses/system" -mindepth 1 -maxdepth 1 | wc -l) system packages"
+
+# 5. Pack
 mkdir -p dist
 rm -f "$OUT"
 LDAI_OUTPUT="$OUT" linuxdeploy-x86_64.AppImage --appdir "$APPDIR" --output appimage

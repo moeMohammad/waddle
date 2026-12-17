@@ -93,7 +93,10 @@ GitHub Actions builds the downloads for all three apps and attaches them to a Gi
 | `Waddle-<version>-windows-x64.zip` | Windows 10/11 x64, portable folder | `windows/scripts/package.ps1` |
 | `Waddle-<version>-macos-arm64.dmg` | macOS 14+, Apple silicon | `macos/scripts/make-dmg.sh` with `WADDLE_ARCHS=arm64` |
 | `Waddle-<version>-x86_64.AppImage` | Linux x86_64, glibc 2.35+ | `packaging/build-appimage.sh` |
+| `mupdf-<version>-source.tar.gz` | MuPDF's source, which the AGPL requires next to the binaries | the workflow, from mupdf.com |
 | `SHA256SUMS` | checksums of the files above | the workflow |
+
+Every download includes `LICENSE.txt`, `THIRD_PARTY_NOTICES.md`, `SOURCE.txt` and the license texts of what it bundles. See [licensing.md](licensing.md).
 
 - **Linux** runs on `ubuntu-22.04`, the oldest supported runner, so the AppImage works on any distribution with glibc 2.35 or newer. Ubuntu's own Qt is too old, so `jurplel/install-qt-action` installs Qt 6.8 LTS. `build-appimage.sh` builds static MuPDF, installs Waddle into an AppDir, then uses `linuxdeploy` and `linuxdeploy-plugin-qt` to bundle Qt with both the Wayland and X11 platform plugins. It runs on Fedora too: without `QMAKE` it falls back to `qmake6` on `PATH` or the Qt sysroot. The linuxdeploy tools are cached in `third_party/appimage-tools`.
 - **Windows** runs on `windows-2025-vs2026`, the only GitHub image with the v145 C++ toolset. `package.ps1` runs `build.ps1`, copies the Visual C++ runtime DLLs next to `waddle_core.dll` (clean PCs don't have them), zips the folder, and builds the installer. The installer mirrors `install.ps1`: `%LOCALAPPDATA%\Programs\Waddle`, a Start menu entry and "Open with" entries, no admin rights, and never the default app.
@@ -104,5 +107,6 @@ MuPDF builds are cached per runner, so only the first run takes the extra minute
 ## Not done yet
 
 - **macOS notarization.** Without a Developer ID certificate ($99/year Apple Developer Program), macOS blocks the first launch until the user chooses *Open Anyway* in System Settings. The release notes say so. Adding it means storing the certificate and an App Store Connect API key as repository secrets, signing with `codesign --options runtime`, then running `xcrun notarytool submit --wait` and `xcrun stapler staple` on the `.dmg`.
-- **Windows code signing.** Unsigned installers get a SmartScreen warning until they build up reputation.
-- **Licensing check.** `docs/windows.md` asks for the Windows App SDK's license terms to be checked against the AGPL before shipping Windows binaries.
+- **Windows App SDK and Win2D licensing.** Whether the bundled Microsoft binaries fit the AGPL is unresolved. See [licensing.md](licensing.md).
+
+The Windows downloads are not code-signed, by choice, so SmartScreen warns on first run. The release notes tell users how to get past it.

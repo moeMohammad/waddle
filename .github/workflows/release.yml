@@ -111,7 +111,8 @@ jobs:
       - name: Install Inno Setup
         shell: pwsh
         run: |
-          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+          if (-not (Get-Command ISCC.exe -ErrorAction SilentlyContinue) -and
+              -not (Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe", "$env:ProgramFiles\Inno Setup *\ISCC.exe" -ErrorAction SilentlyContinue)) {
             choco install innosetup -y --no-progress
           }
 
@@ -170,6 +171,11 @@ jobs:
           path: dist
           merge-multiple: true
 
+      # AGPL: the source of everything linked into the binaries is offered from the same
+      # place. Waddle's own source is the tag; MuPDF's source tarball goes next to the files.
+      - name: Attach MuPDF source
+        run: curl -fL --retry 3 "https://mupdf.com/downloads/archive/mupdf-$MUPDF_VERSION-source.tar.gz" -o "dist/mupdf-$MUPDF_VERSION-source.tar.gz"
+
       - name: Checksums
         working-directory: dist
         run: sha256sum * | tee SHA256SUMS
@@ -200,6 +206,7 @@ jobs:
           The macOS app isn't notarized yet, so macOS blocks the first launch. Open Waddle once, then choose **Open Anyway** in *System Settings → Privacy & Security*. Or run \`xattr -dr com.apple.quarantine /Applications/Waddle.app\`.
           Windows SmartScreen may warn about an unrecognised app: choose **More info → Run anyway**.
 
+          Source code: this tag, plus \`mupdf-$MUPDF_VERSION-source.tar.gz\` for MuPDF. Licenses of bundled components: [THIRD_PARTY_NOTICES.md](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/THIRD_PARTY_NOTICES.md).
           \`SHA256SUMS\` lists the checksums. All changes: [CHANGELOG.md](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/CHANGELOG.md).
           EOF
           gh release create "$GITHUB_REF_NAME" dist/* \
