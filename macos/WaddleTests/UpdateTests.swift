@@ -316,7 +316,8 @@ final class UpdateTests: XCTestCase {
 
         defaults.removeObject(forKey: "penWidth")
         XCTAssertEqual(SettingsMigration.migrate(from: plist, into: defaults, domain: suite), [], "runs only once")
-        XCTAssertNil(defaults.object(forKey: "penWidth"))
+        // object(forKey:) would also see the app's registered defaults, so check what's stored.
+        XCTAssertNil(defaults.persistentDomain(forName: suite)?["penWidth"])
     }
 
     @MainActor func testContainerPreferencesPath() {
