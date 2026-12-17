@@ -107,6 +107,5 @@ MuPDF builds are cached per runner, so only the first run takes the extra minute
 ## Not done yet
 
 - **macOS notarization.** Without a Developer ID certificate ($99/year Apple Developer Program), macOS blocks the first launch until the user chooses *Open Anyway* in System Settings. The release notes say so. Adding it means storing the certificate and an App Store Connect API key as repository secrets, signing with `codesign --options runtime`, then running `xcrun notarytool submit --wait` and `xcrun stapler staple` on the `.dmg`.
-- **Windows App SDK and Win2D licensing.** Whether the bundled Microsoft binaries fit the AGPL is unresolved. See [licensing.md](licensing.md).
 
 The Windows downloads are not code-signed, by choice, so SmartScreen warns on first run. The release notes tell users how to get past it.
