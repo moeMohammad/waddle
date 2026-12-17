@@ -92,7 +92,15 @@ jobs:
         run: brew install xcodegen
 
       - name: Test
-        run: macos/scripts/test.sh
+        run: macos/scripts/test.sh -resultBundlePath "$RUNNER_TEMP/Tests.xcresult"
+
+      # xcodebuild -quiet names failing tests but not why, so print the failure messages.
+      - name: Show test failures
+        if: failure()
+        run: |
+          sw_vers
+          xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/Tests.xcresult" --compact \
+            | python3 -c 'import json,sys; [print(f["testIdentifierString"], "\n   ", f["failureText"]) for f in json.load(sys.stdin).get("testFailures", [])]'
 
       - name: Build app
         run: macos/scripts/build.sh

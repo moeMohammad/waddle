@@ -59,6 +59,12 @@ enum TestPDF {
         return PDFDocument(data: Data(out.utf8))!
     }
 
+    /// Every "/DA …" entry in a saved file, for assertion messages.
+    static func defaultAppearances(in raw: String) -> String {
+        let found = raw.components(separatedBy: "/DA").dropFirst().map { String($0.prefix(40)) }
+        return found.isEmpty ? "no /DA in the file (compressed object streams?)" : found.map { "/DA\($0)" }.joined(separator: " | ")
+    }
+
     static func tempURL(_ name: String = UUID().uuidString) -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent(name + ".pdf")
     }

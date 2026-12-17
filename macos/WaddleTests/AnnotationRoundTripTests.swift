@@ -97,8 +97,8 @@ final class AnnotationRoundTripTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: url) }
         XCTAssertTrue(loaded.write(to: url))
         let raw = String(decoding: try Data(contentsOf: url), as: UTF8.self)
-        XCTAssertTrue(raw.contains("/DA ("), "DA must be a string")
-        XCTAssertFalse(raw.contains("/DA /"), "DA must not be a name")
+        XCTAssertTrue(raw.contains("/DA ("), "DA must be a string. Found: \(TestPDF.defaultAppearances(in: raw))")
+        XCTAssertFalse(raw.contains("/DA /"), "DA must not be a name. Found: \(TestPDF.defaultAppearances(in: raw))")
         let back = try XCTUnwrap(PDFDocument(url: url)?.page(at: 0)?.annotations.first)
         XCTAssertEqual(back.font?.fontName, "Helvetica")
         XCTAssertEqual(back.fontColor?.usingColorSpace(.sRGB)?.blueComponent ?? 0, 1, accuracy: 0.01)
