@@ -32,7 +32,7 @@ If the user asks for work on a platform you can't build here, still write its co
 
 ## CI and releases
 
-Every push builds all three apps and runs their tests on GitHub Actions (`.github/workflows/ci.yml`). Pushing a `vX.Y.Z` tag builds the downloads and drafts a GitHub release. All apps share one version, set with `packaging/set-version.sh`. See [docs/releasing.md](docs/releasing.md).
+Every push builds all three apps and runs their tests on GitHub Actions (`.github/workflows/ci.yml`). All apps share one version, bumped only when cutting a release. **[docs/releasing.md](docs/releasing.md) is the reference for the current version, when to bump which number, the changelog and the release steps.** Read it before touching versions or releasing, and only release when the user asks.
 
 ## Rules for every platform
 
@@ -45,5 +45,6 @@ Every push builds all three apps and runs their tests on GitHub Actions (`.githu
 ## Keeping these docs current
 
 - Keep this file short: it's loaded in every session. Platform detail goes in the platform doc.
-- **Update every Markdown file a change affects, in the same change** (`AGENTS.md`, `README.md`, `docs/*.md`), so the docs never describe an old state. That includes machine facts such as OS and toolchain versions, paths and scripts. A change is not done while a doc is out of date.
+- **Update every Markdown file a change affects, in the same change** (`AGENTS.md`, `README.md`, `CHANGELOG.md`, `docs/*.md`), so the docs never describe an old state. That includes machine facts such as OS and toolchain versions, paths and scripts. A change is not done while a doc is out of date.
+- **Every user-visible change gets an entry under `## [Unreleased]` in `CHANGELOG.md`.** Don't bump the version per change.
 - `docs/linux.md`, `docs/macos.md` and `docs/windows.md` describe the code as it is now. `waddle-implementation-guide.md` and `waddle-macos-implementation-guide.md` are the original design specs, so read them for background and don't treat them as current.

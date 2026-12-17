@@ -1,5 +1,5 @@
 # Builds all three apps and runs their tests on every push and pull request.
-# Releases are separate: see release.yml and docs/releasing.md.
+# release.yml also calls it, so a release is only built after these pass.
 name: CI
 
 on:
@@ -9,6 +9,7 @@ on:
   pull_request:
     paths-ignore: ['**.md', 'LICENSE']
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read

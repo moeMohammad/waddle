@@ -153,5 +153,5 @@ PDF page space is in points with the origin at the **bottom left** of the page. 
 
 1. `macos/scripts/build.sh` succeeds and `macos/scripts/test.sh` passes.
 2. `macos/scripts/install.sh` succeeded.
-3. If the change affects released builds, bump the version with `packaging/set-version.sh X.Y.Z` (it needs GNU sed, so run it on Linux). It sets `MARKETING_VERSION`, bumps `CURRENT_PROJECT_VERSION` in `macos/project.yml`, and keeps the other apps on the same version ([releasing.md](releasing.md)).
+3. If users will notice the change, add an entry under [Unreleased] in `CHANGELOG.md`. Don't bump the version: that happens only at release time ([releasing.md](releasing.md)).
 4. Tell the user to quit and reopen Waddle if `pgrep -x Waddle` shows a copy from before the install.

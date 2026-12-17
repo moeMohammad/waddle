@@ -1,7 +1,8 @@
 # Builds the downloads for all three apps and attaches them to a GitHub release.
 #
-#   Push a tag vX.Y.Z  -> builds, then creates a DRAFT release with every file and
-#                         SHA256SUMS. Check it, then press Publish on GitHub.
+#   Push a tag vX.Y.Z  -> runs the CI tests (ci.yml), builds, then creates a DRAFT release
+#                         with every file and SHA256SUMS, using the version's section of
+#                         CHANGELOG.md as notes. Check it, then press Publish on GitHub.
 #   Run it by hand     -> (Actions tab -> Release -> Run workflow) builds only. The files
 #                         appear as artifacts on the run, with no release made.
 #
@@ -40,9 +41,15 @@ jobs:
           fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
+  # The same build and test jobs as on every push. Nothing is packaged unless they pass.
+  tests:
+    name: Tests
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
   linux:
     name: Linux AppImage (x86_64)
-    needs: version
+    needs: [version, tests]
     # The oldest supported Ubuntu, so the AppImage runs on glibc 2.35 and newer.
     runs-on: ubuntu-22.04
     steps:
@@ -85,7 +92,7 @@ jobs:
 
   windows:
     name: Windows (x64)
-    needs: version
+    needs: [version, tests]
     # The only image with Visual Studio 2026 (toolset v145), which windows/ requires.
     runs-on: windows-2025-vs2026
     steps:
@@ -122,7 +129,7 @@ jobs:
 
   macos:
     name: macOS (Apple silicon)
-    needs: version
+    needs: [version, tests]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -153,6 +160,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
+
       - uses: actions/download-artifact@v8
         with:
           path: dist
@@ -167,7 +179,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          cat > notes.md <<EOF
+          # This version's section of CHANGELOG.md, from its heading to the next one.
+          awk -v v="$VERSION" 'index($0, "## [" v "]") == 1 { on = 1; next } on && /^## \[/ { exit } on' \
+            CHANGELOG.md > changes.md
+          if ! grep -q '[^[:space:]]' changes.md; then
+            echo "::error::CHANGELOG.md has no '## [$VERSION]' section. See docs/releasing.md."
+            exit 1
+          fi
+          cat changes.md > notes.md
+          cat >> notes.md <<EOF
+
           ## Downloads
 
           | Platform | File |
@@ -179,10 +200,10 @@ jobs:
           The macOS app isn't notarized yet, so macOS blocks the first launch. Open Waddle once, then choose **Open Anyway** in *System Settings → Privacy & Security*. Or run \`xattr -dr com.apple.quarantine /Applications/Waddle.app\`.
           Windows SmartScreen may warn about an unrecognised app: choose **More info → Run anyway**.
 
+          \`SHA256SUMS\` lists the checksums. All changes: [CHANGELOG.md](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/CHANGELOG.md).
           EOF
           gh release create "$GITHUB_REF_NAME" dist/* \
             --repo "$GITHUB_REPOSITORY" \
             --draft \
             --title "Waddle $VERSION" \
-            --notes-file notes.md \
-            --generate-notes
+            --notes-file notes.md

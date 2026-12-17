@@ -20,6 +20,8 @@ Get the latest build from [Releases](https://github.com/moeMohammad/waddle/relea
 - **macOS 14+ (Apple silicon):** `Waddle-<version>-macos-arm64.dmg`. The app isn't notarized, so the first time, open it, then choose **Open Anyway** in *System Settings → Privacy & Security*.
 - **Linux (x86_64):** `Waddle-<version>-x86_64.AppImage`. Make it executable (`chmod +x`) and run it.
 
+What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+
 To build from source instead, see below. Maintainers: [docs/releasing.md](docs/releasing.md).
 
 ## Features (Linux)

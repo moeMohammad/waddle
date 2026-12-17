@@ -186,6 +186,6 @@ Rename **before** closing the document: if the rename fails, the open document i
 2. `./packaging/install-local.sh` succeeded.
 3. If you added files to `data/` or changed the `.desktop`/metainfo, run `desktop-file-validate build-release/io.github.moeMohammad.Waddle.desktop` and `appstreamcli validate --no-net data/io.github.moeMohammad.Waddle.metainfo.xml`.
 4. If you changed the icon, rerun `./packaging/make-icons.sh` before building (the PNGs are embedded in the binary).
-5. If the change affects released packages, bump the version with `./packaging/set-version.sh X.Y.Z`. It sets `project(waddle VERSION …)`, adds a `<release>` to the metainfo, and keeps the other apps on the same version ([releasing.md](releasing.md)).
+5. If users will notice the change, add an entry under [Unreleased] in `CHANGELOG.md`. Don't bump the version: that happens only at release time ([releasing.md](releasing.md)).
 6. Tell the user to restart Waddle if `pgrep -a waddle` shows an instance from before the install.
 7. Don't commit or push unless the user asks.

@@ -207,7 +207,7 @@ Each of these has already cost time here:
 1. `windows\scripts\test.ps1` passes, with no new warnings. C# warnings are errors. The two link-time warnings from MuPDF's own code (`C4702`, `C4723`) are known.
 2. `windows\scripts\install.ps1` succeeded.
 3. A UI change was checked in the running app, against a throwaway file.
-4. If the change affects released builds, bump the version with `packaging/set-version.sh X.Y.Z` (on Linux or WSL). It sets `Version` in `Directory.Build.props` and keeps the other apps on the same version ([releasing.md](releasing.md)).
+4. If users will notice the change, add an entry under [Unreleased] in `CHANGELOG.md`. Don't bump the version: that happens only at release time ([releasing.md](releasing.md)).
 
 ---
 
