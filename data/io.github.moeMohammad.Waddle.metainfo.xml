@@ -17,12 +17,6 @@
   </description>
   <launchable type="desktop-id">io.github.moeMohammad.Waddle.desktop</launchable>
   <url type="homepage">https://github.com/moeMohammad/waddle</url>
-  <screenshots>
-    <screenshot type="default">
-      <image>https://raw.githubusercontent.com/moeMohammad/waddle/main/data/screenshots/main.png</image>
-      <caption>Reading with tabs and highlights</caption>
-    </screenshot>
-  </screenshots>
   <content_rating type="oars-1.1"/>
   <provides>
     <mediatype>application/pdf</mediatype>

@@ -1,6 +1,16 @@
 # Waddle
 
-A Wayland-native PDF reader for Linux, built with C++20, Qt 6 and MuPDF.
+A fast PDF reader with tabs and annotations, built as a separate native app for each desktop:
+
+| Platform | Stack | Code |
+|---|---|---|
+| Linux (Wayland-native) | C++20, Qt 6, MuPDF | repository root |
+| macOS | Swift, AppKit, PDFKit | [`macos/`](macos/) |
+| Windows | C#, WinUI 3, C++ core around MuPDF | [`windows/`](windows/) |
+
+The apps share no code, only the feature set, shortcuts and annotation format ([docs/shared-spec.md](docs/shared-spec.md)), so a PDF annotated in one opens correctly in the others. The rest of this page covers the Linux app first. See [macOS](#macos) and [Windows](#windows) below for those.
+
+## Features (Linux)
 
 - **Tabs.** Opening a file from the file manager adds a tab to the running window.
 - **Sharp on every monitor**, including fractional scaling. Pages re-render when the window moves to another screen.
@@ -103,4 +113,4 @@ That adds Waddle to the Start menu and to "Open with" in Explorer. To make it th
 
 ## License
 
-AGPL-3.0-or-later, because MuPDF is AGPL. Waddle uses MuPDF © Artifex Software and Qt (LGPL-3.0).
+Copyright © 2026 Mohammad Mohammad. Licensed under AGPL-3.0-or-later (see [LICENSE](LICENSE)), because MuPDF is AGPL. Waddle uses MuPDF © Artifex Software and Qt (LGPL-3.0).

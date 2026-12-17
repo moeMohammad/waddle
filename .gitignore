@@ -2,3 +2,9 @@
 /dist/
 /third_party/
 *.waddle-tmp
+
+# Editor, OS and local agent files
+.DS_Store
+.vscode/
+.idea/
+.claude/settings.local.json
