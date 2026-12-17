@@ -5,6 +5,7 @@
 #include "mupdf/Document.h"
 #include "mupdf/MuContext.h"
 #include "print/DocumentPrinter.h"
+#include "print/PrintPreviewDialog.h"
 #include "render/PageCache.h"
 #include "render/RenderQueue.h"
 #include "tools/AnnotationController.h"
@@ -20,6 +21,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPdfWriter>
+#include <QPrintPreviewWidget>
 #include <QPrinter>
 #include <QSignalSpy>
 #include <QTabWidget>
@@ -65,6 +67,7 @@ private slots:
     void tryLinksDoesNotBlock();
     void wheelZoomWithCtrlAndSuper();
     void printDocument();
+    void printPreview();
     void mainWindowScreenshot();
 
 private:
@@ -926,6 +929,93 @@ void WaddleTests::printDocument()
         QVERIFY(!ok);
         QVERIFY(err.isEmpty());
     }
+}
+
+void WaddleTests::printPreview()
+{
+    // Preview DPI stays crisp for normal documents and scales down for very large ones.
+    QCOMPARE(DocumentPrinter::previewRenderDpi(1), 150.0);
+    QCOMPARE(DocumentPrinter::previewRenderDpi(25), 150.0);
+    QVERIFY(DocumentPrinter::previewRenderDpi(100) < 150.0);
+    QVERIFY(DocumentPrinter::previewRenderDpi(100) >= 72.0);
+    QCOMPARE(DocumentPrinter::previewRenderDpi(10000), 72.0);
+
+    // Null document fails cleanly with an error.
+    {
+        QString err;
+        QCOMPARE(DocumentPrinter::printPreview({}, 0, QStringLiteral("Empty"), nullptr, &err),
+                 DocumentPrinter::Result::Failed);
+        QVERIFY(!err.isEmpty());
+    }
+
+    // Multi-page portrait PDF: preview renders all pages and opens on the requested page.
+    const QString srcPath = makePdf(QStringLiteral("preview-src.pdf"), 4, true);
+    auto doc = Document::open(srcPath);
+    doc->finishOpen();
+    QVERIFY(doc->addFreeText(2, QRectF(80, 250, 350, 80), QStringLiteral("Preview annotation"), 32.0f, Qt::blue));
+
+    PrintPreviewDialog dlg(doc, 2, QStringLiteral("preview-src.pdf"));
+    dlg.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dlg));
+    QTRY_COMPARE(dlg.previewWidget()->pageCount(), 4);
+    QTRY_COMPARE(dlg.previewWidget()->currentPage(), 3);
+    QCOMPARE(dlg.previewWidget()->orientation(), QPageLayout::Portrait);
+    QVERIFY(dlg.errorString().isEmpty());
+
+    // Grab the preview widget and verify actual rendered content appears (not uniform blank background).
+    const QImage shot = dlg.previewWidget()->grab().toImage();
+    QVERIFY(!shot.isNull());
+    bool hasDarkInk = false;
+    bool hasBlueAnnot = false;
+    for (int y = 0; y < shot.height(); y += 2) {
+        for (int x = 0; x < shot.width(); x += 2) {
+            const QColor c = shot.pixelColor(x, y);
+            if (c.red() < 60 && c.green() < 60 && c.blue() < 60) hasDarkInk = true;
+            if (c.blue() > 150 && c.red() < 100 && c.green() < 100) hasBlueAnnot = true;
+        }
+    }
+    QVERIFY(hasDarkInk);
+    QVERIFY(hasBlueAnnot);
+
+    // Switching orientation, zoom and view modes keeps all pages rendered cleanly.
+    dlg.previewWidget()->setLandscapeOrientation();
+    QTRY_COMPARE(dlg.previewWidget()->orientation(), QPageLayout::Landscape);
+    QTRY_COMPARE(dlg.previewWidget()->pageCount(), 4);
+    dlg.previewWidget()->setFacingPagesViewMode();
+    QCOMPARE(dlg.previewWidget()->viewMode(), QPrintPreviewWidget::FacingPagesView);
+    dlg.previewWidget()->fitToWidth();
+    QCOMPARE(dlg.previewWidget()->zoomMode(), QPrintPreviewWidget::FitToWidth);
+    dlg.previewWidget()->setSinglePageViewMode();
+    dlg.previewWidget()->fitInView();
+    QVERIFY(dlg.errorString().isEmpty());
+
+    const QString outDir = qEnvironmentVariable("WADDLE_SCREENSHOT_DIR");
+    if (!outDir.isEmpty()) {
+        QDir().mkpath(outDir);
+        dlg.grab().save(outDir + QStringLiteral("/print-preview.png"));
+    }
+    dlg.close();
+
+    // Landscape document starts the preview in landscape orientation automatically.
+    const QString landPath = m_dir.filePath(QStringLiteral("preview-landscape.pdf"));
+    {
+        QPdfWriter w(landPath);
+        w.setResolution(72);
+        w.setPageLayout(QPageLayout(QPageSize(QPageSize::A4), QPageLayout::Landscape, QMarginsF(0, 0, 0, 0)));
+        QPainter p(&w);
+        p.setFont(QFont(QStringLiteral("Sans"), 24));
+        p.drawText(QRect(40, 40, 600, 100), QStringLiteral("Landscape preview page"));
+        p.end();
+    }
+    auto landDoc = Document::open(landPath);
+    landDoc->finishOpen();
+    PrintPreviewDialog landDlg(landDoc, 0, QStringLiteral("preview-landscape.pdf"));
+    landDlg.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&landDlg));
+    QTRY_COMPARE(landDlg.previewWidget()->pageCount(), 1);
+    QCOMPARE(landDlg.previewWidget()->orientation(), QPageLayout::Landscape);
+    QVERIFY(landDlg.errorString().isEmpty());
+    landDlg.close();
 }
 
 void WaddleTests::mainWindowScreenshot()

@@ -49,6 +49,7 @@ Waddle is one product built as separate native apps that share no code. This fil
 | Hand (pan) tool | Yes | No | Yes |
 | Smooth wheel and key scrolling | No | Yes | Yes |
 | Print | Yes | Yes | Yes |
+| Print preview | Yes | Yes (in Print sheet) | Yes (in Print dialog) |
 | EPUB, XPS, CBZ and FB2, read-only | Yes | No, PDF only | Yes |
 
 Non-goals in every app: editing a PDF's existing text or images, filling forms, and adding digital signatures.
@@ -122,6 +123,7 @@ Each app follows its platform's conventions, so these differ on purpose. Windows
 |---|---|---|
 | Open / Save / Save As | `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` | `⌘O` / `⌘S` / `⇧⌘S` |
 | Print | `Ctrl+P` | `⌘P` |
+| Print preview | `Ctrl+Shift+P` | Included in `⌘P` |
 | Close tab / Reopen closed tab | `Ctrl+W` / `Ctrl+Shift+T` | `⌘W` / `⇧⌘T` |
 | Undo / Redo | `Ctrl+Z` / `Ctrl+Shift+Z` | `⌘Z` / `⇧⌘Z` |
 | Find / next / previous | `Ctrl+F` / `F3` / `Shift+F3` | `⌘F` / `⌘G` / `⇧⌘G` |

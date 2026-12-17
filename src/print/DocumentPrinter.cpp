@@ -1,5 +1,6 @@
 #include "DocumentPrinter.h"
 
+#include "PrintPreviewDialog.h"
 #include "mupdf/Document.h"
 #include "render/RenderQueue.h"
 
@@ -7,6 +8,7 @@
 #include <QCoreApplication>
 #include <QImage>
 #include <QPageLayout>
+#include <QPaintEngine>
 #include <QPainter>
 #include <QPrintDialog>
 #include <QPrinter>
@@ -20,8 +22,27 @@ namespace DocumentPrinter {
 
 namespace {
 constexpr double kPointsPerInch = 72.0;
-constexpr double kMaxRenderDpi = 300.0;   // finer printers need huge images for no visible gain
+constexpr double kMaxRenderDpi = 300.0;       // finer printers need huge images for no visible gain
+constexpr double kMaxPreviewDpi = 150.0;      // sharp in the preview pane without slowing down rendering
+constexpr double kMinPreviewDpi = 72.0;
+constexpr double kFullDpiPreviewPages = 25.0; // above this, scale DPI down to bound preview memory
 } // namespace
+
+double previewRenderDpi(int pageCount)
+{
+    if (pageCount <= int(kFullDpiPreviewPages)) return kMaxPreviewDpi;
+    return std::clamp(kMaxPreviewDpi * std::sqrt(kFullDpiPreviewPages / double(pageCount)), kMinPreviewDpi,
+                      kMaxPreviewDpi);
+}
+
+void configurePrinter(QPrinter& printer, const Document& doc, const QString& title)
+{
+    printer.setDocName(title);
+    if (doc.pageCount() > 0) {
+        const QRectF firstBounds = doc.pageBounds(0);
+        if (firstBounds.width() > firstBounds.height()) printer.setPageOrientation(QPageLayout::Landscape);
+    }
+}
 
 QVector<int> collectPages(const QPrinter& printer, int pageCount, int currentPage)
 {
@@ -71,7 +92,7 @@ QVector<int> collectPages(const QPrinter& printer, int pageCount, int currentPag
 }
 
 bool printPages(Document* doc, QPrinter& printer, const QVector<int>& pages,
-                const std::function<bool(int done, int total)>& onProgress, QString* error)
+                const std::function<bool(int done, int total)>& onProgress, QString* error, double maxRenderDpi)
 {
     if (error) error->clear();
     if (!doc || pages.isEmpty()) {
@@ -86,16 +107,25 @@ bool printPages(Document* doc, QPrinter& printer, const QVector<int>& pages,
     }
     painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
 
+    const bool isPreview = painter.paintEngine() && painter.paintEngine()->type() == QPaintEngine::Picture;
+    auto abortJob = [&] {
+        if (isPreview)
+            painter.end();
+        else
+            printer.abort();
+    };
+
     const int total = int(pages.size());
     const int dpi = std::max(1, printer.resolution());
+    const double dpiCap = maxRenderDpi > 0.0 ? maxRenderDpi : kMaxRenderDpi;
 
     for (int i = 0; i < total; ++i) {
         if (onProgress && !onProgress(i, total)) {
-            printer.abort();
+            abortJob();
             return false;
         }
         if (i > 0 && !printer.newPage()) {
-            printer.abort();
+            abortJob();
             if (error) *error = QCoreApplication::translate("DocumentPrinter", "The printer refused the next page.");
             return false;
         }
@@ -114,13 +144,13 @@ bool printPages(Document* doc, QPrinter& printer, const QVector<int>& pages,
         const double shownH = turn ? pageW : pageH;
         const double fit = std::min(paperPtW / shownW, paperPtH / shownH);
 
-        const double renderDpi = std::min(kMaxRenderDpi, double(dpi));
+        const double renderDpi = std::min(dpiCap, double(dpi));
         const double scale = fit * renderDpi / kPointsPerInch;
         const int rotation = turn ? 90 : 0;
 
         const QImage img = RenderQueue::render(doc, page, bounds, scale, rotation, false, {});
         if (img.isNull()) {
-            printer.abort();
+            abortJob();
             if (error) {
                 *error = QCoreApplication::translate("DocumentPrinter", "Could not render page %1 for printing.")
                              .arg(page + 1);
@@ -135,7 +165,7 @@ bool printPages(Document* doc, QPrinter& printer, const QVector<int>& pages,
     }
 
     if (onProgress && !onProgress(total, total)) {
-        printer.abort();
+        abortJob();
         return false;
     }
 
@@ -146,19 +176,14 @@ bool printPages(Document* doc, QPrinter& printer, const QVector<int>& pages,
     return true;
 }
 
-Result printWithDialog(const std::shared_ptr<Document>& doc, int currentPage, const QString& title, QWidget* parent,
-                       QString* error)
+Result printWithDialog(const std::shared_ptr<Document>& doc, QPrinter& printer, int currentPage, const QString& title,
+                       QWidget* parent, QString* error)
 {
     if (error) error->clear();
     if (!doc || doc->pageCount() <= 0) {
         if (error) *error = QCoreApplication::translate("DocumentPrinter", "The document has no pages.");
         return Result::Failed;
     }
-
-    QPrinter printer(QPrinter::HighResolution);
-    printer.setDocName(title);
-    const QRectF firstBounds = doc->pageBounds(0);
-    if (firstBounds.width() > firstBounds.height()) printer.setPageOrientation(QPageLayout::Landscape);
 
     QPrintDialog dlg(&printer, parent);
     dlg.setWindowTitle(QCoreApplication::translate("DocumentPrinter", "Print"));
@@ -192,6 +217,35 @@ Result printWithDialog(const std::shared_ptr<Document>& doc, int currentPage, co
     if (progress.wasCanceled() && err.isEmpty()) return Result::Cancelled;
     if (error) *error = err;
     return Result::Failed;
+}
+
+Result printWithDialog(const std::shared_ptr<Document>& doc, int currentPage, const QString& title, QWidget* parent,
+                       QString* error)
+{
+    if (error) error->clear();
+    if (!doc || doc->pageCount() <= 0) {
+        if (error) *error = QCoreApplication::translate("DocumentPrinter", "The document has no pages.");
+        return Result::Failed;
+    }
+
+    QPrinter printer(QPrinter::HighResolution);
+    configurePrinter(printer, *doc, title);
+    return printWithDialog(doc, printer, currentPage, title, parent, error);
+}
+
+Result printPreview(const std::shared_ptr<Document>& doc, int currentPage, const QString& title, QWidget* parent,
+                    QString* error)
+{
+    if (error) error->clear();
+    if (!doc || doc->pageCount() <= 0) {
+        if (error) *error = QCoreApplication::translate("DocumentPrinter", "The document has no pages.");
+        return Result::Failed;
+    }
+
+    PrintPreviewDialog dlg(doc, currentPage, title, parent);
+    dlg.exec();
+    if (error) *error = dlg.errorString();
+    return dlg.printResult();
 }
 
 } // namespace DocumentPrinter

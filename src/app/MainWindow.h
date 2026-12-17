@@ -89,6 +89,6 @@ private:
     QAction *m_dark, *m_sidebar, *m_fullScreen, *m_presentStart, *m_presentCurrent;
     QAction *m_goTo, *m_nextPage, *m_prevPage, *m_firstPage, *m_lastPage, *m_nextTab, *m_prevTab;
     QAction *m_preferences, *m_about;
-    QAction *m_goBack, *m_goForward, *m_twoPage, *m_bookmark, *m_exportAnnots, *m_print;
+    QAction *m_goBack, *m_goForward, *m_twoPage, *m_bookmark, *m_exportAnnots, *m_printPreview, *m_print;
     QMenu* m_recentMenu;
 };

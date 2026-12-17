@@ -56,7 +56,7 @@ add_library(waddle_core STATIC
   src/tools/AnnotationController.cpp src/tools/AnnotationExport.cpp
   src/tools/SelectionController.cpp src/tools/SearchController.cpp
   src/present/PresentationWindow.cpp
-  src/print/DocumentPrinter.cpp
+  src/print/DocumentPrinter.cpp src/print/PrintPreviewDialog.cpp
 )
 target_include_directories(waddle_core PUBLIC src)
 target_link_libraries(waddle_core PUBLIC Qt6::Widgets Qt6::Network Qt6::DBus Qt6::PrintSupport)

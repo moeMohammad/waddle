@@ -113,6 +113,7 @@ src/
     PresentationWindow.*  full-screen one-page view, keys/clicker, black/white screen, screensaver inhibit (DBus)
   print/
     DocumentPrinter.*     QPrintDialog + QPrinter rendering (capped at 300 DPI, auto-rotate, cancelable progress)
+    PrintPreviewDialog.*  QPrintPreviewWidget dialog with page setup, orientation, zoom, view modes and direct print
 tests/waddle_tests.cpp    Qt Test suite (makes its own PDFs with QPdfWriter)
 ```
 
@@ -171,7 +172,7 @@ Rename **before** closing the document: if the rename fails, the open document i
 
 ## Testing
 
-- `build/waddle_tests` (via `ctest`, offscreen) covers: open/measure, render (all rotations, tiles, dark), selection/snap/copy, search plus the controller, every annotation type, save→reopen, repeated saves with undo/redo, save-as, encrypted PDFs, broken files, coordinate round-trips, printing to PDF, and a MainWindow smoke test.
+- `build/waddle_tests` (via `ctest`, offscreen) covers: open/measure, render (all rotations, tiles, dark), selection/snap/copy, search plus the controller, every annotation type, save→reopen, repeated saves with undo/redo, save-as, encrypted PDFs, broken files, coordinate round-trips, printing to PDF, print preview, and a MainWindow smoke test.
 - **Add a test** when you change `Document`, rendering, coordinates or saving. Generate PDFs with `QPdfWriter` (see `makePdf`). Never write to the user's documents. System PDFs under `/usr/share/doc` are fine to *read*.
 - Things the tests can't cover (tell the user to check by hand when relevant): moving the window between monitors with different scales, stylus pressure, presentation on the second monitor, XDG activation focus when opening from Dolphin.
 
