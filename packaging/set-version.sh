@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Sets one version number for all three apps, ready for a release:
+#   ./packaging/set-version.sh 0.2.0
+# Linux:   project(waddle VERSION …) in CMakeLists.txt, plus a <release> in the metainfo
+# macOS:   MARKETING_VERSION in macos/project.yml, and CURRENT_PROJECT_VERSION + 1
+# Windows: <Version> in windows/Directory.Build.props
+# The release workflow refuses a tag that doesn't match all of these. See docs/releasing.md.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+V=${1:-}
+[[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "usage: $0 MAJOR.MINOR.PATCH" >&2; exit 1; }
+METAINFO=data/io.github.moeMohammad.Waddle.metainfo.xml
+
+sed -i -E "s/^project\(waddle VERSION [0-9.]+/project(waddle VERSION $V/" CMakeLists.txt
+
+if ! grep -q "<release version=\"$V\"" "$METAINFO"; then
+  sed -i -E "s|^(\s*)<releases>|&\n\1  <release version=\"$V\" date=\"$(date +%F)\"/>|" "$METAINFO"
+fi
+
+if ! grep -q "MARKETING_VERSION: \"$V\"" macos/project.yml; then
+  sed -i -E "s/(MARKETING_VERSION: \")[0-9.]+/\1$V/" macos/project.yml
+  BUILD=$(grep -oP 'CURRENT_PROJECT_VERSION: "\K[0-9]+' macos/project.yml)
+  sed -i -E "s/(CURRENT_PROJECT_VERSION: \")[0-9]+/\1$((BUILD + 1))/" macos/project.yml
+fi
+
+sed -i -E "s|<Version>[0-9.]+</Version>|<Version>$V</Version>|" windows/Directory.Build.props
+
+./packaging/check-version.sh "$V"

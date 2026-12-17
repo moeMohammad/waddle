@@ -16,7 +16,7 @@ macos/scripts/test.sh      # unit tests
 macos/scripts/install.sh   # builds, then installs into /Applications
 ```
 
-`macos/scripts/make-dmg.sh` builds a disk image, and `macos/scripts/make-icons.sh` regenerates the app icon from `macos/shared/waddle.svg`.
+`macos/scripts/make-dmg.sh` builds a disk image in `macos/dist/`. Builds are universal unless `WADDLE_ARCHS` is set (the release workflow uses `WADDLE_ARCHS=arm64`, see [releasing.md](releasing.md)). `macos/scripts/make-icons.sh` regenerates the app icon from `macos/shared/waddle.svg`.
 
 Tools: Xcode, plus `brew install xcodegen librsvg`. `mutool` (`brew install mupdf-tools`) is handy for checking saved files the way the Linux app sees them.
 
@@ -152,5 +152,5 @@ PDF page space is in points with the origin at the **bottom left** of the page. 
 
 1. `macos/scripts/build.sh` succeeds and `macos/scripts/test.sh` passes.
 2. `macos/scripts/install.sh` succeeded.
-3. If the change affects released builds, bump `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `macos/project.yml`.
+3. If the change affects released builds, bump the version with `packaging/set-version.sh X.Y.Z` (it needs GNU sed, so run it on Linux). It sets `MARKETING_VERSION`, bumps `CURRENT_PROJECT_VERSION` in `macos/project.yml`, and keeps the other apps on the same version ([releasing.md](releasing.md)).
 4. Tell the user to quit and reopen Waddle if `pgrep -x Waddle` shows a copy from before the install.

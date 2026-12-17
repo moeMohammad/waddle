@@ -63,6 +63,8 @@ Other rules for installing:
 
 Packages: `./packaging/build-packages.sh` puts an `.rpm` in `dist/`. It builds the `.deb` only if an `ubuntu-build` distrobox exists, and none does right now. Installing the RPM needs the user's sudo. If they switch to it, the `~/.local` copy should be removed, or there will be two menu entries.
 
+`./packaging/build-appimage.sh` makes the portable `dist/Waddle-<version>-x86_64.AppImage` with Qt bundled. It downloads `linuxdeploy` into `third_party/appimage-tools` the first time. Here it bundles the system Qt (through the sysroot's `qmake`), so that AppImage needs Fedora's glibc. The release workflow builds the one people download on Ubuntu 22.04. See [releasing.md](releasing.md).
+
 ---
 
 ## Repository layout
@@ -80,6 +82,8 @@ packaging/
   qt-sysroot.sh           rootless Qt dev files into third_party/qt-sysroot
   make-icons.sh           SVG -> PNGs (rsvg-convert, else ImageMagick `magick`)
   build-packages.sh       .rpm (+ .deb via distrobox) into dist/
+  build-appimage.sh       portable AppImage into dist/ (linuxdeploy + Qt plugin; used by the release workflow)
+  set-version.sh          one version for all three apps; check-version.sh verifies it (see docs/releasing.md)
 src/
   main.cpp                HiDPI policy, app id, CLI (--new-window, --version), single-instance, icon
   app/
@@ -181,6 +185,6 @@ Rename **before** closing the document: if the rename fails, the open document i
 2. `./packaging/install-local.sh` succeeded.
 3. If you added files to `data/` or changed the `.desktop`/metainfo, run `desktop-file-validate build-release/io.github.moeMohammad.Waddle.desktop` and `appstreamcli validate --no-net data/io.github.moeMohammad.Waddle.metainfo.xml`.
 4. If you changed the icon, rerun `./packaging/make-icons.sh` before building (the PNGs are embedded in the binary).
-5. If the change affects released packages, bump `project(waddle VERSION …)` and add a `<release>` to the metainfo.
+5. If the change affects released packages, bump the version with `./packaging/set-version.sh X.Y.Z`. It sets `project(waddle VERSION …)`, adds a `<release>` to the metainfo, and keeps the other apps on the same version ([releasing.md](releasing.md)).
 6. Tell the user to restart Waddle if `pgrep -a waddle` shows an instance from before the install.
 7. Don't commit or push unless the user asks.

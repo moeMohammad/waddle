@@ -10,6 +10,16 @@ A fast PDF reader with tabs and annotations, built as a separate native app for 
 
 The apps share no code, only the feature set, shortcuts and annotation format ([docs/shared-spec.md](docs/shared-spec.md)), so a PDF annotated in one opens correctly in the others. The rest of this page covers the Linux app first. See [macOS](#macos) and [Windows](#windows) below for those.
 
+## Download
+
+Get the latest build from [Releases](https://github.com/moeMohammad/waddle/releases):
+
+- **Windows 10/11 (x64):** `Waddle-<version>-windows-x64-setup.exe` installs for your user, with no admin rights needed. The `.zip` is a portable copy.
+- **macOS 14+ (Apple silicon):** `Waddle-<version>-macos-arm64.dmg`. The app isn't notarized, so the first time, open it, then choose **Open Anyway** in *System Settings → Privacy & Security*.
+- **Linux (x86_64):** `Waddle-<version>-x86_64.AppImage`. Make it executable (`chmod +x`) and run it.
+
+To build from source instead, see below. Maintainers: [docs/releasing.md](docs/releasing.md).
+
 ## Features (Linux)
 
 - **Tabs.** Opening a file from the file manager adds a tab to the running window.

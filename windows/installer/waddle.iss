@@ -1,0 +1,69 @@
+; Per-user installer for the Windows app. Built by windows\scripts\package.ps1:
+;   ISCC /DAppVersion=<version> /O<output folder> waddle.iss
+; It installs the same way as windows\scripts\install.ps1: %LOCALAPPDATA%\Programs\Waddle,
+; a Start menu entry and "Open with" entries, with no admin rights. It never sets a
+; file type's default app.
+
+#ifndef AppVersion
+  #error Pass /DAppVersion=<version>
+#endif
+
+[Setup]
+AppId={{6F0B9C1E-4D2A-4E58-9A51-2C8E7B3D9F40}
+AppName=Waddle
+AppVersion={#AppVersion}
+AppVerName=Waddle {#AppVersion}
+AppPublisher=moeMohammad
+AppPublisherURL=https://github.com/moeMohammad/waddle
+AppSupportURL=https://github.com/moeMohammad/waddle/issues
+AppUpdatesURL=https://github.com/moeMohammad/waddle/releases
+DefaultDirName={localappdata}\Programs\Waddle
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0.19041
+LicenseFile=..\..\LICENSE
+SetupIconFile=..\app\Assets\waddle.ico
+UninstallDisplayIcon={app}\Waddle.exe
+UninstallDisplayName=Waddle
+OutputBaseFilename=Waddle-{#AppVersion}-windows-x64-setup
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+ChangesAssociations=yes
+; Windows can't replace a running .exe. Setup asks the user to quit Waddle, which may
+; hold unsaved annotations, rather than closing it.
+CloseApplications=no
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+
+[Files]
+Source: "..\build\app\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{autoprograms}\Waddle"; Filename: "{app}\Waddle.exe"; Comment: "Waddle PDF reader"
+Name: "{autodesktop}\Waddle"; Filename: "{app}\Waddle.exe"; Tasks: desktopicon
+
+[Registry]
+; With PrivilegesRequired=lowest, HKA is HKEY_CURRENT_USER.
+Root: HKA; Subkey: "Software\Classes\Waddle.Document"; ValueType: string; ValueName: ""; ValueData: "Waddle document"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Waddle.Document\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\Waddle.exe"",0"
+Root: HKA; Subkey: "Software\Classes\Waddle.Document\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Waddle.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\Applications\Waddle.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "Waddle"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Applications\Waddle.exe\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Waddle.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\Applications\Waddle.exe\SupportedTypes"; ValueType: string; ValueName: ".pdf"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\Waddle.exe\SupportedTypes"; ValueType: string; ValueName: ".epub"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\Waddle.exe\SupportedTypes"; ValueType: string; ValueName: ".xps"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\Waddle.exe\SupportedTypes"; ValueType: string; ValueName: ".cbz"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\Applications\Waddle.exe\SupportedTypes"; ValueType: string; ValueName: ".fb2"; ValueData: ""
+; "Open with" only: a type's default is the value of its key, which this never sets.
+Root: HKA; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: none; ValueName: "Waddle.Document"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.epub\OpenWithProgids"; ValueType: none; ValueName: "Waddle.Document"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.xps\OpenWithProgids"; ValueType: none; ValueName: "Waddle.Document"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.cbz\OpenWithProgids"; ValueType: none; ValueName: "Waddle.Document"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.fb2\OpenWithProgids"; ValueType: none; ValueName: "Waddle.Document"; Flags: uninsdeletevalue
+
+[Run]
+Filename: "{app}\Waddle.exe"; Description: "{cm:LaunchProgram,Waddle}"; Flags: nowait postinstall skipifsilent
