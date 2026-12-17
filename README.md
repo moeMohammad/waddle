@@ -1,5 +1,7 @@
 # Waddle
 
+[![CI](https://github.com/moeMohammad/waddle/actions/workflows/ci.yml/badge.svg)](https://github.com/moeMohammad/waddle/actions/workflows/ci.yml)
+
 A fast PDF reader with tabs and annotations, built as a separate native app for each desktop:
 
 | Platform | Stack | Code |

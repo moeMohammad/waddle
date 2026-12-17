@@ -190,6 +190,7 @@ Each of these has already cost time here:
 
 ## Testing
 
+- CI (`.github/workflows/ci.yml`) runs `test.ps1` and `build.ps1` on the `windows-2025-vs2026` runner on every push and pull request. A green run doesn't replace checking the UI or the install step.
 - `windows\scripts\test.ps1` covers opening every format, encrypted files, paths outside the system code page, broken files, rendering, parallel renders, closing during a render, the render queue, selection, search, links, outline, every annotation type, undo and redo, save, Save As, failed saves, reload, settings, layout and coordinates.
 - **Add a test** when you change the core, the engine or the layout. Generate PDFs with `TestPdf`, and never write to the user's documents.
 - The tests don't reach `app/`. To check the UI, run the app against a throwaway copy of a PDF, with `WADDLE_CONFIG_DIR` set and `--new-window`:

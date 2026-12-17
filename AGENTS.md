@@ -30,9 +30,9 @@ Check which OS you're on first, then read that platform's doc before changing it
 
 If the user asks for work on a platform you can't build here, still write its code. Then say plainly what wasn't built or tested, and give them the commands to run there. Never report that code as verified. Each app only builds on its own OS.
 
-## Releases
+## CI and releases
 
-Pushing a `vX.Y.Z` tag builds all three apps on GitHub Actions and drafts a GitHub release. All apps share one version, set with `packaging/set-version.sh`. See [docs/releasing.md](docs/releasing.md).
+Every push builds all three apps and runs their tests on GitHub Actions (`.github/workflows/ci.yml`). Pushing a `vX.Y.Z` tag builds the downloads and drafts a GitHub release. All apps share one version, set with `packaging/set-version.sh`. See [docs/releasing.md](docs/releasing.md).
 
 ## Rules for every platform
 

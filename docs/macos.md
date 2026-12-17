@@ -144,6 +144,7 @@ PDF page space is in points with the origin at the **bottom left** of the page. 
 
 ## Testing
 
+- CI (`.github/workflows/ci.yml`) runs `test.sh` and `build.sh` on a GitHub macOS runner on every push and pull request, so the Mac app gets checked even when you change it from another OS. A green run doesn't replace the install step of the definition of done.
 - `macos/scripts/test.sh` runs the `WaddleTests` target.
 - **Add a test** when you change annotations, saving or anything PDFKit reads off the main thread. Make PDFs with `TestPDF.swift`, and never write to the user's documents.
 - Things the tests can't cover (tell the user to check by hand when relevant): presentation on a second display, opening from Finder, stylus pressure.

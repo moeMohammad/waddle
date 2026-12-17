@@ -1,5 +1,7 @@
 # Releasing Waddle
 
+Separately from releases, [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) builds all three apps and runs their tests on every push to any branch and on every pull request. It skips changes that only touch Markdown files. Check that CI is green on the commit you're about to tag.
+
 GitHub Actions builds the downloads for all three apps and attaches them to a GitHub release ([`.github/workflows/release.yml`](../.github/workflows/release.yml)). No Mac or Windows PC is needed: each app builds on a GitHub runner for its own OS.
 
 | File | Platform | Built by |
@@ -38,4 +40,4 @@ MuPDF builds are cached per runner, so only the first run takes the extra minute
 - **macOS notarization.** Without a Developer ID certificate ($99/year Apple Developer Program), macOS blocks the first launch until the user chooses *Open Anyway* in System Settings. The release notes say so. Adding it means storing the certificate and an App Store Connect API key as repository secrets, signing with `codesign --options runtime`, then running `xcrun notarytool submit --wait` and `xcrun stapler staple` on the `.dmg`.
 - **Windows code signing.** Unsigned installers get a SmartScreen warning until they build up reputation.
 - **Licensing check.** `docs/windows.md` asks for the Windows App SDK's license terms to be checked against the AGPL before shipping Windows binaries.
-- **Tests.** The workflow builds but doesn't run the test suites. Run them on each platform before tagging, as each platform doc's definition of done says.
+- **Tests in the release run.** `release.yml` doesn't run the test suites itself. It relies on CI having passed on the tagged commit.
