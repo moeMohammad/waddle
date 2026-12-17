@@ -59,6 +59,21 @@ enum TestPDF {
         return PDFDocument(data: Data(out.utf8))!
     }
 
+    /// The string values of every /DA entry in a saved file, e.g. "0 g /Helv 12 Tf".
+    /// PDFKit's spelling differs by macOS version: macOS 26 writes "/Helvetica 12 Tf 0 g" after a
+    /// line break. MuPDF reads both the same way, so tests check the parts, not the exact bytes.
+    static func defaultAppearanceStrings(in raw: String) -> [String] {
+        raw.matches(of: try! Regex(#"/DA\s*\(([^)]*)\)"#)).compactMap { $0.output[1].substring.map(String.init) }
+    }
+
+    /// True if some /DA string sets this font size and colour ("r g b rg" or "gray g") in
+    /// Helvetica, in any order.
+    static func hasDefaultAppearance(in raw: String, size: Int, color: String) -> Bool {
+        defaultAppearanceStrings(in: raw).contains { da in
+            da.contains(color) && da.range(of: #"/Helv(etica)?\s+\#(size)\s+Tf"#, options: .regularExpression) != nil
+        }
+    }
+
     /// Every "/DA …" entry in a saved file, for assertion messages.
     static func defaultAppearances(in raw: String) -> String {
         let found = raw.components(separatedBy: "/DA").dropFirst().map { String($0.prefix(40)) }

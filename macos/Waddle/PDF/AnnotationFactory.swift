@@ -78,6 +78,8 @@ enum AnnotationFactory {
         // In a document loaded from data, PDFKit writes its own /DA ("/Helvetica 12 Tf …") as a
         // *name*, which MuPDF (Linux Waddle) can't parse when it regenerates the appearance. PDFKit
         // treats any value starting with "/" as a name, so put the colour operator first.
+        // macOS 26 ignores this value and writes a proper string of its own instead
+        // ("/Helvetica 12 Tf 0 0 1 rg"), which MuPDF reads the same way.
         a.setValue(defaultAppearance(color: color) as NSString, forAnnotationKey: .defaultAppearance)
         return a
     }

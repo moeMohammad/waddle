@@ -129,7 +129,7 @@ final class FeatureTests: XCTestCase {
         XCTAssertTrue(doc.write(to: url))
         // The string other readers use. (PDFKit converts colours and fonts when it reads them back.)
         let raw = String(decoding: try Data(contentsOf: url), as: UTF8.self)
-        XCTAssertTrue(raw.contains("/DA (0.898 0.282 0.302 rg /Helv 18 Tf)"),
+        XCTAssertTrue(TestPDF.hasDefaultAppearance(in: raw, size: 18, color: "0.898 0.282 0.302 rg"),
                       "Found: \(TestPDF.defaultAppearances(in: raw))")
 
         let again = try XCTUnwrap(PDFDocument(url: url))

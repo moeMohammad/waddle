@@ -135,7 +135,7 @@ PDF page space is in points with the origin at the **bottom left** of the page. 
 ### PDFKit quirks the code works around
 `AnnotationRoundTripTests` covers each of these.
 - Highlight QuadPoints and ink paths are relative to the bounds.
-- A FreeText `/DA` that starts with `/` is written as a name, so it starts with the colour.
+- A FreeText `/DA` that starts with `/` is written as a name, so it starts with the colour. macOS 26 ignores that value and writes its own string (`/Helvetica 12 Tf 0 0 1 rg`, sometimes after a line break), which MuPDF parses the same way. So tests check a `/DA`'s font, size and colour (`TestPDF.hasDefaultAppearance`), not its exact bytes.
 - Moving an ink annotation read from a file needs its paths and colour set again (`AnnotationEditor.refreshAfterMove`).
 - A note's popup must be removed before the note.
 - `PDFThumbnailView` ignores `/Rotate`, so the sidebar draws its own thumbnails (`ThumbnailViewController`).
