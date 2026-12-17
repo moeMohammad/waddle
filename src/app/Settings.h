@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QDateTime>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -47,6 +48,14 @@ void setPresentationScreen(const QString& name);
 
 bool darkMode();
 void setDarkMode(bool on);
+
+// Update checks (see app/UpdateManager.h)
+bool checkForUpdates();
+void setCheckForUpdates(bool on);
+QDateTime lastUpdateCheck();
+void setLastUpdateCheck(const QDateTime& when);
+QString skippedUpdateVersion();
+void setSkippedUpdateVersion(const QString& version);
 
 bool searchMatchCase();
 void setSearchMatchCase(bool on);

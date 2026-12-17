@@ -6,6 +6,9 @@
 #   Run it by hand     -> (Actions tab -> Release -> Run workflow) builds only. The files
 #                         appear as artifacts on the run, with no release made.
 #
+# The apps' built-in updaters look for these exact file names, SHA256SUMS and the
+# "## Downloads" heading in the notes. Don't rename them (docs/shared-spec.md#updates).
+#
 # See docs/releasing.md.
 name: Release
 

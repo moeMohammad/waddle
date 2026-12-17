@@ -18,6 +18,7 @@ final class SettingsWindowController: NSWindowController {
 struct SettingsView: View {
     @AppStorage(Preferences.Key.openInTabs) private var openInTabs = true
     @AppStorage(Preferences.Key.rememberLastPage) private var rememberLastPage = true
+    @AppStorage(Preferences.Key.checkForUpdatesAutomatically) private var checkForUpdates = true
     @AppStorage(Preferences.Key.penWidth) private var penWidth = 2.0
     @AppStorage(Preferences.Key.presentationScreen) private var presentationScreen = ""
     @AppStorage(Preferences.Key.highlightColor) private var highlight = "#FFD84D"
@@ -32,6 +33,7 @@ struct SettingsView: View {
             Section("General") {
                 Toggle("Open documents in tabs", isOn: $openInTabs)
                 Toggle("Reopen files where you left off", isOn: $rememberLastPage)
+                Toggle("Check for updates automatically", isOn: $checkForUpdates)
             }
             Section("Annotations") {
                 ColorPicker("Highlight", selection: color($highlight), supportsOpacity: false)

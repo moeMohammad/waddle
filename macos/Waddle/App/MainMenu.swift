@@ -42,6 +42,7 @@ enum MainMenu {
         let m = NSMenu(title: "Waddle")
         let app = NSApp.delegate
         m.addItem(item("About Waddle", #selector(AppDelegate.showAbout(_:)), target: app))
+        m.addItem(item("Check for Updates…", #selector(AppDelegate.checkForUpdates(_:)), target: app))
         m.addItem(.separator())
         m.addItem(item("Settings…", #selector(AppDelegate.showSettings(_:)), ",", target: app))
         m.addItem(.separator())

@@ -1,6 +1,7 @@
 #include "app/MainWindow.h"
 #include "app/Settings.h"
 #include "app/SingleInstance.h"
+#include "app/UpdateManager.h"
 #include "mupdf/MuContext.h"
 #include "render/RenderQueue.h"
 
@@ -53,6 +54,10 @@ int main(int argc, char** argv)
     QCommandLineOption newWindow(QStringLiteral("new-window"),
                                  QStringLiteral("Open in a new, independent window instead of a tab of the running one."));
     parser.addOption(newWindow);
+    // Used by the updater's restart: bring the tabs back even if the preference is off.
+    QCommandLineOption restore(QStringLiteral("restore-session"), QStringLiteral("Reopen the previous tabs."));
+    restore.setFlags(QCommandLineOption::HiddenFromHelp);
+    parser.addOption(restore);
     parser.addPositionalArgument(QStringLiteral("files"), QStringLiteral("Documents to open."), QStringLiteral("[files...]"));
     parser.process(app);
     const QStringList files = toLocalPaths(parser.positionalArguments());
@@ -73,7 +78,7 @@ int main(int argc, char** argv)
 
     auto* w = new MainWindow;
     w->show();
-    if (files.isEmpty() && !independent && Settings::restoreSession())
+    if (files.isEmpty() && !independent && (Settings::restoreSession() || parser.isSet(restore)))
         w->restoreSession();
     else
         w->openFiles(files);
@@ -89,5 +94,10 @@ int main(int argc, char** argv)
                          target->openFiles(paths);
                          target->activateWithToken(token);
                      });
-    return app.exec();
+    if (!independent) UpdateManager::instance()->startAutomaticChecks();
+
+    const int rc = app.exec();
+    instance.stop();
+    UpdateManager::relaunchIfRequested();
+    return rc;
 }

@@ -2,6 +2,8 @@
 // Set WADDLE_SCREENSHOT_DIR to also write screenshots of the main window.
 
 #include "app/MainWindow.h"
+#include "app/UpdateManager.h"
+#include "app/Updater.h"
 #include "mupdf/Document.h"
 #include "mupdf/MuContext.h"
 #include "print/DocumentPrinter.h"
@@ -72,7 +74,11 @@ private slots:
     void wheelZoomWithCtrlAndSuper();
     void printDocument();
     void printPreview();
+    void updateFeedParsing();
+    void updateDownloadVerifiesChecksum();
+    void updateReplacesAppImage();
     void mainWindowScreenshot();
+    void updateInstallAndRestart();   // last: it quits every window
 
 private:
     QString makePdf(const QString& name, int pages, bool mixedSizes = false);
@@ -1084,6 +1090,209 @@ void WaddleTests::mainWindowScreenshot()
     // Close without the prompt: drop the change.
     if (tab->document()->isPdf())
         while (tab->document()->canUndo()) tab->document()->undo();
+}
+
+void WaddleTests::updateFeedParsing()
+{
+    QVERIFY(Update::isNewer(QStringLiteral("0.3.0"), QStringLiteral("0.2.0")));
+    QVERIFY(Update::isNewer(QStringLiteral("v0.10.0"), QStringLiteral("0.9.9")));   // numeric, not text
+    QVERIFY(Update::isNewer(QStringLiteral("1.0.0"), QStringLiteral("0.99.99")));
+    QVERIFY(!Update::isNewer(QStringLiteral("0.2.0"), QStringLiteral("0.2.0")));
+    QVERIFY(!Update::isNewer(QStringLiteral("0.1.9"), QStringLiteral("0.2.0")));
+    QVERIFY(!Update::isNewer(QStringLiteral("0.3.0-beta"), QStringLiteral("0.2.0")));
+    QVERIFY(!Update::isNewer(QStringLiteral("nightly"), QStringLiteral("0.2.0")));
+
+    const QByteArray json = R"({
+        "tag_name": "v0.3.0",
+        "html_url": "https://github.com/moeMohammad/waddle/releases/tag/v0.3.0",
+        "body": "### Added\r\n\r\n- Updates.\r\n\r\n## Downloads\r\n\r\n| Platform | File |",
+        "assets": [
+            {"name": "Waddle-0.3.0-x86_64.AppImage", "browser_download_url": "https://example.com/a", "size": 42},
+            {"name": "SHA256SUMS", "browser_download_url": "https://example.com/s", "size": 100}
+        ]
+    })";
+    QString error;
+    const auto r = Update::parseRelease(json, &error);
+    QVERIFY2(r, qPrintable(error));
+    QCOMPARE(r->version, QStringLiteral("0.3.0"));
+    QCOMPARE(r->notes, QStringLiteral("### Added\n\n- Updates."));
+    QCOMPARE(r->page.toString(), QStringLiteral("https://github.com/moeMohammad/waddle/releases/tag/v0.3.0"));
+    QCOMPARE(r->assets.size(), 2);
+    const Update::Asset* a = r->asset(Update::appImageAssetName(r->version));
+    QVERIFY(a);
+    QCOMPARE(a->size, qint64(42));
+    QVERIFY(!r->asset(QStringLiteral("Waddle-0.3.0-macos-arm64.dmg")));
+
+    QVERIFY(!Update::parseRelease("not json", &error));
+    QVERIFY(!error.isEmpty());
+    QVERIFY(!Update::parseRelease(R"({"tag_name": "latest"})"));
+
+    const QByteArray sums = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  Waddle-0.3.0-x86_64.AppImage\n"
+                            "FEDCBA9876543210FEDCBA9876543210FEDCBA9876543210FEDCBA9876543210 *SHA256SUMS.txt\n";
+    QCOMPARE(Update::sha256For(sums, QStringLiteral("Waddle-0.3.0-x86_64.AppImage")),
+             QStringLiteral("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"));
+    QCOMPARE(Update::sha256For(sums, QStringLiteral("SHA256SUMS.txt")),
+             QStringLiteral("fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"));
+    QVERIFY(Update::sha256For(sums, QStringLiteral("Waddle-0.3.0")).isEmpty());
+
+    QVERIFY(!Update::cannotSelfUpdateReason(QString()).isEmpty());   // not an AppImage
+}
+
+// The whole check-and-download path, with file:// URLs instead of GitHub.
+void WaddleTests::updateDownloadVerifiesChecksum()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QByteArray payload = QByteArray("new waddle ").repeated(5000);
+    auto write = [&](const QString& name, const QByteArray& data) {
+        QFile f(dir.filePath(name));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(data);
+    };
+    const QString asset = Update::appImageAssetName(QStringLiteral("9.0.0"));
+    write(asset, payload);
+    const QByteArray hash = QCryptographicHash::hash(payload, QCryptographicHash::Sha256).toHex();
+    write(QStringLiteral("SHA256SUMS"), hash + "  " + asset.toUtf8() + "\n");
+    write(QStringLiteral("BADSUMS"), QByteArray(64, 'a') + "  " + asset.toUtf8() + "\n");
+    auto url = [&](const QString& name) { return QUrl::fromLocalFile(dir.filePath(name)).toString(); };
+    const QString feed = QStringLiteral(R"({"tag_name": "v9.0.0", "html_url": "https://example.com", "body": "",
+        "assets": [{"name": "%1", "browser_download_url": "%2", "size": %3},
+                   {"name": "SHA256SUMS", "browser_download_url": "%4", "size": 1}]})")
+                             .arg(asset, url(asset)).arg(payload.size()).arg(url(QStringLiteral("SHA256SUMS")));
+    write(QStringLiteral("release.json"), feed.toUtf8());
+
+    UpdateChecker checker(QUrl::fromLocalFile(dir.filePath(QStringLiteral("release.json"))));
+    QSignalSpy checked(&checker, &UpdateChecker::finished);
+    checker.start();
+    QVERIFY(checked.wait(5000));
+    QVERIFY2(checked.first().at(1).toString().isEmpty(), qPrintable(checked.first().at(1).toString()));
+    Update::Release release = checked.first().at(0).value<Update::Release>();
+    QCOMPARE(release.version, QStringLiteral("9.0.0"));
+
+    const QString dest = dir.filePath(QStringLiteral("download.part"));
+    {
+        UpdateDownloader dl(release, asset, dest);
+        QSignalSpy done(&dl, &UpdateDownloader::finished);
+        dl.start();
+        QVERIFY(done.wait(5000));
+        QVERIFY2(done.first().at(0).toString().isEmpty(), qPrintable(done.first().at(0).toString()));
+        QFile f(dest);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.readAll(), payload);
+    }
+    QFile::remove(dest);
+
+    // A checksum mismatch fails and leaves nothing behind.
+    for (Update::Asset& a : release.assets)
+        if (a.name == QLatin1String("SHA256SUMS")) a.url = QUrl(url(QStringLiteral("BADSUMS")));
+    {
+        UpdateDownloader dl(release, asset, dest);
+        QSignalSpy done(&dl, &UpdateDownloader::finished);
+        dl.start();
+        QVERIFY(done.wait(5000));
+        QVERIFY(!done.first().at(0).toString().isEmpty());
+        QVERIFY(!QFile::exists(dest));
+    }
+
+    // So does a release without the asset.
+    {
+        UpdateDownloader dl(release, QStringLiteral("Waddle-9.0.0-other.bin"), dest);
+        QSignalSpy done(&dl, &UpdateDownloader::finished);
+        dl.start();
+        QVERIFY(done.count() == 1 || done.wait(5000));
+        QVERIFY(!done.first().at(0).toString().isEmpty());
+    }
+}
+
+void WaddleTests::updateReplacesAppImage()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString target = dir.filePath(QStringLiteral("Waddle.AppImage"));
+    const QString part = dir.filePath(QStringLiteral(".Waddle.part"));
+    for (const auto& [path, data] : {std::pair{target, QByteArray("old")}, std::pair{part, QByteArray("new")}}) {
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(data);
+    }
+    QVERIFY(Update::cannotSelfUpdateReason(target).isEmpty());
+    QString error;
+    QVERIFY2(Update::replaceFile(part, target, &error), qPrintable(error));
+    QVERIFY(!QFile::exists(part));
+    QFile f(target);
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    QCOMPARE(f.readAll(), QByteArray("new"));
+    QVERIFY(QFileInfo(target).isExecutable());
+}
+
+// Help → Check for Updates… through Install and Restart, offscreen: a local feed,
+// a fake $APPIMAGE, and a "new version" that is a script leaving a marker file.
+void WaddleTests::updateInstallAndRestart()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString marker = dir.filePath(QStringLiteral("relaunched"));
+    const QByteArray script = "#!/bin/sh\necho \"$@\" > '" + QFile::encodeName(marker) + "'\n";
+    const QString asset = Update::appImageAssetName(QStringLiteral("99.0.0"));
+    auto write = [&](const QString& name, const QByteArray& data) {
+        QFile f(dir.filePath(name));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(data);
+    };
+    write(QStringLiteral("srv-") + asset, script);
+    write(QStringLiteral("SHA256SUMS"),
+          QCryptographicHash::hash(script, QCryptographicHash::Sha256).toHex() + "  " + asset.toUtf8() + "\n");
+    auto url = [&](const QString& name) { return QUrl::fromLocalFile(dir.filePath(name)).toString(); };
+    write(QStringLiteral("release.json"),
+          QStringLiteral(R"({"tag_name": "v99.0.0", "html_url": "https://example.com", "body": "### Added\n\n- Things.",
+              "assets": [{"name": "%1", "browser_download_url": "%2", "size": %3},
+                         {"name": "SHA256SUMS", "browser_download_url": "%4", "size": 1}]})")
+              .arg(asset, url(QStringLiteral("srv-") + asset)).arg(script.size()).arg(url(QStringLiteral("SHA256SUMS")))
+              .toUtf8());
+    const QString appImage = dir.filePath(QStringLiteral("Waddle.AppImage"));
+    write(QStringLiteral("Waddle.AppImage"), "old version");
+
+    qputenv("WADDLE_UPDATE_FEED", url(QStringLiteral("release.json")).toUtf8());
+    qputenv("APPIMAGE", QFile::encodeName(appImage));
+    QApplication::setQuitOnLastWindowClosed(false);
+
+    QPointer<MainWindow> w = new MainWindow;
+    w->show();
+    QStringList seen;
+    QTimer clicker;
+    clicker.setInterval(20);
+    connect(&clicker, &QTimer::timeout, this, [&] {
+        QWidget* modal = QApplication::activeModalWidget();
+        if (!modal) return;
+        for (QPushButton* b : modal->findChildren<QPushButton*>()) {
+            if (b->text() == QLatin1String("Install and Restart")) {
+                seen << modal->windowTitle();
+                b->click();
+                return;
+            }
+        }
+    });
+    clicker.start();
+    UpdateManager::instance()->checkNow(w);
+    QTRY_VERIFY_WITH_TIMEOUT(w.isNull(), 10000);   // quit closed (and deleted) the window
+    clicker.stop();
+    QCOMPARE(seen, QStringList{QStringLiteral("Update Available")});
+
+    QFile f(appImage);
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    QCOMPARE(f.readAll(), script);
+    QVERIFY(QFileInfo(appImage).isExecutable());
+    QVERIFY(!QFile::exists(dir.filePath(QStringLiteral(".") + asset + QStringLiteral(".part"))));
+
+    UpdateManager::relaunchIfRequested();
+    auto relaunchArgs = [&] {
+        QFile m(marker);
+        return m.open(QIODevice::ReadOnly) ? QString::fromUtf8(m.readAll()).trimmed() : QString();
+    };
+    QTRY_COMPARE_WITH_TIMEOUT(relaunchArgs(), QStringLiteral("--restore-session"), 5000);
+
+    qunsetenv("WADDLE_UPDATE_FEED");
+    qunsetenv("APPIMAGE");
 }
 
 QTEST_MAIN(WaddleTests)

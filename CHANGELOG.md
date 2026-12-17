@@ -6,7 +6,12 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 
 ### Added
 
+- Waddle tells you when a new version is available and can install it and restart, so you don't have to download it again yourself. It works from the Windows installer, the macOS app and the Linux AppImage, checks GitHub once a day, and can be turned off in Preferences. **Check for Updates…** checks right away.
 - Every download includes Waddle's license, the licenses of the components it bundles, and links to the exact source code. Releases also carry MuPDF's source.
+
+### Changed
+
+- macOS: the app no longer runs in Apple's App Sandbox, so it can replace itself when updating. Your settings are moved over the first time the new version starts.
 
 ## [0.2.0] - 2026-12-17
 

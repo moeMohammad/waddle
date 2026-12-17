@@ -32,12 +32,6 @@ targets:
             LSHandlerRank: Default
             LSItemContentTypes: [com.adobe.pdf]
             NSDocumentClass: $(PRODUCT_MODULE_NAME).WaddleDocument
-    entitlements:
-      path: Waddle/Resources/Waddle.entitlements
-      properties:
-        com.apple.security.app-sandbox: true
-        com.apple.security.files.user-selected.read-write: true
-        com.apple.security.print: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.moeMohammad.Waddle
@@ -46,7 +40,7 @@ targets:
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "-"          # ad-hoc = "Sign to Run Locally"
         DEVELOPMENT_TEAM: ""
-        ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_HARDENED_RUNTIME: YES       # no entitlements: no App Sandbox, so updates can replace the app
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         SWIFT_APPROACHABLE_CONCURRENCY: YES
 

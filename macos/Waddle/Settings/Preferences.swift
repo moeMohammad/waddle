@@ -20,6 +20,10 @@ enum Preferences {
         static let darkPages = "darkPages"
         static let searchMatchCase = "searchMatchCase"
         static let searchWholeWord = "searchWholeWord"
+        static let checkForUpdatesAutomatically = "checkForUpdatesAutomatically"
+        static let lastUpdateCheck = "lastUpdateCheck"
+        static let skippedUpdateVersion = "skippedUpdateVersion"
+        static let updateFailedVersion = UpdateInstaller.failedVersionKey
     }
 
     /// How a file was last being read.
@@ -60,6 +64,7 @@ enum Preferences {
             Key.textColor: "#000000",
             Key.penWidth: 2.0,
             Key.rememberLastPage: true,
+            Key.checkForUpdatesAutomatically: true,
         ])
     }
 
@@ -80,6 +85,28 @@ enum Preferences {
     static var searchWholeWord: Bool {
         get { defaults.bool(forKey: Key.searchWholeWord) }
         set { defaults.set(newValue, forKey: Key.searchWholeWord) }
+    }
+
+    // MARK: Updates
+
+    static var checkForUpdatesAutomatically: Bool { defaults.bool(forKey: Key.checkForUpdatesAutomatically) }
+
+    /// When the last update check succeeded. Failed checks don't count.
+    static var lastUpdateCheck: Date? {
+        get { defaults.object(forKey: Key.lastUpdateCheck) as? Date }
+        set { defaults.set(newValue, forKey: Key.lastUpdateCheck) }
+    }
+
+    /// The version the user chose to skip. Automatic checks don't offer it again.
+    static var skippedUpdateVersion: String? {
+        get { defaults.string(forKey: Key.skippedUpdateVersion) }
+        set { defaults.set(newValue, forKey: Key.skippedUpdateVersion) }
+    }
+
+    /// Set by the swap script when it couldn't replace the app.
+    static var updateFailedVersion: String? {
+        get { defaults.string(forKey: Key.updateFailedVersion) }
+        set { defaults.set(newValue, forKey: Key.updateFailedVersion) }
     }
 
     static var penWidth: CGFloat {

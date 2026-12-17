@@ -19,6 +19,14 @@ public enum NoteEditResult
     Cancel,
 }
 
+public enum UpdateChoice
+{
+    Install,
+    OpenDownloadPage,
+    Skip,
+    Later,
+}
+
 /// <summary>
 /// The app's dialogs. WinUI can only show one ContentDialog per window, so a second one while the
 /// first is open would throw. Showing them through here queues them instead.
@@ -26,6 +34,9 @@ public enum NoteEditResult
 internal static class Dialogs
 {
     private static readonly SemaphoreSlim s_oneAtATime = new(1, 1);
+
+    /// <summary>True while a dialog shown through here is open (or about to open).</summary>
+    public static bool IsOpen => s_oneAtATime.CurrentCount == 0;
 
     private static async Task<ContentDialogResult> Show(ContentDialog dialog, XamlRoot root)
     {
@@ -157,6 +168,60 @@ internal static class Dialogs
         };
     }
 
+    /// <param name="cannotInstallReason">Null if this copy can update itself. Otherwise the dialog
+    /// offers the download page instead, and says why.</param>
+    public static async Task<UpdateChoice> UpdateAvailable(XamlRoot root, string version, string currentVersion, string notes, string? cannotInstallReason)
+    {
+        var content = new StackPanel { Spacing = 12, MinWidth = 420, MaxWidth = 560 };
+        content.Children.Add(new TextBlock { Text = $"Waddle {version} is available. You have {currentVersion}.", TextWrapping = TextWrapping.Wrap });
+        if (cannotInstallReason != null) {
+            content.Children.Add(new TextBlock {
+                Text = cannotInstallReason,
+                TextWrapping = TextWrapping.Wrap,
+                Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"],
+            });
+        }
+        if (notes.Length > 0) {
+            content.Children.Add(new ScrollViewer {
+                MaxHeight = 320,
+                Content = new TextBlock { Text = notes, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true },
+            });
+        }
+        var result = await Show(new ContentDialog {
+            Title = "Update Available",
+            Content = content,
+            PrimaryButtonText = cannotInstallReason == null ? "Install and Restart" : "Open Download Page",
+            SecondaryButtonText = "Skip This Version",
+            CloseButtonText = "Later",
+            DefaultButton = ContentDialogButton.Primary,
+        }, root);
+        return result switch {
+            ContentDialogResult.Primary => cannotInstallReason == null ? UpdateChoice.Install : UpdateChoice.OpenDownloadPage,
+            ContentDialogResult.Secondary => UpdateChoice.Skip,
+            _ => UpdateChoice.Later,
+        };
+    }
+
+    /// <summary>
+    /// Shows a progress dialog with a Cancel button and returns at once. <paramref name="cancelled"/>
+    /// runs if the user closes it; <see cref="ProgressDialog.Finish"/> closes it without that.
+    /// </summary>
+    public static ProgressDialog Progress(XamlRoot root, string title, string message, Action cancelled)
+    {
+        var progress = new ProgressDialog(title, message);
+        _ = RunProgressAsync(progress, root, cancelled);
+        return progress;
+    }
+
+    private static async Task RunProgressAsync(ProgressDialog progress, XamlRoot root, Action cancelled)
+    {
+        await Show(progress.Dialog, root);
+        if (!progress.IsFinished) cancelled();
+    }
+
+    public static async Task Message(XamlRoot root, string title, string message) =>
+        await ShowPanel(root, title, new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap }, "OK");
+
     public static async Task ShowPanel(XamlRoot root, string title, UIElement content, string closeText = "Close") =>
         await Show(new ContentDialog { Title = title, Content = content, CloseButtonText = closeText, DefaultButton = ContentDialogButton.Close }, root);
 
@@ -167,4 +232,44 @@ internal static class Dialogs
             PrimaryButtonText = "OK",
             CloseButtonText = "Cancel",
         }, root) == ContentDialogResult.Primary;
+}
+
+/// <summary>A dialog with a progress bar and a Cancel button. See <see cref="Dialogs.Progress"/>.</summary>
+internal sealed class ProgressDialog
+{
+    private const double BytesPerMegabyte = 1024 * 1024;
+
+    private readonly ProgressBar _bar = new() { Minimum = 0, Maximum = 1, IsIndeterminate = true };
+    private readonly TextBlock _detail = new();
+
+    public ProgressDialog(string title, string message)
+    {
+        var panel = new StackPanel { Spacing = 12, MinWidth = 360 };
+        panel.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(_bar);
+        panel.Children.Add(_detail);
+        Dialog = new ContentDialog { Title = title, Content = panel, CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close };
+        // Finish may come while the dialog still waits behind another one.
+        Dialog.Opened += (_, _) => {
+            if (IsFinished) Dialog.Hide();
+        };
+    }
+
+    public ContentDialog Dialog { get; }
+    public bool IsFinished { get; private set; }
+
+    public void Report(long done, long total)
+    {
+        if (total <= 0) return;
+        _bar.IsIndeterminate = false;
+        _bar.Value = Math.Clamp((double)done / total, 0, 1);
+        _detail.Text = $"{done / BytesPerMegabyte:F1} MB of {total / BytesPerMegabyte:F1} MB";
+    }
+
+    public void Finish()
+    {
+        if (IsFinished) return;
+        IsFinished = true;
+        Dialog.Hide();
+    }
 }

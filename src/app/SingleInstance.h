@@ -14,6 +14,9 @@ public:
     // True if a running instance accepted the files (the caller should exit).
     static bool forwardToRunningInstance(const QStringList& files);
     void listen();
+    // Stop accepting files and remove the socket, so a restarted Waddle becomes
+    // the first instance instead of handing its files back to this one.
+    void stop() { m_server.close(); }
 
 signals:
     // activationToken: XDG activation token from the launcher (may be empty)

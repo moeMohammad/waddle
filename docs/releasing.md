@@ -75,7 +75,7 @@ Only when the user asks for a release. Committing and pushing are part of it, so
    ```
 6. **Watch the Release workflow** (`gh run watch`). The tag starts it. It runs the same tests as CI first and won't build the downloads if any fail. Then it builds the three apps and drafts a GitHub release, using the `## [X.Y.Z]` section of `CHANGELOG.md` as the notes. If the workflow doesn't start (this can happen when the same push also changes the workflow file), run `gh workflow run release.yml --ref vX.Y.Z`.
 7. **Check the draft:** `gh release view vX.Y.Z`. It should list every file in the table below, and the notes should match the changelog.
-8. **Publish only if the user asked to publish:** `gh release edit vX.Y.Z --draft=false`. Otherwise tell them the draft is ready to check.
+8. **Publish only if the user asked to publish:** `gh release edit vX.Y.Z --draft=false`. Otherwise tell them the draft is ready to check. Publishing is what makes every installed copy offer the update within a day: the apps read GitHub's "latest release", which skips drafts and pre-releases.
 
 Never delete or move a tag once it's pushed. If a release is broken, fix it on `main` and release the next patch version.
 
@@ -95,6 +95,8 @@ GitHub Actions builds the downloads for all three apps and attaches them to a Gi
 | `Waddle-<version>-x86_64.AppImage` | Linux x86_64, glibc 2.35+ | `packaging/build-appimage.sh` |
 | `mupdf-<version>-source.tar.gz` | MuPDF's source, which the AGPL requires next to the binaries | the workflow, from mupdf.com |
 | `SHA256SUMS` | checksums of the files above | the workflow |
+
+**The file names are an interface.** The apps' updaters look for `Waddle-<version>-x86_64.AppImage`, `Waddle-<version>-windows-x64-setup.exe`, `Waddle-<version>-macos-arm64.dmg` and `SHA256SUMS` in the latest release. They also show the release notes up to the `## Downloads` heading. Renaming a file, dropping `SHA256SUMS` or renaming that heading breaks updates for every installed copy (see [shared-spec.md](shared-spec.md#updates)).
 
 Every download includes `LICENSE.txt`, `THIRD_PARTY_NOTICES.md`, `SOURCE.txt` and the license texts of what it bundles. See [licensing.md](licensing.md).
 

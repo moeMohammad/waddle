@@ -22,6 +22,11 @@ PreferencesDialog::PreferencesDialog(QWidget* parent) : QDialog(parent)
     m_newWindow->setChecked(Settings::openInNewWindow());
     form->addRow(m_newWindow);
 
+    m_checkUpdates = new QCheckBox(tr("Check for updates automatically"), this);
+    m_checkUpdates->setToolTip(tr("Once a day, Waddle asks GitHub for the latest version. It sends only its own version number."));
+    m_checkUpdates->setChecked(Settings::checkForUpdates());
+    form->addRow(m_checkUpdates);
+
     m_screen = new QComboBox(this);
     m_screen->addItem(tr("Same monitor as the main window"), QString());
     const QString current = Settings::presentationScreen();
@@ -42,6 +47,7 @@ void PreferencesDialog::accept()
 {
     Settings::setRestoreSession(m_restoreSession->isChecked());
     Settings::setOpenInNewWindow(m_newWindow->isChecked());
+    Settings::setCheckForUpdates(m_checkUpdates->isChecked());
     Settings::setPresentationScreen(m_screen->currentData().toString());
     QDialog::accept();
 }

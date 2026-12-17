@@ -51,12 +51,26 @@ Waddle is one product built as separate native apps that share no code. This fil
 | Print | Yes | Yes | Yes |
 | Print preview | Yes (in Print dialog) | Yes (in Print sheet) | Yes (in Print dialog) |
 | EPUB, XPS, CBZ and FB2, read-only | Yes | No, PDF only | Yes |
+| Update check, then install and restart from inside the app | Yes (AppImage) | Yes | Yes (installer) |
 
 Non-goals in every app: editing a PDF's existing text or images, filling forms, and adding digital signatures.
 
 ### Open parity gaps
 
 These rows differ between apps. The hand tool, the link prompt and session restore are candidates to close. The EPUB row exists because PDFKit only reads PDF.
+
+## Updates
+
+Every app checks GitHub for a newer release and can install it itself. The apps share this behaviour, not code.
+
+- **Feed:** `GET https://api.github.com/repos/moeMohammad/waddle/releases/latest` (drafts and pre-releases excluded) with `Accept: application/vnd.github+json` and `User-Agent: Waddle/<version>`. Nothing else about the user or machine is sent. The env var `WADDLE_UPDATE_FEED` replaces the URL, for testing only.
+- **Fields:** `tag_name` (leading `v` stripped), `html_url`, `body`, and `assets[]` (`name`, `browser_download_url`, `size`). The notes shown are `body` up to the `## Downloads` heading: rendered as Markdown on Linux, and as simplified text (headings and bullets) on macOS and Windows.
+- **Newer** means a strictly greater numeric MAJOR.MINOR.PATCH. A tag that doesn't parse is never offered.
+- **Assets:** `Waddle-<v>-x86_64.AppImage`, `Waddle-<v>-windows-x64-setup.exe` and `Waddle-<v>-macos-arm64.dmg`, plus `SHA256SUMS`. The release workflow produces these names, so **renaming a release asset breaks updates** for every installed copy.
+- **Integrity:** the download must match the asset's `size` and its line in the same release's `SHA256SUMS`. Anything else is deleted and never run.
+- **When:** automatically a few seconds after launch and then hourly, but only if "Check for updates automatically" is on (default) and the last successful check was 24 hours ago or more. Automatic checks are silent when up to date or offline, and they don't interrupt a presentation or full screen. The manual **Check for Updates…** command (Help menu on Linux and Windows, app menu on macOS) reports "You're using the latest version (X)" or the error.
+- **Prompt:** "Update Available", "Waddle <new> is available. You have <current>.", the notes, and **Install and Restart**, **Skip This Version** and **Later**. A skipped version isn't offered automatically again, but a manual check still offers it. An install that can't update itself shows **Open Download Page** instead, with the reason.
+- **Installing** downloads with progress and Cancel, verifies, and goes through the normal quit path, so unsaved annotations get the usual Save/Discard/Cancel prompt. The new version then starts with the previous tabs. Which installs can update themselves, and how the swap works, is in each platform doc.
 
 ## File format
 

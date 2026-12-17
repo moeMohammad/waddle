@@ -15,5 +15,6 @@ public:
 private:
     QCheckBox* m_restoreSession;
     QCheckBox* m_newWindow;
+    QCheckBox* m_checkUpdates;
     QComboBox* m_screen;
 };

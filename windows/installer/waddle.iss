@@ -34,6 +34,10 @@ WizardStyle=modern
 ChangesAssociations=yes
 ; Windows can't replace a running .exe. Setup asks the user to quit Waddle, which may
 ; hold unsaved annotations, rather than closing it.
+; Waddle's own updater (engine/Updates.cs, UpdateInstall) relies on this: it quits through
+; the usual Save/Discard/Cancel prompts, and a hidden helper starts this installer with
+; /SILENT /SUPPRESSMSGBOXES /NORESTART only once Waddle has exited, then relaunches it.
+; The updater also detects an installed copy by unins000.exe next to Waddle.exe.
 CloseApplications=no
 
 [Tasks]
@@ -66,4 +70,6 @@ Root: HKA; Subkey: "Software\Classes\.cbz\OpenWithProgids"; ValueType: none; Val
 Root: HKA; Subkey: "Software\Classes\.fb2\OpenWithProgids"; ValueType: none; ValueName: "Waddle.Document"; Flags: uninsdeletevalue
 
 [Run]
+; Keep skipifsilent: after a silent install the updater's helper relaunches Waddle itself,
+; so launching it here as well would start it twice.
 Filename: "{app}\Waddle.exe"; Description: "{cm:LaunchProgram,Waddle}"; Flags: nowait postinstall skipifsilent

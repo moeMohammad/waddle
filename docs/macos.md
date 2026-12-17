@@ -39,7 +39,7 @@ Ask the user before changing any of these.
 | Saving | Explicit: `autosavesInPlace` is false, so the file never changes without a save |
 | Loading | `PDFDocument(data:)`, with the whole file in memory |
 | Dependencies | Apple frameworks only, no third-party Swift packages |
-| Sandbox | App Sandbox on, with read/write access to user-selected files and printing |
+| Sandbox | Off: no entitlements at all, hardened runtime on. 0.2.0 and earlier were sandboxed; the sandbox was removed so the app can replace itself when updating and its downloads aren't quarantined |
 | Minimum macOS | 14.0 |
 | Signing | Ad-hoc, automatic on every build |
 
@@ -56,7 +56,7 @@ macos/
   shared/waddle.svg       copy of the master logo
   Waddle/
     App/
-      main.swift, AppDelegate.swift   launch, Settings, reopen closed tab
+      main.swift, AppDelegate.swift   launch, Settings, reopen closed tab, settings migration and update hooks
       MainMenu.swift                  the whole menu bar, built in code
     Document/
       WaddleDocument.swift            NSDocument: load, save, revert, passwords, signature warning
@@ -80,7 +80,14 @@ macos/
       PresentationPDFView.swift       presentation keys, clicker, clicks and scroll wheel
     Settings/
       Preferences.swift               UserDefaults keys and typed accessors
+      SettingsMigration.swift         copies the settings out of the old sandbox container, once
       SettingsWindowController.swift  SwiftUI form
+    Update/
+      UpdateFeed.swift                pure logic: feed, versions, notes, SHA256SUMS, can-self-update decision
+      UpdateController.swift          scheduling, prompts, download → stage → quit → swap
+      UpdateDownload.swift            URLSession download with progress, size and SHA-256 checks
+      UpdateInstaller.swift           hdiutil/ditto staging and the swap script run after quitting
+      UpdateProgressWindow.swift      progress bar with Cancel
     Window/
       DocumentWindowController.swift  window, native tabs, most menu actions
       DocumentSplitViewController.swift, ReaderViewController.swift
@@ -88,9 +95,10 @@ macos/
       SidebarViewController.swift     switches thumbnails, outline, bookmarks and annotations
       ThumbnailViewController.swift, OutlineViewController.swift
       ListPaneViewController.swift    simple list, used for bookmarks and annotations
-    Resources/                        icons, Info.plist, entitlements
+    Resources/                        icons, Info.plist (no entitlements file: the app isn't sandboxed)
   WaddleTests/
     AnnotationRoundTripTests.swift, FeatureTests.swift, ViewThreadingTests.swift
+    UpdateTests.swift                 update logic, verification, swap script, settings migration
     TestPDF.swift                     makes the test PDF
 ```
 
@@ -140,6 +148,24 @@ PDF page space is in points with the origin at the **bottom left** of the page. 
 - A note's popup must be removed before the note.
 - `PDFThumbnailView` ignores `/Rotate`, so the sidebar draws its own thumbnails (`ThumbnailViewController`).
 
+### No sandbox, and the settings migration
+- The app has no entitlements file. Don't add `com.apple.security.app-sandbox` back: a sandboxed app can't replace its own bundle, and everything it downloads is quarantined, so every update would hit Gatekeeper's Open Anyway block. Don't set `LSFileQuarantineEnabled` in Info.plist for the same reason.
+- Up to 0.2.0 the settings lived in `~/Library/Containers/io.github.moeMohammad.Waddle/Data/Library/Preferences/io.github.moeMohammad.Waddle.plist`. `SettingsMigration` runs in `applicationWillFinishLaunching` (before Finder opens or restored windows read any setting): if `didMigrateSandboxSettings` isn't set and that plist exists, it copies every key the normal domain doesn't have yet into `UserDefaults.standard`, then sets the flag. The app keeps nothing else in its container (no Application Support or Caches files of its own). Saved window state in the container isn't migrated, so the first launch without the sandbox opens no windows.
+- macOS may ask "Waddle would like to access data from other apps" the first time, because the ad-hoc signature changes with every build. Allowing it lets the settings migrate; refusing leaves the defaults. The flag is set either way.
+- Reopen Closed Tab opens the plain file URL; it no longer goes through the recent list for sandbox access. Open Recent uses NSDocumentController's list, whose bookmarks from the sandboxed versions should still resolve without the sandbox (not yet checked on a real upgrade).
+
+### Updates
+The shared behaviour is in [shared-spec.md](shared-spec.md) (Updates). On the Mac:
+- **Menu and setting:** Waddle ▸ Check for Updates… (under About). Settings ▸ General ▸ "Check for updates automatically" (`checkForUpdatesAutomatically`, default on). `lastUpdateCheck` holds the time of the last *successful* check and `skippedUpdateVersion` the skipped version.
+- **When:** `UpdateController.start()` runs an automatic check 5 seconds after launch and then every hour. A run reaches the network only when the setting is on and the last successful check was 24 hours ago or more. Errors are silent and don't count as a check. If there's an update to offer while a presentation, a full-screen window, a modal window or a sheet is up, the run doesn't record the check, so the next hourly run asks again. Manual checks always show their result, including "You're using the latest version (X)." and errors.
+- **Feed:** `GET https://api.github.com/repos/moeMohammad/waddle/releases/latest` with an ephemeral URLSession (no cookies or cache), `Accept: application/vnd.github+json` and `User-Agent: Waddle/<version>`. Set `WADDLE_UPDATE_FEED` to a URL or file path to use another feed; with a local file feed the downloads don't have to be HTTPS.
+- **Prompt:** "Update Available", "Waddle <new> is available. You have <current>.", the release notes up to `## Downloads` (headings bold, bullets, inline Markdown reduced to text), and **Install and Restart** / **Skip This Version** / **Later** (Esc). When this copy can't update itself the first button is **Open Download Page** and the reason is shown: the app runs from `/AppTranslocation/` ("Move Waddle to the Applications folder to enable updates."), its folder isn't writable, the Mac isn't Apple silicon (checked with `hw.optional.arm64`, so a universal build under Rosetta still updates), or the release has no `Waddle-<v>-macos-arm64.dmg` or no `SHA256SUMS`.
+- **Install:** download `SHA256SUMS`, then the dmg (`FileDownload`, progress window with Cancel) into a temporary folder, check the size and SHA-256, mount it with `hdiutil attach -nobrowse -readonly -noautoopen -mountpoint`, `ditto` its `Waddle.app` to a hidden `.Waddle-update-<uuid>.app` next to the running app (same volume, so the swap is a rename), detach, check the copy's bundle identifier and version, and run `xattr -dr com.apple.quarantine` on it.
+- **Quit and swap:** each edited document gets the normal Save / Don't Save / Cancel sheet (`canClose`). Cancel aborts the update and deletes the staged copy. Don't Save marks the document clean so quitting doesn't ask again; its window stays open and is restored from the file on disk. Then `NSApp.terminate`. In `applicationWillTerminate` the app starts `/bin/sh -c UpdateInstaller.swapScript` with its PID and the paths as arguments (nothing is pasted into the script). The script waits up to 60 seconds for the PID to exit, moves the old app to `.Waddle-old-<uuid>.app`, moves the staged copy into place (putting the old app back if that fails), deletes the old app and runs `open` on the app. If it couldn't swap, it writes `updateFailedVersion` with `defaults write`, and the relaunched app says so and offers the download page.
+- **Privacy:** Waddle contacts api.github.com about once a day to check for updates (after a failed check it tries again the next hour), sends only its version in the User-Agent, and the Settings checkbox turns it off. Downloads only happen after the user clicks Install and Restart.
+- Blocking work (`hdiutil`, `ditto`, hashing) runs in `Task.detached` and the helpers in `UpdateFeed`, `UpdateInstaller`, `UpdateVerification` and `FileDownload` are `nonisolated`. With approachable concurrency a plain `nonisolated async` function runs on the caller's actor, so it would block the main thread.
+- macOS's App Management protection may stop the swap for an app with no Team ID. The script then restores the old app and the next launch reports it. Not verified on a real install yet.
+
 ---
 
 ## Testing
@@ -147,7 +173,9 @@ PDF page space is in points with the origin at the **bottom left** of the page. 
 - CI (`.github/workflows/ci.yml`) runs `test.sh` and `build.sh` on a GitHub macOS runner on every push and pull request, so the Mac app gets checked even when you change it from another OS. A green run doesn't replace the install step of the definition of done.
 - `macos/scripts/test.sh` runs the `WaddleTests` target.
 - **Add a test** when you change annotations, saving or anything PDFKit reads off the main thread. Make PDFs with `TestPDF.swift`, and never write to the user's documents.
-- Things the tests can't cover (tell the user to check by hand when relevant): presentation on a second display, opening from Finder, stylus pressure.
+- `UpdateTests` covers the update logic with JSON strings and temporary files: feed parsing, version order, notes, SHA256SUMS, the can-self-update decision, the automatic-check timing and outcome, size and hash checks, the bundle check, the swap script itself (in a temporary folder, without relaunching) and the settings migration. They never use the network or the app's real settings: the migration test uses a `UserDefaults(suiteName:)` it deletes afterwards. The app skips the migration and update checks when it runs as the test host.
+- To try an update by hand, serve a release JSON (with a higher `tag_name`) from a file and start the binary with `WADDLE_UPDATE_FEED=/path/to/feed.json /Applications/Waddle.app/Contents/MacOS/Waddle`. Its asset URLs can be `file://` URLs to a dmg from `make-dmg.sh` (renamed to `Waddle-<v>-macos-arm64.dmg`, with its built version set to `<v>`) and a matching `SHA256SUMS`.
+- Things the tests can't cover (tell the user to check by hand when relevant): presentation on a second display, opening from Finder, stylus pressure, a real update (download, mount, quit, swap, relaunch) and the one-time settings migration from the sandbox container.
 
 ## Definition of done for a change
 

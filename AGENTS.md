@@ -18,17 +18,16 @@ Check which OS you're on first, then read that platform's doc before changing it
 
 ## Adding a feature
 
-**A feature request applies only to the platform you're working on, which is this machine's OS, unless the user names others.** Don't change the other apps.
+**A feature request applies to all three apps unless the user names a platform.** If it's unclear whether a feature belongs in all of them (it only makes sense on one OS, or the request hints at one platform), ask the user before you start.
 
-1. **Build it in this platform's app,** using its own conventions and frameworks.
-2. **Push back only if the feature won't work on this platform.** Being harder, slower or more code isn't a reason. If it really can't work, explain why and suggest the closest alternative.
+1. **Build it in each app,** using that app's own conventions and frameworks. The apps share behaviour, not code: follow `docs/shared-spec.md`, and read each platform doc before changing its code.
+2. **Push back only if the feature won't work on a platform.** Being harder, slower or more code isn't a reason. If it really can't work there, explain why and suggest the closest alternative.
 3. **Update the docs in the same change:**
-   - `docs/shared-spec.md`: the feature table, plus any change to the format, shortcuts or defaults. A feature only one app has shows as No for the others.
-   - The platform doc, if the architecture, layout, commands or pitfalls changed.
+   - `docs/shared-spec.md`: the feature table, plus any change to the format, shortcuts or defaults. A feature an app doesn't have shows as No for it.
+   - Each platform doc whose architecture, layout, commands or pitfalls changed.
    - `README.md`, if users will notice the change.
-4. **When you're done, ask the user whether they want it on the other platforms.** Name the features, and wait for their answer before changing those apps.
 
-If the user asks for work on a platform you can't build here, still write its code. Then say plainly what wasn't built or tested, and give them the commands to run there. Never report that code as verified. Each app only builds on its own OS.
+Each app only builds on its own OS. Build and test the app for this machine's OS as its definition of done says. For the others, still write the code, then say plainly that it wasn't built or tested here. CI compiles and tests all three on every push (see below), so offer to push a branch to check them. Never report unbuilt code as verified.
 
 ## CI and releases
 

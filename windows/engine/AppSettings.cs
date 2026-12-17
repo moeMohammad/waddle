@@ -53,6 +53,12 @@ public sealed class AppSettings
     public bool DarkPages { get; set; }
     public bool SearchMatchCase { get; set; }
     public bool SearchWholeWord { get; set; }
+    /// <summary>Check GitHub for a newer release once a day. Preferences has the checkbox.</summary>
+    public bool CheckForUpdates { get; set; } = true;
+    /// <summary>When the last check succeeded, in UTC ticks. 0 means never.</summary>
+    public long LastUpdateCheck { get; set; }
+    /// <summary>A version the user chose to skip. Only a manual check offers it again.</summary>
+    public string SkippedVersion { get; set; } = "";
     public ToolDefaults Tools { get; set; } = new();
     public List<string> RecentFiles { get; set; } = [];
     public List<SessionEntry> Session { get; set; } = [];

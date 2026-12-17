@@ -2,6 +2,7 @@ import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private lazy var settings = SettingsWindowController()
+    private lazy var updates = UpdateController()
     private var closedDocuments: [URL] = []
 
     static let homepage = URL(string: "https://github.com/moeMohammad/waddle")!
@@ -11,8 +12,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 
+    /// Before documents open (from Finder or state restoration), which read the settings.
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        if !isRunningTests { SettingsMigration.migrateFromSandboxContainer() }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         Preferences.registerDefaults()
+        if !isRunningTests { updates.start() }
         NSWindow.allowsAutomaticWindowTabbing = true
         // Launched without files (not from Finder): show the Open panel like Preview does.
         let isDefaultLaunch = notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? true
@@ -35,6 +42,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc func showSettings(_ sender: Any?) { settings.showWindow(sender) }
 
+    @objc func checkForUpdates(_ sender: Any?) { updates.checkNow() }
+
     private var waddleDocuments: [WaddleDocument] {
         NSDocumentController.shared.documents.compactMap { $0 as? WaddleDocument }
     }
@@ -51,6 +60,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         for controller in waddleDocuments.flatMap(\.windowControllers) {
             (controller as? DocumentWindowController)?.saveReadingState()
         }
+        // Quitting is certain now: start swapping in an update the user agreed to install.
+        updates.applicationWillTerminate()
     }
 
     // MARK: Reopen closed tab
@@ -63,15 +74,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc func reopenClosedTab(_ sender: Any?) {
         guard let url = closedDocuments.popLast() else { return }
-        // The sandbox allows a closed file again through the recent list, which holds its access.
-        let recent = NSDocumentController.shared.recentDocumentURLs.first { $0.path == url.path }
-        NSDocumentController.shared.openDocument(withContentsOf: recent ?? url, display: true) { _, _, error in
+        NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, error in
             if let error { NSApp.presentError(error) }
         }
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        item.action == #selector(reopenClosedTab(_:)) ? !closedDocuments.isEmpty : true
+        if item.action == #selector(reopenClosedTab(_:)) { return !closedDocuments.isEmpty }
+        if item.action == #selector(checkForUpdates(_:)) { return updates.canCheck }
+        return true
     }
 
     @objc func showHelp(_ sender: Any?) { NSWorkspace.shared.open(Self.homepage) }

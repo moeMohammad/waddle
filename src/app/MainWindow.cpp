@@ -2,6 +2,7 @@
 
 #include "app/AboutDialog.h"
 #include "app/PreferencesDialog.h"
+#include "app/UpdateManager.h"
 #include "mupdf/Document.h"
 #include "present/PresentationWindow.h"
 #include "tools/AnnotationController.h"
@@ -129,16 +130,7 @@ void MainWindow::createActions()
     m_print = make(tr("&Print…"), {"document-print"}, QKeySequence::Print, [this] {
         if (auto* t = currentTab()) t->print();
     });
-    m_quit = make(tr("&Quit"), {"application-exit"}, QKeySequence::Quit, [] {
-        // Ask first, so Cancel leaves every window open, and save the session
-        // while all the windows still exist.
-        const QList<MainWindow*> all = g_windows;
-        for (MainWindow* w : all)
-            if (!w->maybeSaveTabs()) return;
-        saveSession();
-        g_quitting = true;
-        for (MainWindow* w : all) w->close();
-    });
+    m_quit = make(tr("&Quit"), {"application-exit"}, QKeySequence::Quit, [] { quitAll(); });
 
     m_undo = make(tr("&Undo"), {"edit-undo"}, QKeySequence::Undo, [this] {
         if (auto* t = currentTab()) t->document()->undo();
@@ -359,6 +351,8 @@ void MainWindow::createMenus()
     tools->addAction(tr("Annotation &Color…"), this, &MainWindow::chooseToolColor);
 
     QMenu* help = menuBar()->addMenu(tr("&Help"));
+    help->addAction(tr("Check for &Updates…"), this, [this] { UpdateManager::instance()->checkNow(this); });
+    help->addSeparator();
     help->addAction(m_about);
 }
 
@@ -818,6 +812,19 @@ void MainWindow::saveSession()
 }
 
 void MainWindow::setSessionSavingEnabled(bool on) { g_saveSessions = on; }
+
+bool MainWindow::quitAll()
+{
+    // Ask first, so Cancel leaves every window open, and save the session
+    // while all the windows still exist.
+    const QList<MainWindow*> all = g_windows;
+    for (MainWindow* w : all)
+        if (!w->maybeSaveTabs()) return false;
+    saveSession();
+    g_quitting = true;
+    for (MainWindow* w : all) w->close();
+    return true;
+}
 
 bool MainWindow::maybeSaveTabs()
 {

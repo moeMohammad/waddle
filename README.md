@@ -20,6 +20,8 @@ Get the latest build from [Releases](https://github.com/moeMohammad/waddle/relea
 - **macOS 14+ (Apple silicon):** `Waddle-<version>-macos-arm64.dmg`. The app isn't notarized, so the first time, open it, then choose **Open Anyway** in *System Settings → Privacy & Security*.
 - **Linux (x86_64):** `Waddle-<version>-x86_64.AppImage`. Make it executable (`chmod +x`) and run it.
 
+Waddle tells you when a new version is out and can install it and restart, with no manual download. That works from the Windows installer, the macOS app and the Linux AppImage. It checks GitHub once a day and sends only its version number. Turn it off in Preferences/Settings → "Check for updates automatically", or check by hand with **Check for Updates…**.
+
 What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 To build from source instead, see below. Maintainers: [docs/releasing.md](docs/releasing.md).

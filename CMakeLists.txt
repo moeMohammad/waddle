@@ -48,7 +48,7 @@ endforeach()
 # Everything except main() lives in a static library shared with the tests.
 add_library(waddle_core STATIC
   src/app/MainWindow.cpp src/app/SingleInstance.cpp src/app/Settings.cpp
-  src/app/AboutDialog.cpp src/app/PreferencesDialog.cpp
+  src/app/AboutDialog.cpp src/app/PreferencesDialog.cpp src/app/Updater.cpp src/app/UpdateManager.cpp
   src/mupdf/MuContext.cpp src/mupdf/Document.cpp
   src/render/RenderQueue.cpp src/render/PageCache.cpp
   src/view/DocumentTab.cpp src/view/DocumentView.cpp src/view/Sidebar.cpp src/view/SearchBar.cpp

@@ -37,6 +37,9 @@ public:
     static void saveSession();
     // Off for independent --new-window instances, which must not replace the main session.
     static void setSessionSavingEnabled(bool on);
+    // Quit: Save/Discard/Cancel for every window, save the session, close them all.
+    // False if the user cancelled.
+    static bool quitAll();
 
 protected:
     void closeEvent(QCloseEvent* e) override;

@@ -142,6 +142,13 @@ void setOpenInNewWindow(bool on) { QSettings().setValue("openInNewWindow", on); 
 QString presentationScreen() { return QSettings().value("presentationScreen").toString(); }
 void setPresentationScreen(const QString& name) { QSettings().setValue("presentationScreen", name); }
 
+bool checkForUpdates() { return QSettings().value("updates/checkAutomatically", true).toBool(); }
+void setCheckForUpdates(bool on) { QSettings().setValue("updates/checkAutomatically", on); }
+QDateTime lastUpdateCheck() { return QSettings().value("updates/lastCheck").toDateTime(); }
+void setLastUpdateCheck(const QDateTime& when) { QSettings().setValue("updates/lastCheck", when); }
+QString skippedUpdateVersion() { return QSettings().value("updates/skippedVersion").toString(); }
+void setSkippedUpdateVersion(const QString& version) { QSettings().setValue("updates/skippedVersion", version); }
+
 bool searchMatchCase() { return QSettings().value("searchMatchCase", false).toBool(); }
 void setSearchMatchCase(bool on) { QSettings().setValue("searchMatchCase", on); }
 bool searchWholeWord() { return QSettings().value("searchWholeWord", false).toBool(); }

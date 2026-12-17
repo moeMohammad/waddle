@@ -89,6 +89,9 @@ public sealed partial class MainWindow : Window
     internal void TestPrint() => _ = PrintAsync();
 #endif
     private IEnumerable<TabViewItem> AllTabs => Tabs.TabItems.OfType<TabViewItem>();
+    internal XamlRoot DialogRoot => Root.XamlRoot;
+    internal bool IsPresentingOrFullScreen =>
+        _presentation != null || AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
 
     // ---- Menus ---------------------------------------------------------------------------
 
@@ -183,6 +186,8 @@ public sealed partial class MainWindow : Window
         AddItem(go, "Previous Tab", VirtualKey.Tab, CtrlShift, () => CycleTab(-1));
 
         var help = AddMenu("Help");
+        AddItem(help, "Check for Updates…", VirtualKey.None, None, () => _ = Updater.CheckNowAsync(this));
+        help.Items.Add(new MenuFlyoutSeparator());
         AddItem(help, "About Waddle", VirtualKey.None, None, () => _ = ShowAboutAsync());
 
         for (var i = 1; i <= MaxTabShortcuts; ++i) {
@@ -364,6 +369,7 @@ public sealed partial class MainWindow : Window
         var settings = App.Settings;
         var restore = new CheckBox { Content = "Reopen the previous tabs when Waddle starts without files", IsChecked = settings.RestoreSession };
         var newWindow = new CheckBox { Content = "Open files from Explorer in a new window instead of a tab", IsChecked = settings.OpenInNewWindow };
+        var updates = new CheckBox { Content = "Check for updates automatically", IsChecked = settings.CheckForUpdates };
         var screens = new ComboBox { Header = "Presentation display", HorizontalAlignment = HorizontalAlignment.Stretch };
         screens.Items.Add("The window's display");
         var displays = DisplayArea.FindAll();
@@ -378,11 +384,13 @@ public sealed partial class MainWindow : Window
         var panel = new StackPanel { Spacing = 12, MinWidth = 400 };
         panel.Children.Add(restore);
         panel.Children.Add(newWindow);
+        panel.Children.Add(updates);
         panel.Children.Add(screens);
         if (!await Dialogs.ShowForm(Root.XamlRoot, "Preferences", panel)) return;
 
         settings.RestoreSession = restore.IsChecked == true;
         settings.OpenInNewWindow = newWindow.IsChecked == true;
+        settings.CheckForUpdates = updates.IsChecked == true;
         settings.PresentationScreen = screens.SelectedIndex > 0 ? DisplayKey(displays[screens.SelectedIndex - 1]) : "";
         App.SaveSettings();
     }
@@ -632,27 +640,51 @@ public sealed partial class MainWindow : Window
     {
         if (_closeConfirmed) return;
         args.Cancel = true;
+        if (!await ConfirmCloseAsync()) return;
+        SaveSession();
+        CloseConfirmed();
+    }
+
+    /// <summary>The Save/Discard/Cancel prompt for each tab with unsaved annotations. False if the user cancelled.</summary>
+    internal async Task<bool> ConfirmCloseAsync()
+    {
         foreach (var tab in AllTabs.ToArray()) {
             if (tab.Content is not DocumentTab content) continue;
             content.View.CommitTextBox();
             if (!content.IsModified) continue;
+            Activate();   // an update quits every window, so this one may be behind
             Tabs.SelectedItem = tab;
-            if (!await content.MaybeSaveAsync()) return;
+            if (!await content.MaybeSaveAsync()) return false;
         }
-        SaveSession();
+        return true;
+    }
+
+    /// <summary>Closes without asking again. Call after <see cref="ConfirmCloseAsync"/> and saving the session.</summary>
+    internal void CloseConfirmed()
+    {
         _closeConfirmed = true;
         Close();
     }
 
     private void SaveSession()
     {
-        foreach (var tab in AllTabs) (tab.Content as DocumentTab)?.StoreState();
+        StoreTabStates();
         if (!Program.Independent && App.Current?.IsLastWindow == true) {
-            App.Settings.Session = AllTabs.Select(tab => new SessionEntry { Path = ((DocumentTab)tab.Content).FilePath }).ToList();
-            App.Settings.SessionIndex = Tabs.SelectedIndex;
+            App.Settings.Session = SessionEntries().ToList();
+            App.Settings.SessionIndex = SelectedTabIndex;
         }
         App.SaveSettings();
     }
+
+    internal void StoreTabStates()
+    {
+        foreach (var tab in AllTabs) (tab.Content as DocumentTab)?.StoreState();
+    }
+
+    internal IEnumerable<SessionEntry> SessionEntries() =>
+        AllTabs.Select(tab => tab.Content).OfType<DocumentTab>().Select(tab => new SessionEntry { Path = tab.FilePath });
+
+    internal int SelectedTabIndex => Tabs.SelectedIndex;
 
     private void DisposeTabs()
     {
