@@ -12,7 +12,7 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 
 ### Changed
 
-- Linux wheel scrolling is slower and more predictable. Each notch moves the same distance regardless of how fast you turn the wheel. Adjust **Mouse wheel speed** in **Edit → Preferences** from 25% to 300%.
+- Linux wheel scrolling now moves 258 logical pixels per notch with the default three-line setting. Each notch moves the same distance regardless of how fast you turn the wheel. Adjust **Mouse wheel speed** in **Edit → Preferences** from 25% to 300%.
 - macOS: the app no longer runs in Apple's App Sandbox, so it can replace itself when updating. Your settings are moved over the first time the new version starts.
 
 ### Fixed
