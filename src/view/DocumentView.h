@@ -134,9 +134,9 @@ private:
     void setZoomInternal(double zoom, QPointF anchor);
     // Wheel and key scrolling glide; everything else (jumps, dragging, the
     // scroll bars) sets the scroll bars directly, which ends a glide.
-    void glideBy(QPointF delta, bool rolling = false);
+    void glideBy(QPointF delta, SmoothScroller::Input input = SmoothScroller::Input::Key);
     void glideFrame();
-    void stopGlide(bool resetWheel = true);
+    void stopGlide();
     bool glideInterrupted() const;
 
     std::shared_ptr<Document> m_doc;
@@ -171,10 +171,6 @@ private:
     QElapsedTimer m_glideClock;
     QPointF m_glidePos;    // exact position; the scroll bars hold it rounded
     QPoint m_glideSet;     // the scroll bar values the glide last set
-    QElapsedTimer m_wheelClock;
-    QPointF m_lastNotches;
-    quint64 m_lastWheelTime = 0;
-    double m_wheelBoost = 1;
 
     // input state
     Press m_press = Press::None;

@@ -8,17 +8,17 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 
 - Waddle tells you when a new version is available and can install it and restart, so you don't have to download it again yourself. It works from the Windows installer, the macOS app and the Linux AppImage, checks GitHub once a day, and can be turned off in Preferences. **Check for Updates…** checks right away.
 - Every download includes Waddle's license, the licenses of the components it bundles, and links to the exact source code. Releases also carry MuPDF's source.
-- Linux: smooth scrolling. The mouse wheel and the arrow, Page Up/Down and Space keys glide instead of jumping, and spinning the wheel fast increases the distance per notch. Scrolling also paints less per frame and renders further ahead in the direction you're going.
+- Linux: smooth scrolling. The mouse wheel and the arrow, Page Up/Down and Space keys ease into motion and glide to a stop. Scrolling also paints less per frame and renders further ahead in the direction you're going.
 
 ### Changed
 
-- On Linux, each wheel notch moves farther and a steady roll builds up to three times the distance per notch. Adjust **Mouse wheel speed** in **Edit → Preferences** from 25% to 300%.
+- Linux wheel scrolling is slower and more predictable. Each notch moves the same distance regardless of how fast you turn the wheel. Adjust **Mouse wheel speed** in **Edit → Preferences** from 25% to 300%.
 - macOS: the app no longer runs in Apple's App Sandbox, so it can replace itself when updating. Your settings are moved over the first time the new version starts.
 
 ### Fixed
 
 - Linux waits for active page renders when quitting to prevent a crash if a page was still rendering.
-- Linux wheel scrolling now follows Wayland frame callbacks, carries speed between notches and stops promptly at the end of a roll. Scrolling on scaled displays also avoids copying an entire page every frame.
+- Linux wheel scrolling now follows Wayland frame callbacks, carries speed between notches and stops promptly at the end of a roll. On scaled displays the view moves in physical pixel increments and avoids copying an entire page every frame.
 
 ## [0.2.0] - 2026-12-17
 

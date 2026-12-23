@@ -38,9 +38,7 @@ constexpr double kMinZoom = 0.1;
 constexpr double kMaxZoom = 8.0;
 constexpr int kMaxHistory = 100;
 constexpr double kLineStep = 50;       // logical px per arrow key
-constexpr double kWheelLineStep = 120;  // logical px per wheel "line" (KDE's default is 3 lines a notch)
-constexpr double kWheelFastRate = 5;   // notches per second where wheel acceleration starts
-constexpr double kWheelMaxBoost = 3;
+constexpr double kWheelLineStep = 96; // logical px per line, 3 lines per notch by default
 constexpr int kPrefetchAhead = 3;      // pages rendered beyond the visible ones, in the scroll direction
 constexpr int kPrefetchBehind = 1;
 const double kZoomSteps[] = {0.1, 0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5,
@@ -206,9 +204,13 @@ void DocumentView::updateScrollBars()
 QPointF DocumentView::contentOffset() const
 {
     const double vw = viewport()->width();
-    const double x = m_contentSize.width() < vw ? std::round((vw - m_contentSize.width()) / 2)
-                                                : -horizontalScrollBar()->value();
-    return QPointF(x, -verticalScrollBar()->value());
+    // Keep the fractional glide position until pageViewRect snaps it to
+    // physical pixels. Rounding to a logical pixel first skips screen pixels
+    // on scaled displays, especially during the slow end of a glide.
+    const QPoint bars(horizontalScrollBar()->value(), verticalScrollBar()->value());
+    const QPointF pos = m_glide.active() && bars == m_glideSet ? m_glidePos : QPointF(bars);
+    const double x = m_contentSize.width() < vw ? std::round((vw - m_contentSize.width()) / 2) : -pos.x();
+    return QPointF(x, -pos.y());
 }
 
 QRectF DocumentView::pageViewRect(int page) const
@@ -226,7 +228,7 @@ void DocumentView::visibleRange(int* first, int* last) const
     *first = 0;
     *last = -1;
     if (m_pageRects.isEmpty()) return;
-    const double top = verticalScrollBar()->value();
+    const double top = -contentOffset().y();
     const double bottom = top + viewport()->height();
     int i = int(std::lower_bound(m_rowBottoms.cbegin(), m_rowBottoms.cend(), top) - m_rowBottoms.cbegin());
     if (i >= m_pageRects.size()) i = int(m_pageRects.size()) - 1;
@@ -523,7 +525,12 @@ void DocumentView::requestPages(int first, int last)
     const int gen = m_generation->load();
     const int n = m_doc->pageCount();
     QPointer<DocumentView> self(this);
-    auto done = [self] { if (self) self->viewport()->update(); };
+    // A prefetched page finishing off screen must not submit an extra
+    // frame midway between two scrolling frames.
+    auto done = [self](int page) {
+        if (self && page >= self->m_lastFirst && page <= self->m_lastLast)
+            self->viewport()->update();
+    };
 
     auto requestWhole = [&](int page, double scale, int priority) {
         RenderQueue::Request r;
@@ -537,7 +544,7 @@ void DocumentView::requestPages(int first, int last)
         r.priority = priority;
         r.generation = m_generation;
         r.requestGeneration = gen;
-        RenderQueue::instance().request(r, this, done);
+        RenderQueue::instance().request(r, this, [done, page] { done(page); });
     };
 
     const int before = m_scrollDir < 0 ? kPrefetchAhead : kPrefetchBehind;
@@ -573,7 +580,7 @@ void DocumentView::requestPages(int first, int last)
                 r.priority = RenderQueue::Visible;
                 r.generation = m_generation;
                 r.requestGeneration = gen;
-                RenderQueue::instance().request(r, this, done);
+                RenderQueue::instance().request(r, this, [done, page] { done(page); });
             }
     }
 }
@@ -804,34 +811,9 @@ void DocumentView::wheelEvent(QWheelEvent* e)
     QPointF notches = QPointF(angle) / 120.0;
     if (e->modifiers() & Qt::ShiftModifier && notches.x() == 0) notches = QPointF(notches.y(), 0);
 
-    // Discard an interrupted glide before recording the new roll.
-    if (m_glide.active() && glideInterrupted()) stopGlide();
-
-    // Use the time between physical inputs even when painting delayed
-    // dispatch. Synthetic events may lack timestamps, so keep a local clock.
-    double seconds = 1;
-    if (m_wheelClock.isValid()) {
-        if (m_lastWheelTime && e->timestamp() >= m_lastWheelTime)
-            seconds = (e->timestamp() - m_lastWheelTime) / 1000.0;
-        else
-            seconds = m_wheelClock.nsecsElapsed() / 1e9;
-    }
-    m_wheelClock.start();
-    m_lastWheelTime = e->timestamp();
-
-    // Start at normal speed. A sustained roll builds speed from the second
-    // notch, while slow turns and reversals remain precise.
-    const double size = std::abs(notches.x()) + std::abs(notches.y());
-    if (seconds >= 1.0 / kWheelFastRate || QPointF::dotProduct(notches, m_lastNotches) <= 0) {
-        m_wheelBoost = 1;
-    } else {
-        const double rate = size / std::max(seconds, 0.004);
-        const double boost = std::clamp(rate / kWheelFastRate, 1.0, kWheelMaxBoost);
-        m_wheelBoost += (boost - m_wheelBoost) * 0.4 * std::min(size, 1.0);
-    }
-    m_lastNotches = notches;
-    const double step = kWheelLineStep * std::max(1, QApplication::wheelScrollLines()) * m_wheelBoost;
-    glideBy(-notches * step * (Settings::wheelSpeedPercent() / 100.0), m_wheelBoost > 1);
+    // Every notch adds the same distance, even when input arrives in bursts.
+    const double step = kWheelLineStep * std::max(1, QApplication::wheelScrollLines());
+    glideBy(-notches * step * (Settings::wheelSpeedPercent() / 100.0), SmoothScroller::Input::Wheel);
     e->accept();
 }
 
@@ -843,7 +825,7 @@ bool DocumentView::glideInterrupted() const
     return horizontalScrollBar()->value() != m_glideSet.x() || verticalScrollBar()->value() != m_glideSet.y();
 }
 
-void DocumentView::glideBy(QPointF delta, bool rolling)
+void DocumentView::glideBy(QPointF delta, SmoothScroller::Input input)
 {
     QScrollBar* h = horizontalScrollBar();
     QScrollBar* v = verticalScrollBar();
@@ -862,7 +844,7 @@ void DocumentView::glideBy(QPointF delta, bool rolling)
     const QPointF to(destination(m_glidePos.x(), target.x(), delta.x(), h),
                      destination(m_glidePos.y(), target.y(), delta.y(), v));
     if (!m_glide.active() && to == m_glidePos) return;   // already at the edge
-    m_glide.start(to, rolling);
+    m_glide.start(m_glidePos, to, input);
     if (m_glideTimer.isActive()) return;
     // Wayland delivers QWindow update requests with the compositor's
     // frame callbacks. Use a timer for the first frame and other platforms.
@@ -892,14 +874,15 @@ void DocumentView::glideFrame()
     }
     const double seconds = m_glideClock.nsecsElapsed() / 1e9;
     m_glideClock.restart();
-    m_glidePos = m_glide.step(m_glidePos, seconds);
+    m_glidePos = m_glide.step(seconds);
     const QPoint previous = m_glideSet;
     m_glideSet = QPoint(int(std::lround(m_glidePos.x())), int(std::lround(m_glidePos.y())));
     horizontalScrollBar()->setValue(m_glideSet.x());
     verticalScrollBar()->setValue(m_glideSet.y());
+    // Two distinct physical positions may share a scroll bar value.
+    if (m_glideSet == previous && viewport()->devicePixelRatioF() > 1) viewport()->update();
     if (!m_glide.active()) {
-        // A roll can continue even if this step finished between notches.
-        stopGlide(false);
+        stopGlide();
     } else if (m_glideWindow && m_glideSet != previous) {
         // Keep a watchdog for occluded windows where callbacks can stop.
         m_glideTimer.start(3 * m_frameMs);
@@ -911,15 +894,15 @@ void DocumentView::glideFrame()
     }
 }
 
-void DocumentView::stopGlide(bool resetWheel)
+void DocumentView::stopGlide()
 {
     if (m_glideWindow) {
         m_glideWindow->removeEventFilter(this);
         m_glideWindow = nullptr;
     }
+    if (m_glide.active()) viewport()->update();   // interrupted at a fractional position
     m_glide.stop();
     m_glideTimer.stop();
-    if (resetWheel) m_wheelClock.invalidate();
 }
 
 void DocumentView::mousePressEvent(QMouseEvent* e)

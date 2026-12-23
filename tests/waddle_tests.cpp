@@ -894,53 +894,56 @@ void WaddleTests::wheelZoomWithCtrlAndSuper()
 void WaddleTests::smoothScrollerEasing()
 {
     const double frame = 1.0 / 60;
-    // Arrives, stops, and takes a glide's time, under a second.
+    // A single notch eases in from rest and settles without overshooting.
     {
         SmoothScroller sc;
-        sc.start(QPointF(0, 500));
+        sc.start({}, QPointF(0, 288));
         QPointF pos;
         int frames = 0;
-        while (sc.active() && frames < 300) {
-            pos = sc.step(pos, frame);
+        double firstStep = 0;
+        while (sc.active() && frames < 30) {
+            const QPointF next = sc.step(frame);
+            QVERIFY(next.y() >= pos.y() && next.y() <= 288);
+            if (frames == 0) {
+                firstStep = next.y();
+                QVERIFY(firstStep > 0 && firstStep < 8);
+            }
+            if (frames == 1) QVERIFY(next.y() - pos.y() > firstStep);
+            if (frames == 5) QVERIFY(next.y() > 144 && next.y() < 200);
+            pos = next;
             ++frames;
         }
         QVERIFY(!sc.active());
-        QCOMPARE(pos, QPointF(0, 500));
-        QVERIFY2(frames >= 8 && frames <= 60, qPrintable(QString::number(frames)));
-    }
-    // At the default three lines, cover most of a notch within 100 ms.
-    {
-        SmoothScroller sc;
-        sc.start(QPointF(0, 360));
-        QPointF pos;
-        for (int i = 0; i < 6; ++i) pos = sc.step(pos, frame);
-        QVERIFY(pos.y() >= 315 && pos.y() < 360);
-    }
-    // Ease into motion, then slow to a stop without overshooting.
-    {
-        SmoothScroller sc;
-        sc.start(QPointF(0, 120));
-        const QPointF first = sc.step({}, frame);
-        QPointF pos = sc.step(first, frame);
-        QVERIFY(first.y() > 12 && first.y() < 24);
-        QVERIFY(pos.y() - first.y() > first.y());
-        while (sc.active()) {
-            const QPointF next = sc.step(pos, frame);
-            QVERIFY(next.y() >= pos.y() && next.y() <= 120);
-            pos = next;
-        }
+        QCOMPARE(pos, QPointF(0, 288));
+        QVERIFY(frames >= 10 && frames <= 12);
     }
     // Another notch must not abruptly change the speed at the next frame.
     {
         SmoothScroller sc;
-        sc.start(QPointF(0, 120));
+        sc.start({}, QPointF(0, 120));
         QPointF pos;
-        for (int i = 0; i < 10; ++i) pos = sc.step(pos, 0.007);
-        const QPointF next = sc.step(pos, 0.007);
-        sc.start(QPointF(0, 240));
-        const double step = sc.step(next, 0.007).y() - next.y();
+        for (int i = 0; i < 10; ++i) pos = sc.step(0.007);
+        const QPointF next = sc.step(0.007);
+        sc.start(next, QPointF(0, 240));
+        const double step = sc.step(0.007).y() - next.y();
         QVERIFY(step > 0.7 * (next.y() - pos.y()));
         QVERIFY(step < 1.5 * (next.y() - pos.y()));
+    }
+    // Reversing a moving view must not carry forward velocity into the
+    // new direction. The other axis keeps moving towards its original goal.
+    {
+        SmoothScroller sc;
+        sc.start({}, QPointF(200, 300));
+        sc.step(0.035);
+        QPointF pos = sc.step(0.035);
+        sc.start(pos, QPointF(200, 0));
+        for (int i = 0; i < 30 && sc.active(); ++i) {
+            const QPointF next = sc.step(0.009);
+            QVERIFY(next.x() >= pos.x() && next.x() <= 200);
+            QVERIFY(next.y() <= pos.y() && next.y() >= 0);
+            pos = next;
+        }
+        QCOMPARE(pos, QPointF(200, 0));
     }
     // A steady roll at 100 ms intervals should not slow to a crawl
     // between notches. It must also stop promptly after the last one.
@@ -948,27 +951,27 @@ void WaddleTests::smoothScrollerEasing()
         SmoothScroller sc;
         QPointF pos;
         for (int notch = 1; notch <= 6; ++notch) {
-            sc.start(QPointF(0, 360 * notch), notch > 1);
+            sc.start(pos, QPointF(0, 288 * notch));
             double slowest = 1e9, fastest = 0;
             for (int i = 0; i < 10; ++i) {
-                const QPointF next = sc.step(pos, 0.010);
+                const QPointF next = sc.step(0.010);
                 slowest = std::min(slowest, next.y() - pos.y());
                 fastest = std::max(fastest, next.y() - pos.y());
                 pos = next;
             }
-            if (notch >= 3) QVERIFY(slowest > fastest * 0.6);
+            if (notch >= 3) QVERIFY(slowest > fastest * 0.75);
         }
-        for (int i = 0; i < 5 && sc.active(); ++i) pos = sc.step(pos, 0.010);
+        for (int i = 0; i < 10 && sc.active(); ++i) pos = sc.step(0.010);
         QVERIFY(!sc.active());
-        QCOMPARE(pos, QPointF(0, 2160));
+        QCOMPARE(pos, QPointF(0, 1728));
     }
     // The speed doesn't depend on the refresh rate.
     {
         auto after = [](int fps) {
             SmoothScroller sc;
-            sc.start(QPointF(0, 1000));
+            sc.start({}, QPointF(0, 1000));
             QPointF pos;
-            for (int i = 0; i < fps / 10; ++i) pos = sc.step(pos, 1.0 / fps);
+            for (int i = 0; i < fps / 10; ++i) pos = sc.step(1.0 / fps);
             return pos.y();
         };
         QVERIFY(qAbs(after(60) - after(240)) < 1.0);
@@ -976,18 +979,18 @@ void WaddleTests::smoothScrollerEasing()
     // A stall doesn't jump.
     {
         SmoothScroller sc;
-        sc.start(QPointF(0, 1000));
-        const double y = sc.step(QPointF(), 5).y();
+        sc.start({}, QPointF(0, 1000));
+        const double y = sc.step(5).y();
         QVERIFY(y > 1 && y < 650);
     }
     // A new target keeps it moving.
     {
         SmoothScroller sc;
-        sc.start(QPointF(0, 100));
-        const QPointF pos = sc.step(QPointF(), frame);
-        sc.start(QPointF(0, 900));
+        sc.start({}, QPointF(0, 100));
+        const QPointF pos = sc.step(frame);
+        sc.start(pos, QPointF(0, 900));
         QVERIFY(sc.active());
-        QVERIFY(sc.step(pos, frame).y() > pos.y());
+        QVERIFY(sc.step(frame).y() > pos.y());
     }
 }
 
@@ -1010,7 +1013,7 @@ void WaddleTests::wheelAndKeysGlide()
         ev.setTimestamp(timestamp);
         QApplication::sendEvent(view.viewport(), &ev);
     };
-    const int notch = 120 * std::max(1, QApplication::wheelScrollLines());
+    const int notch = 96 * std::max(1, QApplication::wheelScrollLines());
 
     // A notch glides there instead of jumping.
     sendWheel(-120, 700);
@@ -1028,28 +1031,12 @@ void WaddleTests::wheelAndKeysGlide()
     QTest::keyClick(&view, Qt::Key_Up);
     QTRY_COMPARE(v->value(), 3 * notch);
 
-    // At ten notches a second, even a short roll should cross more than
-    // four times the single-notch distance.
-    sendWheel(-120, 2000);
-    sendWheel(-120, 2100);
-    sendWheel(-120, 2200);
-    QTRY_COMPARE(v->value(), qRound((3 + 1 + 1.4 + 1.64) * notch));
-    v->setValue(3 * notch);
-
-    // The short glide can finish between notches in a sustained roll.
-    sendWheel(-120, 3000);
-    QTRY_COMPARE(v->value(), 4 * notch);
-    sendWheel(-120, 3160);
-    QTRY_COMPARE(v->value(), qRound(5.1 * notch));
-    v->setValue(3 * notch);
-
-    // Spinning the wheel fast goes further per notch.
-    QTest::qWait(300);
-    const int start = v->value();
-    for (int i = 0; i < 6; ++i) sendWheel(-120);   // back to back, like a free-spinning wheel
-    QTest::qWait(600);   // let the glide arrive
-    QVERIFY2(v->value() - start > 6 * notch, qPrintable(QString::number(v->value() - start)));
-    v->setValue(3 * notch);
+    // A burst travels exactly as far as the same number of slow
+    // notches. High-resolution deltas also add up to a single notch.
+    for (int i = 0; i < 6; ++i) sendWheel(-120, 2000 + i * 50);
+    QTRY_COMPARE(v->value(), 9 * notch);
+    for (int i = 0; i < 4; ++i) sendWheel(-30, 2500 + i * 8);
+    QTRY_COMPARE(v->value(), 10 * notch);
 
     // A jump during a glide wins: the glide stops instead of pulling the view back.
     QTest::keyClick(&view, Qt::Key_PageDown);
@@ -1077,7 +1064,7 @@ void WaddleTests::wheelPhasesAndReversal()
     QVERIFY(QTest::qWaitForWindowExposed(&view));
     QScrollBar* v = view.verticalScrollBar();
     v->setValue(0);
-    const int notch = 120 * std::max(1, QApplication::wheelScrollLines());
+    const int notch = 96 * std::max(1, QApplication::wheelScrollLines());
     QPointingDevice mouse(QStringLiteral("Mouse"), 41, QInputDevice::DeviceType::Mouse,
                           QPointingDevice::PointerType::Generic, QInputDevice::Capability::Position, 1, 3);
     auto wheel = [&](int angle, int pixels, Qt::ScrollPhase phase) {
@@ -1156,7 +1143,7 @@ void WaddleTests::wheelSpeedPreference()
                    Qt::NoModifier, Qt::NoScrollPhase, false);
     QApplication::sendEvent(view.viewport(), &ev);
     Settings::setWheelSpeedPercent(100);
-    QTRY_COMPARE(view.verticalScrollBar()->value(), 180 * std::max(1, QApplication::wheelScrollLines()));
+    QTRY_COMPARE(view.verticalScrollBar()->value(), 144 * std::max(1, QApplication::wheelScrollLines()));
 }
 
 void WaddleTests::printDocument()

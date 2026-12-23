@@ -3,61 +3,71 @@
 #include <QPointF>
 
 #include <algorithm>
+#include <cmath>
 
-// A cubic Hermite curve joins the current position and velocity to the
-// destination at rest. A new notch extends the curve without a speed jump.
+// Browser-style cubic Bezier easing. The x coordinates describe time and
+// the y coordinates describe distance. Carry the slope across wheel inputs
+// so the view doesn't brake and restart at every notch.
 class SmoothScroller {
 public:
-    static constexpr double kDuration = 0.125;       // seconds for an isolated step
-    static constexpr double kRollDuration = 0.145;   // overlap successive wheel notches
-    static constexpr double kMaxFrame = 0.04;        // cap the effect of a stall
+    enum class Input { Wheel, Key };
 
-    bool active() const { return m_remaining > 0; }
+    bool active() const { return m_elapsed < m_duration; }
     QPointF target() const { return m_target; }
 
-    void start(QPointF target, bool rolling = false)
+    void start(QPointF from, QPointF to, Input input = Input::Wheel)
     {
-        if (active() && target == m_target) return;
-        m_target = target;
-        m_remaining = rolling ? kRollDuration : kDuration;
+        if (active() && to == m_target) return;
+        m_start = from;
+        m_target = to;
+        m_elapsed = 0;
+        const QPointF delta = to - from;
+        const double distance = std::max(std::abs(delta.x()), std::abs(delta.y()));
+        // Small wheel steps ease in gently. Shorten longer glides to keep
+        // up with a fast roll without multiplying the distance travelled.
+        m_duration = input == Input::Key ? 0.125
+            : std::lerp(0.200, 0.150, std::clamp((distance - 120) / 600, 0.0, 1.0));
+
+        // The first control point sets the starting velocity. Keep it
+        // between the endpoints to stop reversals and prevent overshoot.
+        auto control = [&](double span, double velocity) {
+            return std::clamp(velocity * m_duration * kX, std::min(0.0, span), std::max(0.0, span));
+        };
+        m_control = QPointF(control(delta.x(), m_velocity.x()), control(delta.y(), m_velocity.y()));
     }
 
     void stop()
     {
-        m_remaining = 0;
+        m_duration = m_elapsed = 0;
         m_velocity = {};
     }
 
-    QPointF step(QPointF current, double seconds)
+    QPointF step(double seconds)
     {
-        const double dt = std::clamp(seconds, 0.0, kMaxFrame);
-        if (dt >= m_remaining) {
+        m_elapsed += std::clamp(seconds, 0.0, 0.040);
+        if (!active()) {
             stop();
             return m_target;
         }
 
-        // The remaining part of a cubic is itself a cubic with the same
-        // endpoint. Evaluate its position and derivative at this frame.
-        const double t = dt / m_remaining;
+        // Invert the time coordinate of cubic-bezier(.42, 0, .58, 1).
+        // Its derivative stays well above zero over the whole interval.
+        const double time = m_elapsed / m_duration;
+        auto slope = [](double t) { return 3 * kX + 6 * (1 - 3 * kX) * t * (1 - t); };
+        double t = time;
+        for (int i = 0; i < 4; ++i) {
+            const double x = t + (3 * kX - 1) * t * (1 - t) * (1 - 2 * t);
+            t -= (x - time) / slope(t);
+        }
         const double u = 1 - t;
-        auto advance = [&](double distance, double& velocity) {
-            const double mean = distance / m_remaining;
-            // Give a fresh start or reversal a little speed right away.
-            // Limiting the tangent to 3x the mean prevents overshoot.
-            if (velocity * distance <= 0) velocity = 0.65 * mean;
-            const double limit = 3 * mean;
-            const double initial = std::clamp(velocity, std::min(0.0, limit), std::max(0.0, limit));
-            velocity = u * ((1 - 3 * t) * initial + 6 * t * mean);
-            return dt * (u * u * initial + t * (3 - 2 * t) * mean);
-        };
-        const QPointF delta(advance(m_target.x() - current.x(), m_velocity.rx()),
-                            advance(m_target.y() - current.y(), m_velocity.ry()));
-        m_remaining -= dt;
-        return current + delta;
+        const QPointF delta = m_target - m_start;
+        m_velocity = (3 * u * (1 - 3 * t) * m_control + 6 * t * u * delta) / (slope(t) * m_duration);
+        return m_start + 3 * t * u * u * m_control + t * t * (3 - 2 * t) * delta;
     }
 
 private:
-    QPointF m_target;
-    QPointF m_velocity;
-    double m_remaining = 0;
+    static constexpr double kX = 0.42;
+    QPointF m_start, m_target, m_control, m_velocity;
+    double m_duration = 0;
+    double m_elapsed = 0;
 };
