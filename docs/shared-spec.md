@@ -9,7 +9,7 @@ Waddle is one product built as separate native apps that share no code. This fil
 | Name | Waddle |
 | App ID | `io.github.moeMohammad.Waddle` |
 | Master logo | `logo.svg`, copied to `macos/shared/waddle.svg` and `data/icons/hicolor/scalable/apps/`. `windows/app/Assets/waddle.ico` is packed from the PNGs in `data/icons` |
-| Current version | 0.2.0 on Linux, macOS and Windows |
+| Current version | 0.2.1 on Linux, macOS and Windows |
 
 ## Features
 
