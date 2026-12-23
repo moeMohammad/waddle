@@ -1,10 +1,12 @@
 #pragma once
 
 #include "tools/ToolMode.h"
+#include "view/SmoothScroller.h"
 
 #include <QAbstractScrollArea>
 #include <QElapsedTimer>
 #include <QPointer>
+#include <QTimer>
 #include <QTransform>
 
 #include <atomic>
@@ -129,6 +131,12 @@ private:
     void openExternalLink(const QString& uri);
     void handleTablet(QTabletEvent* e);
     void setZoomInternal(double zoom, QPointF anchor);
+    // Wheel and key scrolling glide; everything else (jumps, dragging, the
+    // scroll bars) sets the scroll bars directly, which ends a glide.
+    void glideBy(QPointF delta);
+    void glideFrame();
+    void stopGlide();
+    bool glideInterrupted() const;
 
     std::shared_ptr<Document> m_doc;
     SelectionController* m_selection = nullptr;
@@ -152,6 +160,16 @@ private:
     int m_lastFirst = -1, m_lastLast = -1;
     bool m_laidOut = false;
     int m_pendingPage = -1;
+    int m_scrollDir = 1;   // last vertical scroll direction, for prefetching
+
+    // smooth scrolling
+    SmoothScroller m_glide;
+    QTimer m_glideTimer;
+    QElapsedTimer m_glideClock;
+    QPointF m_glidePos;    // exact position; the scroll bars hold it rounded
+    QPoint m_glideSet;     // the scroll bar values the glide last set
+    QElapsedTimer m_wheelClock;
+    double m_wheelRate = 0;   // notches per second, for wheel acceleration
 
     // input state
     Press m_press = Press::None;

@@ -8,6 +8,7 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 
 - Waddle tells you when a new version is available and can install it and restart, so you don't have to download it again yourself. It works from the Windows installer, the macOS app and the Linux AppImage, checks GitHub once a day, and can be turned off in Preferences. **Check for Updates…** checks right away.
 - Every download includes Waddle's license, the licenses of the components it bundles, and links to the exact source code. Releases also carry MuPDF's source.
+- Linux: smooth scrolling. The mouse wheel and the arrow, Page Up/Down and Space keys glide instead of jumping, a wheel notch goes a little further, and spinning the wheel fast speeds it up. Scrolling also paints less per frame and renders further ahead in the direction you're going.
 
 ### Changed
 

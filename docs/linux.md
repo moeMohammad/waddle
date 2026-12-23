@@ -109,6 +109,7 @@ src/
     DocumentTab.*         one tab = Document + Sidebar + SearchBar + DocumentView; password prompt, save prompts,
                           file watcher reload, per-file state
     DocumentView.*        QAbstractScrollArea: layout, zoom/rotation, painting, tiles, all mouse/tablet/key input
+    SmoothScroller.h      the easing behind smooth wheel and key scrolling (same as the Windows app's, a little quicker)
     Sidebar.*             thumbnails (ThumbnailModel), outline tree, bookmarks
     AnnotationPane.*      sidebar list of all annotations, filled on a worker thread while visible
     SearchBar.*
@@ -185,6 +186,8 @@ Behaviour shared with the other apps is in [shared-spec.md](shared-spec.md#updat
 - Annotation tools are disabled for non-PDF formats (EPUB/XPS/CBZ open read-only).
 - `DocumentView::jumpToPage`/`jumpToLocation` are for jumps the user may want to come back from (Alt+Left). `goToPage`/`goToLocation` don't touch the history.
 - Mouse moves use `Document::tryLinks`: the UI thread must not wait for the document mutex on every move.
+- **Scrolling.** Mouse wheel notches and the arrow, Page Up/Down and Space keys *glide* (`DocumentView::glideBy`): a `SmoothScroller` eases towards a target on a timer at the screen's refresh rate, and new notches move the target. A notch is `wheelScrollLines()` × 40 px (KDE's setting, 3 by default), and spinning the wheel faster than about 12 notches a second boosts it up to 2.5×. Touchpad pixel deltas (in a scroll phase, or from a touchpad device) move the view directly. Anything else that sets the scroll bars (jumps, dragging, relayout) ends a glide: `glideFrame` notices the values aren't the ones it last set. So code that jumps should keep setting the scroll bars directly.
+- Painting runs every frame while scrolling, so keep `paintPage` cheap: it skips the white page fill under a sharp image and draws the shadow as two thin strips, not a translucent full-page rectangle. Rendering prefetches 3 pages ahead in the scroll direction and 1 behind.
 - `m_rowBottoms` is what the layout's binary searches use, because page bottoms aren't sorted in two-page view.
 
 ---

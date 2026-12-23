@@ -17,6 +17,7 @@
 #include <QMessageBox>
 #include <QNativeGestureEvent>
 #include <QPainter>
+#include <QScreen>
 #include <QScrollBar>
 #include <QStyleHints>
 #include <QTabletEvent>
@@ -34,6 +35,12 @@ constexpr int kTileSize = 1024;
 constexpr double kMinZoom = 0.1;
 constexpr double kMaxZoom = 8.0;
 constexpr int kMaxHistory = 100;
+constexpr double kLineStep = 50;       // logical px per arrow key
+constexpr double kWheelLineStep = 40;  // logical px per wheel "line" (KDE's default is 3 lines a notch)
+constexpr double kWheelFastRate = 12;  // notches per second where wheel acceleration starts
+constexpr double kWheelMaxBoost = 2.5;
+constexpr int kPrefetchAhead = 3;      // pages rendered beyond the visible ones, in the scroll direction
+constexpr int kPrefetchBehind = 1;
 const double kZoomSteps[] = {0.1, 0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5,
                              1.75, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0};
 }
@@ -54,6 +61,8 @@ DocumentView::DocumentView(std::shared_ptr<Document> doc, QWidget* parent)
     viewport()->setAttribute(Qt::WA_TabletTracking);
     verticalScrollBar()->setSingleStep(20);
     horizontalScrollBar()->setSingleStep(20);
+    m_glideTimer.setTimerType(Qt::PreciseTimer);
+    connect(&m_glideTimer, &QTimer::timeout, this, &DocumentView::glideFrame);
 
     auto repaint = [this] { viewport()->update(); };
     connect(m_selection, &SelectionController::changed, this, repaint);
@@ -499,7 +508,8 @@ void DocumentView::requestPages(int first, int last)
 {
     if (last < first) return;
     // Scrolled far away: what's queued is useless.
-    if (m_lastLast >= 0 && (first > m_lastLast + 2 || last < m_lastFirst - 2)) invalidateRenders();
+    if (m_lastLast >= 0 && (first > m_lastLast + kPrefetchAhead || last < m_lastFirst - kPrefetchAhead))
+        invalidateRenders();
     m_lastFirst = first;
     m_lastLast = last;
 
@@ -525,7 +535,9 @@ void DocumentView::requestPages(int first, int last)
         RenderQueue::instance().request(r, this, done);
     };
 
-    for (int page = std::max(0, first - 2); page <= std::min(n - 1, last + 2); ++page) {
+    const int before = m_scrollDir < 0 ? kPrefetchAhead : kPrefetchBehind;
+    const int after = m_scrollDir < 0 ? kPrefetchBehind : kPrefetchAhead;
+    for (int page = std::max(0, first - before); page <= std::min(n - 1, last + after); ++page) {
         const bool visible = page >= first && page <= last;
         const QRectF b = m_doc->pageBounds(page);
         const QSize px = RenderQueue::pagePixelSize(b, phys, m_rotation);
@@ -588,12 +600,19 @@ void DocumentView::paintPage(QPainter& p, int page, const QRect& clip)
     const QRectF b = m_doc->pageBounds(page);
     const quint64 version = m_doc->pageVersion(page);
 
-    p.fillRect(r.translated(1, 2), QColor(0, 0, 0, 60));   // shadow
-    p.fillRect(r, m_dark ? QColor(24, 24, 24) : Qt::white);
+    // Shadow: only the strips the page doesn't cover, so scrolling doesn't
+    // blend a whole page's worth of pixels every frame.
+    const QColor shadow(0, 0, 0, 60);
+    p.fillRect(QRectF(r.right(), r.top() + 2, 1, r.height()), shadow);
+    p.fillRect(QRectF(r.left() + 1, r.bottom(), r.width() - 1, 2), shadow);
 
     PageCache& cache = PageCache::instance();
     const QSize px = RenderQueue::pagePixelSize(b, phys, m_rotation);
     const bool tiled = px.width() > kTileThreshold || px.height() > kTileThreshold;
+    QImage img;
+    if (!tiled) img = cache.get(RenderQueue::key(m_doc.get(), page, phys, m_rotation, m_dark, version));
+    // The sharp image is opaque and covers the page: no need to paint under it.
+    if (img.isNull() || img.size() != px) p.fillRect(r, m_dark ? QColor(24, 24, 24) : Qt::white);
 
     auto drawFallback = [&] {
         const QImage fb = cache.fallback(RenderQueue::pageKey(m_doc.get(), page, m_rotation, m_dark));
@@ -605,7 +624,6 @@ void DocumentView::paintPage(QPainter& p, int page, const QRect& clip)
     };
 
     if (!tiled) {
-        QImage img = cache.get(RenderQueue::key(m_doc.get(), page, phys, m_rotation, m_dark, version));
         if (!img.isNull()) {
             img.setDevicePixelRatio(dpr);   // 1 image px = 1 physical px -> sharp
             p.drawImage(r.topLeft(), img);
@@ -736,8 +754,9 @@ void DocumentView::resizeEvent(QResizeEvent* e)
     relayout(true);
 }
 
-void DocumentView::scrollContentsBy(int, int)
+void DocumentView::scrollContentsBy(int, int dy)
 {
+    if (dy != 0) m_scrollDir = dy < 0 ? 1 : -1;   // content moves up = scrolling down
     viewport()->update();
     updateCurrentPage();
 }
@@ -751,13 +770,86 @@ void DocumentView::wheelEvent(QWheelEvent* e)
         e->accept();
         return;
     }
-    // Touchpads on Wayland deliver precise pixel deltas; mice deliver angle steps.
-    QPoint d = e->pixelDelta();
-    if (d.isNull()) d = e->angleDelta() * 80 / 120;
-    if (e->modifiers() & Qt::ShiftModifier && d.x() == 0) d = QPoint(d.y(), 0);
-    horizontalScrollBar()->setValue(horizontalScrollBar()->value() - d.x());
-    verticalScrollBar()->setValue(verticalScrollBar()->value() - d.y());
+    // Touchpads deliver precise pixel deltas in scroll phases and follow the
+    // fingers directly. Mice deliver angle steps (120 per notch, less on
+    // high-resolution wheels), which glide.
+    const bool touchpad = e->pointingDevice() && e->pointingDevice()->type() == QInputDevice::DeviceType::TouchPad;
+    const bool precise = !e->pixelDelta().isNull() && (touchpad || e->phase() != Qt::NoScrollPhase);
+    if (precise || e->angleDelta().isNull()) {
+        stopGlide();
+        QPoint d = e->pixelDelta();
+        if (e->modifiers() & Qt::ShiftModifier && d.x() == 0) d = QPoint(d.y(), 0);
+        horizontalScrollBar()->setValue(horizontalScrollBar()->value() - d.x());
+        verticalScrollBar()->setValue(verticalScrollBar()->value() - d.y());
+        e->accept();
+        return;
+    }
+    QPointF notches = QPointF(e->angleDelta()) / 120.0;
+    if (e->modifiers() & Qt::ShiftModifier && notches.x() == 0) notches = QPointF(notches.y(), 0);
+
+    // Spinning the wheel fast goes further per notch, so long documents are
+    // quick to cross; turning it normally keeps the plain step.
+    const double size = std::abs(notches.x()) + std::abs(notches.y());
+    const double seconds = m_wheelClock.isValid() ? m_wheelClock.restart() / 1000.0 : 1.0;
+    if (!m_wheelClock.isValid()) m_wheelClock.start();
+    if (seconds > 0.25) m_wheelRate = 0;
+    else m_wheelRate = 0.5 * m_wheelRate + 0.5 * size / std::max(seconds, 0.004);
+    const double boost = std::clamp(1 + (m_wheelRate - kWheelFastRate) / kWheelFastRate, 1.0, kWheelMaxBoost);
+
+    const double step = kWheelLineStep * std::max(1, QApplication::wheelScrollLines()) * boost;
+    glideBy(-notches * step);
     e->accept();
+}
+
+// ---------------------------------------------------------------- smooth scrolling
+
+bool DocumentView::glideInterrupted() const
+{
+    // Something else moved the view (a jump, the scroll bar, a relayout).
+    return horizontalScrollBar()->value() != m_glideSet.x() || verticalScrollBar()->value() != m_glideSet.y();
+}
+
+void DocumentView::glideBy(QPointF delta)
+{
+    QScrollBar* h = horizontalScrollBar();
+    QScrollBar* v = verticalScrollBar();
+    if (m_glide.active() && glideInterrupted()) stopGlide();
+    if (!m_glide.active()) {
+        m_glidePos = QPointF(h->value(), v->value());
+        m_glideSet = QPoint(h->value(), v->value());
+    }
+    const QPointF from = m_glide.active() ? m_glide.target() : m_glidePos;
+    const QPointF to(std::clamp(from.x() + delta.x(), double(h->minimum()), double(h->maximum())),
+                     std::clamp(from.y() + delta.y(), double(v->minimum()), double(v->maximum())));
+    if (!m_glide.active() && to == m_glidePos) return;   // already at the edge
+    m_glide.start(to);
+    if (m_glideTimer.isActive()) return;
+    // One step per frame of the screen the view is on.
+    const QScreen* screen = viewport()->screen();
+    const double hz = screen && screen->refreshRate() > 1 ? screen->refreshRate() : 60.0;
+    m_glideTimer.start(std::max(1, int(1000.0 / hz)));
+    m_glideClock.start();
+}
+
+void DocumentView::glideFrame()
+{
+    if (!m_glide.active() || glideInterrupted()) {
+        stopGlide();
+        return;
+    }
+    const double seconds = m_glideClock.nsecsElapsed() / 1e9;
+    m_glideClock.restart();
+    m_glidePos = m_glide.step(m_glidePos, seconds);
+    m_glideSet = QPoint(int(std::lround(m_glidePos.x())), int(std::lround(m_glidePos.y())));
+    horizontalScrollBar()->setValue(m_glideSet.x());
+    verticalScrollBar()->setValue(m_glideSet.y());
+    if (!m_glide.active()) stopGlide();
+}
+
+void DocumentView::stopGlide()
+{
+    m_glide.stop();
+    m_glideTimer.stop();
 }
 
 void DocumentView::mousePressEvent(QMouseEvent* e)
@@ -951,19 +1043,16 @@ void DocumentView::mouseDoubleClickEvent(QMouseEvent* e)
 
 void DocumentView::keyPressEvent(QKeyEvent* e)
 {
-    QScrollBar* v = verticalScrollBar();
-    QScrollBar* h = horizontalScrollBar();
-    const bool wide = h->maximum() > 0;
+    const bool wide = horizontalScrollBar()->maximum() > 0;
+    const double screenful = viewport()->height() - 40;
     switch (e->key()) {
-    case Qt::Key_Down: v->setValue(v->value() + 50); break;
-    case Qt::Key_Up: v->setValue(v->value() - 50); break;
-    case Qt::Key_Right: wide ? h->setValue(h->value() + 50) : nextPage(); break;
-    case Qt::Key_Left: wide ? h->setValue(h->value() - 50) : previousPage(); break;
-    case Qt::Key_PageDown: v->setValue(v->value() + viewport()->height() - 40); break;
-    case Qt::Key_PageUp: v->setValue(v->value() - viewport()->height() + 40); break;
-    case Qt::Key_Space:
-        v->setValue(v->value() + ((e->modifiers() & Qt::ShiftModifier) ? -1 : 1) * (viewport()->height() - 40));
-        break;
+    case Qt::Key_Down: glideBy(QPointF(0, kLineStep)); break;
+    case Qt::Key_Up: glideBy(QPointF(0, -kLineStep)); break;
+    case Qt::Key_Right: wide ? glideBy(QPointF(kLineStep, 0)) : nextPage(); break;
+    case Qt::Key_Left: wide ? glideBy(QPointF(-kLineStep, 0)) : previousPage(); break;
+    case Qt::Key_PageDown: glideBy(QPointF(0, screenful)); break;
+    case Qt::Key_PageUp: glideBy(QPointF(0, -screenful)); break;
+    case Qt::Key_Space: glideBy(QPointF(0, (e->modifiers() & Qt::ShiftModifier) ? -screenful : screenful)); break;
     case Qt::Key_Home: jumpToPage(0); break;
     case Qt::Key_End: jumpToPage(m_doc->pageCount() - 1); break;
     case Qt::Key_Delete:

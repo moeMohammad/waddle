@@ -15,6 +15,7 @@
 #include "tools/SearchController.h"
 #include "view/DocumentTab.h"
 #include "view/DocumentView.h"
+#include "view/SmoothScroller.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -33,6 +34,7 @@
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTextEdit>
+#include <QScrollBar>
 #include <QWheelEvent>
 #include <QtTest>
 
@@ -72,6 +74,8 @@ private slots:
     void twoPageLayout();
     void tryLinksDoesNotBlock();
     void wheelZoomWithCtrlAndSuper();
+    void smoothScrollerEasing();
+    void wheelAndKeysGlide();
     void printDocument();
     void printPreview();
     void updateFeedParsing();
@@ -850,6 +854,128 @@ void WaddleTests::wheelZoomWithCtrlAndSuper()
     QVERIFY(qAbs(view.zoom() - 1.1) < 1e-4);
     sendWheel(-120, Qt::MetaModifier);
     QVERIFY(qAbs(view.zoom() - 1.0) < 1e-4);
+}
+
+void WaddleTests::smoothScrollerEasing()
+{
+    const double frame = 1.0 / 60;
+    // Arrives, stops, and takes a glide's time, under a second.
+    {
+        SmoothScroller sc;
+        sc.start(QPointF(0, 500));
+        QPointF pos;
+        int frames = 0;
+        while (sc.active() && frames < 300) {
+            pos = sc.step(pos, frame);
+            ++frames;
+        }
+        QVERIFY(!sc.active());
+        QCOMPARE(pos, QPointF(0, 500));
+        QVERIFY2(frames >= 8 && frames <= 60, qPrintable(QString::number(frames)));
+    }
+    // Never overshoots and slows down.
+    {
+        SmoothScroller sc;
+        sc.start(QPointF(0, 1000));
+        QPointF pos;
+        double lastStep = 1e9;
+        while (sc.active()) {
+            const QPointF next = sc.step(pos, frame);
+            QVERIFY(next.y() >= pos.y() && next.y() <= 1000);
+            QVERIFY(next.y() - pos.y() <= lastStep + 0.5);
+            lastStep = next.y() - pos.y();
+            pos = next;
+        }
+    }
+    // The speed doesn't depend on the refresh rate.
+    {
+        auto after = [](int fps) {
+            SmoothScroller sc;
+            sc.start(QPointF(0, 1000));
+            QPointF pos;
+            for (int i = 0; i < fps / 10; ++i) pos = sc.step(pos, 1.0 / fps);
+            return pos.y();
+        };
+        QVERIFY(qAbs(after(60) - after(240)) < 1.0);
+    }
+    // A stall doesn't jump.
+    {
+        SmoothScroller sc;
+        sc.start(QPointF(0, 1000));
+        const double y = sc.step(QPointF(), 5).y();
+        QVERIFY(y > 1 && y < 650);
+    }
+    // A new target keeps it moving.
+    {
+        SmoothScroller sc;
+        sc.start(QPointF(0, 100));
+        const QPointF pos = sc.step(QPointF(), frame);
+        sc.start(QPointF(0, 900));
+        QVERIFY(sc.active());
+        QVERIFY(sc.step(pos, frame).y() > pos.y());
+    }
+}
+
+void WaddleTests::wheelAndKeysGlide()
+{
+    auto doc = Document::open(makePdf(QStringLiteral("glide.pdf"), 6));
+    doc->finishOpen();
+    DocumentView view(doc);
+    view.resize(800, 600);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    view.setZoom(1.0);
+    QScrollBar* v = view.verticalScrollBar();
+    v->setValue(0);
+
+    auto sendWheel = [&](int angleY) {
+        const QPointF pos(400, 300);
+        QWheelEvent ev(pos, view.viewport()->mapToGlobal(pos), QPoint(), QPoint(0, angleY), Qt::NoButton,
+                       Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(view.viewport(), &ev);
+    };
+    const int notch = 40 * std::max(1, QApplication::wheelScrollLines());
+
+    // A notch glides there instead of jumping.
+    sendWheel(-120);
+    QVERIFY(v->value() < notch);
+    QTRY_COMPARE(v->value(), notch);
+
+    // Notches during a glide add up. Turned at a normal pace, there's no acceleration.
+    QTest::qWait(300);
+    sendWheel(-120);
+    QTest::qWait(100);
+    sendWheel(-120);
+    QTRY_COMPARE(v->value(), 3 * notch);
+
+    // Keys glide too.
+    QTest::keyClick(&view, Qt::Key_Down);
+    QTRY_COMPARE(v->value(), 3 * notch + 50);
+    QTest::keyClick(&view, Qt::Key_Up);
+    QTRY_COMPARE(v->value(), 3 * notch);
+
+    // Spinning the wheel fast goes further per notch.
+    QTest::qWait(300);
+    const int start = v->value();
+    for (int i = 0; i < 6; ++i) sendWheel(-120);   // back to back, like a free-spinning wheel
+    QTest::qWait(600);   // let the glide arrive
+    QVERIFY2(v->value() - start > 6 * notch, qPrintable(QString::number(v->value() - start)));
+    v->setValue(3 * notch);
+
+    // A jump during a glide wins: the glide stops instead of pulling the view back.
+    QTest::keyClick(&view, Qt::Key_PageDown);
+    view.goToPage(4);
+    const int jumped = v->value();
+    QTest::qWait(250);
+    QCOMPARE(v->value(), jumped);
+
+    // A touchpad's pixel deltas move the view at once.
+    const int before = v->value();
+    const QPointF pos(400, 300);
+    QWheelEvent touch(pos, view.viewport()->mapToGlobal(pos), QPoint(0, -37), QPoint(0, -30), Qt::NoButton,
+                      Qt::NoModifier, Qt::ScrollUpdate, false);
+    QApplication::sendEvent(view.viewport(), &touch);
+    QCOMPARE(v->value(), before + 37);
 }
 
 void WaddleTests::printDocument()
