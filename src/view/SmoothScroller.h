@@ -5,15 +5,12 @@
 #include <algorithm>
 #include <cmath>
 
-// Glides the scroll position towards a target, so a wheel notch or arrow key
-// moves the page instead of jumping it. Each frame closes a fixed share of the
-// remaining distance per unit of time, so the speed is the same at any refresh
-// rate, and new notches just move the target. The same easing as the Windows
-// app's SmoothScroller, a little quicker.
+// A critically damped spring. Moving the target preserves the velocity, so
+// each new notch accelerates the page smoothly even in the middle of a glide.
 class SmoothScroller {
 public:
-    static constexpr double kTimeConstant = 0.055;   // seconds
-    static constexpr double kMaxFrame = 0.05;        // a long stall shouldn't look like a jump
+    static constexpr double kTimeConstant = 0.042;   // 95% of the way in 200 ms
+    static constexpr double kMaxFrame = 0.05;        // cap the effect of a stall
     static constexpr double kSnapDistance = 0.5;     // logical px
 
     bool active() const { return m_active; }
@@ -24,21 +21,37 @@ public:
         m_target = target;
         m_active = true;
     }
-    void stop() { m_active = false; }
+    void stop()
+    {
+        m_active = false;
+        m_velocity = {};
+    }
 
-    // The next position. Stops itself on arrival.
     QPointF step(QPointF current, double seconds)
     {
-        const double share = 1 - std::exp(-std::clamp(seconds, 0.0, kMaxFrame) / kTimeConstant);
-        const QPointF next = current + (m_target - current) * share;
-        if (std::abs(m_target.x() - next.x()) < kSnapDistance && std::abs(m_target.y() - next.y()) < kSnapDistance) {
-            m_active = false;
+        // Exact solution over one frame, independent of the refresh rate.
+        const double dt = std::clamp(seconds, 0.0, kMaxFrame);
+        const double decay = std::exp(-dt / kTimeConstant);
+        auto advance = [&](double distance, double& velocity) {
+            // Cancel motion away from a new target and prevent overshoot
+            // when the target moves closer (e.g. at a document edge).
+            const double limit = distance / kTimeConstant;
+            velocity = std::clamp(velocity, std::min(0.0, limit), std::max(0.0, limit));
+            const double slope = limit - velocity;
+            velocity = (velocity + slope * dt / kTimeConstant) * decay;
+            return (distance + slope * dt) * decay;
+        };
+        const QPointF remaining(advance(m_target.x() - current.x(), m_velocity.rx()),
+                                advance(m_target.y() - current.y(), m_velocity.ry()));
+        if (std::abs(remaining.x()) < kSnapDistance && std::abs(remaining.y()) < kSnapDistance) {
+            stop();
             return m_target;
         }
-        return next;
+        return m_target - remaining;
     }
 
 private:
     QPointF m_target;
+    QPointF m_velocity;
     bool m_active = false;
 };

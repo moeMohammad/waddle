@@ -14,6 +14,10 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 
 - macOS: the app no longer runs in Apple's App Sandbox, so it can replace itself when updating. Your settings are moved over the first time the new version starts.
 
+### Fixed
+
+- Linux mouse wheel scrolling now keeps a steady motion between notches and responds immediately when you reverse direction. Scrolling on scaled displays also avoids copying an entire page every frame.
+
 ## [0.2.0] - 2026-12-17
 
 The first public release.

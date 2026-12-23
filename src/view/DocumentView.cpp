@@ -141,6 +141,7 @@ double DocumentView::fitZoom(ZoomMode mode) const
 
 void DocumentView::relayout(bool keepPosition)
 {
+    stopGlide();
     // Remember which point of which page is at the top of the viewport.
     int anchorPage = -1;
     QPointF anchorPt;
@@ -377,6 +378,7 @@ void DocumentView::setTool(ToolMode tool)
 
 void DocumentView::goToPage(int page)
 {
+    stopGlide();
     if (m_pageRects.isEmpty()) return;
     page = std::clamp(page, 0, int(m_pageRects.size()) - 1);
     if (!m_laidOut || viewport()->height() <= 50) {
@@ -623,10 +625,14 @@ void DocumentView::paintPage(QPainter& p, int page, const QRect& clip)
         p.restore();
     };
 
+    // Setting DPR on a shared QImage detaches and copies the entire page
+    // every frame. Size the destination instead, keeping 1:1 physical pixels.
+    auto drawSharp = [&](QPointF origin, const QImage& image) {
+        p.drawImage(QRectF(origin, QSizeF(image.size()) / dpr), image, QRectF(image.rect()));
+    };
     if (!tiled) {
         if (!img.isNull()) {
-            img.setDevicePixelRatio(dpr);   // 1 image px = 1 physical px -> sharp
-            p.drawImage(r.topLeft(), img);
+            drawSharp(r.topLeft(), img);
         } else {
             drawFallback();
         }
@@ -640,8 +646,7 @@ void DocumentView::paintPage(QPainter& p, int page, const QRect& clip)
                     const QRect tile(tx * kTileSize, ty * kTileSize, kTileSize, kTileSize);
                     QImage img = cache.get(RenderQueue::key(m_doc.get(), page, phys, m_rotation, m_dark, version, tile));
                     if (img.isNull()) continue;
-                    img.setDevicePixelRatio(dpr);
-                    p.drawImage(r.topLeft() + QPointF(tile.topLeft()) / dpr, img);
+                    drawSharp(r.topLeft() + QPointF(tile.topLeft()) / dpr, img);
                 }
         }
     }
@@ -770,12 +775,20 @@ void DocumentView::wheelEvent(QWheelEvent* e)
         e->accept();
         return;
     }
-    // Touchpads deliver precise pixel deltas in scroll phases and follow the
-    // fingers directly. Mice deliver angle steps (120 per notch, less on
-    // high-resolution wheels), which glide.
+    // Empty phase markers carry no movement. In particular, ScrollEnd can
+    // arrive before the first animation frame of the last notch.
+    const QPoint angle = e->angleDelta();
+    if (angle.isNull() && e->pixelDelta().isNull()) {
+        e->accept();
+        return;
+    }
+    // Some mouse events include pixel deltas as well as whole notches.
+    // Keep precise touchpad motion under the fingers, including on backends
+    // that identify a touchpad only by its scroll phases.
     const bool touchpad = e->pointingDevice() && e->pointingDevice()->type() == QInputDevice::DeviceType::TouchPad;
-    const bool precise = !e->pixelDelta().isNull() && (touchpad || e->phase() != Qt::NoScrollPhase);
-    if (precise || e->angleDelta().isNull()) {
+    const bool wholeNotch = angle.x() % 120 == 0 && angle.y() % 120 == 0;
+    if (!e->pixelDelta().isNull() &&
+        (angle.isNull() || touchpad || (!wholeNotch && e->phase() != Qt::NoScrollPhase))) {
         stopGlide();
         QPoint d = e->pixelDelta();
         if (e->modifiers() & Qt::ShiftModifier && d.x() == 0) d = QPoint(d.y(), 0);
@@ -784,7 +797,7 @@ void DocumentView::wheelEvent(QWheelEvent* e)
         e->accept();
         return;
     }
-    QPointF notches = QPointF(e->angleDelta()) / 120.0;
+    QPointF notches = QPointF(angle) / 120.0;
     if (e->modifiers() & Qt::ShiftModifier && notches.x() == 0) notches = QPointF(notches.y(), 0);
 
     // Spinning the wheel fast goes further per notch, so long documents are
@@ -792,8 +805,14 @@ void DocumentView::wheelEvent(QWheelEvent* e)
     const double size = std::abs(notches.x()) + std::abs(notches.y());
     const double seconds = m_wheelClock.isValid() ? m_wheelClock.restart() / 1000.0 : 1.0;
     if (!m_wheelClock.isValid()) m_wheelClock.start();
-    if (seconds > 0.25) m_wheelRate = 0;
-    else m_wheelRate = 0.5 * m_wheelRate + 0.5 * size / std::max(seconds, 0.004);
+    if (seconds > 0.25 || QPointF::dotProduct(notches, m_lastNotches) <= 0) {
+        m_wheelRate = 0;
+    } else {
+        // Limit the contribution of a single pair of closely spaced events.
+        const double rate = std::min(size / std::max(seconds, 0.004), kWheelFastRate * kWheelMaxBoost);
+        m_wheelRate = 0.65 * m_wheelRate + 0.35 * rate;
+    }
+    m_lastNotches = notches;
     const double boost = std::clamp(1 + (m_wheelRate - kWheelFastRate) / kWheelFastRate, 1.0, kWheelMaxBoost);
 
     const double step = kWheelLineStep * std::max(1, QApplication::wheelScrollLines()) * boost;
@@ -818,16 +837,22 @@ void DocumentView::glideBy(QPointF delta)
         m_glidePos = QPointF(h->value(), v->value());
         m_glideSet = QPoint(h->value(), v->value());
     }
-    const QPointF from = m_glide.active() ? m_glide.target() : m_glidePos;
-    const QPointF to(std::clamp(from.x() + delta.x(), double(h->minimum()), double(h->maximum())),
-                     std::clamp(from.y() + delta.y(), double(v->minimum()), double(v->maximum())));
+    // Accumulate in the same direction. On reversal start from what is
+    // actually on screen, discarding pending travel on that axis only.
+    const QPointF target = m_glide.active() ? m_glide.target() : m_glidePos;
+    auto destination = [](double pos, double pending, double delta, QScrollBar* bar) {
+        const double from = (pending - pos) * delta < 0 ? pos : pending;
+        return std::clamp(from + delta, double(bar->minimum()), double(bar->maximum()));
+    };
+    const QPointF to(destination(m_glidePos.x(), target.x(), delta.x(), h),
+                     destination(m_glidePos.y(), target.y(), delta.y(), v));
     if (!m_glide.active() && to == m_glidePos) return;   // already at the edge
     m_glide.start(to);
     if (m_glideTimer.isActive()) return;
     // One step per frame of the screen the view is on.
     const QScreen* screen = viewport()->screen();
     const double hz = screen && screen->refreshRate() > 1 ? screen->refreshRate() : 60.0;
-    m_glideTimer.start(std::max(1, int(1000.0 / hz)));
+    m_glideTimer.start(std::max(1, qRound(1000.0 / hz)));
     m_glideClock.start();
 }
 
@@ -850,10 +875,12 @@ void DocumentView::stopGlide()
 {
     m_glide.stop();
     m_glideTimer.stop();
+    m_wheelClock.invalidate();
 }
 
 void DocumentView::mousePressEvent(QMouseEvent* e)
 {
+    stopGlide();
     setFocus();
     const QPointF pos = e->position();
     m_pressPos = pos;

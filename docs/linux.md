@@ -109,7 +109,7 @@ src/
     DocumentTab.*         one tab = Document + Sidebar + SearchBar + DocumentView; password prompt, save prompts,
                           file watcher reload, per-file state
     DocumentView.*        QAbstractScrollArea: layout, zoom/rotation, painting, tiles, all mouse/tablet/key input
-    SmoothScroller.h      the easing behind smooth wheel and key scrolling (same as the Windows app's, a little quicker)
+    SmoothScroller.h      critically damped spring for wheel and key scrolling
     Sidebar.*             thumbnails (ThumbnailModel), outline tree, bookmarks
     AnnotationPane.*      sidebar list of all annotations, filled on a worker thread while visible
     SearchBar.*
@@ -148,7 +148,7 @@ To add a source file, list it in `add_library(waddle_core …)` in `CMakeLists.t
 - Convert errors to `MuError` and catch them at the Qt boundary (`DocumentTab`). Edits go through `Document::edit()`, which wraps `pdf_begin_operation`/`pdf_end_operation`/`pdf_abandon_operation` (one undo step), invalidates that page's caches, and bumps `pageVersion`.
 
 ### Rendering & HiDPI
-- `logicalScale = zoom * 96/72`. Render at `physicalScale = logicalScale * devicePixelRatioF()`. Call `img.setDevicePixelRatio(dpr)` before drawing. `pageViewRect()` snaps page origins to physical pixels so text stays sharp at 125%/150%.
+- `logicalScale = zoom * 96/72`. Render at `physicalScale = logicalScale * devicePixelRatioF()`. For sharp pages and tiles, draw into a destination rectangle of size `QSizeF(img.size()) / dpr`. Changing the cached image's DPR detaches the shared image and copies its pixels on each frame. `pageViewRect()` snaps page origins to physical pixels so text stays sharp at 125%/150%.
 - Cache key = `uid:page:scale:rotation:dark:version:tile`. Use `Document::uid()`, **never pointer addresses**, because addresses get reused after a tab closes. Page versions must never repeat for a document, including across `reload()`, or old images get drawn. `PageCache::fallback()` is drawn scaled while the sharp image renders.
 - Images are `Format_RGB32`: the MuPDF BGRA pixmap is used directly, so Qt draws it without converting.
 - Pages larger than 4096 physical px render as 1024 px tiles over a low-resolution base image.
@@ -186,7 +186,8 @@ Behaviour shared with the other apps is in [shared-spec.md](shared-spec.md#updat
 - Annotation tools are disabled for non-PDF formats (EPUB/XPS/CBZ open read-only).
 - `DocumentView::jumpToPage`/`jumpToLocation` are for jumps the user may want to come back from (Alt+Left). `goToPage`/`goToLocation` don't touch the history.
 - Mouse moves use `Document::tryLinks`: the UI thread must not wait for the document mutex on every move.
-- **Scrolling.** Mouse wheel notches and the arrow, Page Up/Down and Space keys *glide* (`DocumentView::glideBy`): a `SmoothScroller` eases towards a target on a timer at the screen's refresh rate, and new notches move the target. A notch is `wheelScrollLines()` × 40 px (KDE's setting, 3 by default), and spinning the wheel faster than about 12 notches a second boosts it up to 2.5×. Touchpad pixel deltas (in a scroll phase, or from a touchpad device) move the view directly. Anything else that sets the scroll bars (jumps, dragging, relayout) ends a glide: `glideFrame` notices the values aren't the ones it last set. So code that jumps should keep setting the scroll bars directly.
+- **Scrolling.** Wheel notches and the arrow, Page Up/Down and Space keys use `DocumentView::glideBy`. A precise timer runs near the display refresh rate. `SmoothScroller` uses elapsed time and a critically damped spring to preserve velocity between notches. Reversing direction discards pending travel on that axis. Jumps, relayouts, mouse presses and external scroll bar changes interrupt the glide.
+- A notch moves `wheelScrollLines()` × 40 logical px (KDE defaults to 3 lines). Sustained spinning above 12 notches per second gradually boosts the distance up to 2.5×. Whole mouse notches glide even when Qt also sends pixels and a scroll phase. Ignore empty phase markers so ScrollEnd cannot cancel the last notch. Touchpad pixel deltas move the view directly.
 - Painting runs every frame while scrolling, so keep `paintPage` cheap: it skips the white page fill under a sharp image and draws the shadow as two thin strips, not a translucent full-page rectangle. Rendering prefetches 3 pages ahead in the scroll direction and 1 behind.
 - `m_rowBottoms` is what the layout's binary searches use, because page bottoms aren't sorted in two-page view.
 
@@ -195,7 +196,7 @@ Behaviour shared with the other apps is in [shared-spec.md](shared-spec.md#updat
 ## Testing
 
 - CI (`.github/workflows/ci.yml`) builds and runs `ctest` on Ubuntu 24.04 with Qt 6.8 on every push and pull request. It's a second check for portability, not a replacement for the local definition of done.
-- `build/waddle_tests` (via `ctest`, offscreen) covers: open/measure, render (all rotations, tiles, dark), selection/snap/copy, search plus the controller, every annotation type, save→reopen, repeated saves with undo/redo, save-as, encrypted PDFs, broken files, coordinate round-trips, printing to PDF, print preview, and a MainWindow smoke test.
+- `build/waddle_tests` (via `ctest`, offscreen) covers: open/measure, render (all rotations, tiles, dark), selection/snap/copy, search plus the controller, every annotation type, save→reopen, repeated saves with undo/redo, save-as, encrypted PDFs, broken files, coordinate round-trips, wheel phases and reversals, pixel alignment after scrolling, printing to PDF, print preview, and a MainWindow smoke test.
 - **Add a test** when you change `Document`, rendering, coordinates or saving. Generate PDFs with `QPdfWriter` (see `makePdf`). Never write to the user's documents. System PDFs under `/usr/share/doc` are fine to *read*.
 - The update tests use `file://` URLs for the feed and downloads, and never touch the network. `updateInstallAndRestart` runs Help → Check for Updates… through Install and Restart with a fake `$APPIMAGE`. It quits every window, so it stays the last test.
 - To try the update prompt by hand, point `WADDLE_UPDATE_FEED` at a local JSON file shaped like GitHub's release API (see `updateInstallAndRestart`). Run the AppImage with an isolated `XDG_CONFIG_HOME`.

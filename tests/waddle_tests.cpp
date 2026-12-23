@@ -53,6 +53,7 @@ private slots:
     void encryptedDocument();
     void brokenDocument();
     void coordinateRoundTrip();
+    void scrolledPagePixels();
     void reloadUsesFreshRenderKeys();
     void failedRenameKeepsEdits();
     void saveKeepsSymlink();
@@ -76,6 +77,7 @@ private slots:
     void wheelZoomWithCtrlAndSuper();
     void smoothScrollerEasing();
     void wheelAndKeysGlide();
+    void wheelPhasesAndReversal();
     void printDocument();
     void printPreview();
     void updateFeedParsing();
@@ -392,6 +394,35 @@ void WaddleTests::brokenDocument()
         auto doc = Document::open(garbage.fileName());
         doc->finishOpen();
     });
+}
+
+void WaddleTests::scrolledPagePixels()
+{
+    auto doc = Document::open(makePdf(QStringLiteral("scroll-pixels.pdf"), 1));
+    doc->finishOpen();
+    DocumentView view(doc);
+    view.resize(800, 600);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    const double dpr = view.viewport()->devicePixelRatioF();
+    for (double zoom : {1.0, 4.0}) {
+        view.setZoom(zoom);
+        view.horizontalScrollBar()->setValue(0);
+        view.verticalScrollBar()->setValue(73);
+        const double scale = view.logicalScale() * dpr;
+        const QRect tile = zoom == 4.0 ? QRect(0, 0, 1024, 1024) : QRect();
+        const QString key = RenderQueue::key(doc.get(), 0, scale, 0, false, doc->pageVersion(0), tile);
+        QTRY_VERIFY(PageCache::instance().contains(key));
+        const QImage page = PageCache::instance().get(key);
+        QImage painted = view.viewport()->grab().toImage().convertToFormat(page.format());
+        painted.setDevicePixelRatio(1);   // compare raw pixels with the cache
+        const QPoint origin = (view.pageViewRect(0).topLeft() * dpr).toPoint();
+        // The first line of text must match the cached pixels exactly, even
+        // on a fractional-scale screen and when the page is tiled.
+        const QRect sample = QRect(origin, page.size()).intersected(painted.rect());
+        QVERIFY(!sample.isEmpty());
+        QCOMPARE(painted.copy(sample), page.copy(sample.translated(-origin)));
+    }
 }
 
 void WaddleTests::coordinateRoundTrip()
@@ -873,19 +904,31 @@ void WaddleTests::smoothScrollerEasing()
         QCOMPARE(pos, QPointF(0, 500));
         QVERIFY2(frames >= 8 && frames <= 60, qPrintable(QString::number(frames)));
     }
-    // Never overshoots and slows down.
+    // Ease into motion, then slow to a stop without overshooting.
     {
         SmoothScroller sc;
-        sc.start(QPointF(0, 1000));
-        QPointF pos;
-        double lastStep = 1e9;
+        sc.start(QPointF(0, 120));
+        const QPointF first = sc.step({}, frame);
+        QPointF pos = sc.step(first, frame);
+        QVERIFY(first.y() > 0 && first.y() < 12);
+        QVERIFY(pos.y() - first.y() > first.y());
         while (sc.active()) {
             const QPointF next = sc.step(pos, frame);
-            QVERIFY(next.y() >= pos.y() && next.y() <= 1000);
-            QVERIFY(next.y() - pos.y() <= lastStep + 0.5);
-            lastStep = next.y() - pos.y();
+            QVERIFY(next.y() >= pos.y() && next.y() <= 120);
             pos = next;
         }
+    }
+    // Another notch must not abruptly change the speed at the next frame.
+    {
+        SmoothScroller sc;
+        sc.start(QPointF(0, 120));
+        QPointF pos;
+        for (int i = 0; i < 10; ++i) pos = sc.step(pos, 0.007);
+        const QPointF next = sc.step(pos, 0.007);
+        sc.start(QPointF(0, 240));
+        const double step = sc.step(next, 0.007).y() - next.y();
+        QVERIFY(step > 0.7 * (next.y() - pos.y()));
+        QVERIFY(step < 1.5 * (next.y() - pos.y()));
     }
     // The speed doesn't depend on the refresh rate.
     {
@@ -976,6 +1019,55 @@ void WaddleTests::wheelAndKeysGlide()
                       Qt::NoModifier, Qt::ScrollUpdate, false);
     QApplication::sendEvent(view.viewport(), &touch);
     QCOMPARE(v->value(), before + 37);
+}
+
+void WaddleTests::wheelPhasesAndReversal()
+{
+    auto doc = Document::open(makePdf(QStringLiteral("wheel-phases.pdf"), 6));
+    doc->finishOpen();
+    DocumentView view(doc);
+    view.resize(800, 600);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    QScrollBar* v = view.verticalScrollBar();
+    v->setValue(0);
+    const int notch = 40 * std::max(1, QApplication::wheelScrollLines());
+    auto wheel = [&](int angle, int pixels, Qt::ScrollPhase phase) {
+        const QPointF pos(400, 300);
+        QWheelEvent ev(pos, view.viewport()->mapToGlobal(pos), QPoint(0, pixels), QPoint(0, angle),
+                       Qt::NoButton, Qt::NoModifier, phase, false);
+        QApplication::sendEvent(view.viewport(), &ev);
+    };
+
+    // A discrete mouse notch can carry both deltas. The end marker must
+    // neither jump the view nor discard the distance still to travel.
+    QSignalSpy changes(v, &QScrollBar::valueChanged);
+    wheel(-120, -15, Qt::ScrollUpdate);
+    wheel(0, 0, Qt::ScrollEnd);
+    QCOMPARE(v->value(), 0);
+    QTRY_COMPARE(v->value(), notch);
+    QVERIFY(changes.size() >= 5);
+
+    // Reverse before a burst has reached its target. No more downward
+    // movement is allowed, even when several notches are pending.
+    for (int i = 0; i < 5; ++i) wheel(-120, 0, Qt::NoScrollPhase);
+    wheel(120, 0, Qt::NoScrollPhase);
+    QTRY_COMPARE(v->value(), 0);
+
+    // A high-resolution wheel can also finish with an empty phase event.
+    wheel(-60, 0, Qt::ScrollUpdate);
+    wheel(0, 0, Qt::ScrollEnd);
+    QTRY_COMPARE(v->value(), notch / 2);
+
+    // An explicitly identified touchpad stays precise even if its angle
+    // happens to equal a full wheel notch.
+    QPointingDevice pad(QStringLiteral("Touchpad"), 42, QInputDevice::DeviceType::TouchPad,
+                        QPointingDevice::PointerType::Finger, QInputDevice::Capability::Position, 5, 0);
+    const QPointF pos(400, 300);
+    QWheelEvent touch(pos, view.viewport()->mapToGlobal(pos), QPoint(0, -15), QPoint(0, -120), Qt::NoButton,
+                      Qt::NoModifier, Qt::ScrollUpdate, false, Qt::MouseEventNotSynthesized, &pad);
+    QApplication::sendEvent(view.viewport(), &touch);
+    QCOMPARE(v->value(), notch / 2 + 15);
 }
 
 void WaddleTests::printDocument()

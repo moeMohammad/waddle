@@ -169,6 +169,7 @@ private:
     QPointF m_glidePos;    // exact position; the scroll bars hold it rounded
     QPoint m_glideSet;     // the scroll bar values the glide last set
     QElapsedTimer m_wheelClock;
+    QPointF m_lastNotches;
     double m_wheelRate = 0;   // notches per second, for wheel acceleration
 
     // input state
