@@ -894,7 +894,7 @@ void WaddleTests::wheelZoomWithCtrlAndSuper()
 void WaddleTests::smoothScrollerEasing()
 {
     const double frame = 1.0 / 60;
-    constexpr double distance = 206.4;
+    constexpr double distance = 160;
     // A single notch eases in from rest and settles without overshooting.
     {
         SmoothScroller sc;
@@ -1014,7 +1014,7 @@ void WaddleTests::wheelAndKeysGlide()
         ev.setTimestamp(timestamp);
         QApplication::sendEvent(view.viewport(), &ev);
     };
-    const double notch = 68.8 * std::max(1, QApplication::wheelScrollLines());
+    const double notch = 160.0 * std::max(1, QApplication::wheelScrollLines()) / 3;
 
     // A notch glides there instead of jumping.
     sendWheel(-120, 700);
@@ -1068,7 +1068,7 @@ void WaddleTests::wheelPhasesAndReversal()
     QVERIFY(QTest::qWaitForWindowExposed(&view));
     QScrollBar* v = view.verticalScrollBar();
     v->setValue(0);
-    const double notch = 68.8 * std::max(1, QApplication::wheelScrollLines());
+    const double notch = 160.0 * std::max(1, QApplication::wheelScrollLines()) / 3;
     QPointingDevice mouse(QStringLiteral("Mouse"), 41, QInputDevice::DeviceType::Mouse,
                           QPointingDevice::PointerType::Generic, QInputDevice::Capability::Position, 1, 3);
     auto wheel = [&](int angle, int pixels, Qt::ScrollPhase phase) {
@@ -1148,7 +1148,7 @@ void WaddleTests::wheelSpeedPreference()
                    Qt::NoModifier, Qt::NoScrollPhase, false);
     QApplication::sendEvent(view.viewport(), &ev);
     Settings::setWheelSpeedPercent(100);
-    QTRY_COMPARE(view.verticalScrollBar()->value(), qRound(68.8 * 1.5 * std::max(1, QApplication::wheelScrollLines())));
+    QTRY_COMPARE(view.verticalScrollBar()->value(), 80 * std::max(1, QApplication::wheelScrollLines()));
 }
 
 void WaddleTests::printDocument()

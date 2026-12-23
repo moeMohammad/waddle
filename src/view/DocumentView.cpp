@@ -38,7 +38,7 @@ constexpr double kMinZoom = 0.1;
 constexpr double kMaxZoom = 8.0;
 constexpr int kMaxHistory = 100;
 constexpr double kLineStep = 50;       // logical px per arrow key
-constexpr double kWheelLineStep = 68.8; // logical px per line, 3 lines per notch by default
+constexpr double kWheelNotchStep = 160; // logical px at the default 3 lines per notch
 constexpr int kPrefetchAhead = 3;      // pages rendered beyond the visible ones, in the scroll direction
 constexpr int kPrefetchBehind = 1;
 const double kZoomSteps[] = {0.1, 0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5,
@@ -812,7 +812,7 @@ void DocumentView::wheelEvent(QWheelEvent* e)
     if (e->modifiers() & Qt::ShiftModifier && notches.x() == 0) notches = QPointF(notches.y(), 0);
 
     // Every notch adds the same distance, even when input arrives in bursts.
-    const double step = kWheelLineStep * std::max(1, QApplication::wheelScrollLines());
+    const double step = kWheelNotchStep * std::max(1, QApplication::wheelScrollLines()) / 3.0;
     glideBy(-notches * step * (Settings::wheelSpeedPercent() / 100.0), SmoothScroller::Input::Wheel);
     e->accept();
 }
