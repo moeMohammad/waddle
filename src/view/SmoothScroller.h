@@ -3,55 +3,61 @@
 #include <QPointF>
 
 #include <algorithm>
-#include <cmath>
 
-// A critically damped spring. Moving the target preserves the velocity, so
-// each new notch accelerates the page smoothly even in the middle of a glide.
+// A cubic Hermite curve joins the current position and velocity to the
+// destination at rest. A new notch extends the curve without a speed jump.
 class SmoothScroller {
 public:
-    static constexpr double kTimeConstant = 0.027;   // 95% of the way in 128 ms
+    static constexpr double kDuration = 0.125;       // seconds for an isolated step
+    static constexpr double kRollDuration = 0.145;   // overlap successive wheel notches
     static constexpr double kMaxFrame = 0.04;        // cap the effect of a stall
-    static constexpr double kSnapDistance = 0.5;     // logical px
 
-    bool active() const { return m_active; }
+    bool active() const { return m_remaining > 0; }
     QPointF target() const { return m_target; }
 
-    void start(QPointF target)
+    void start(QPointF target, bool rolling = false)
     {
+        if (active() && target == m_target) return;
         m_target = target;
-        m_active = true;
+        m_remaining = rolling ? kRollDuration : kDuration;
     }
+
     void stop()
     {
-        m_active = false;
+        m_remaining = 0;
         m_velocity = {};
     }
 
     QPointF step(QPointF current, double seconds)
     {
-        // Exact solution over one frame, independent of the refresh rate.
         const double dt = std::clamp(seconds, 0.0, kMaxFrame);
-        const double decay = std::exp(-dt / kTimeConstant);
-        auto advance = [&](double distance, double& velocity) {
-            // Cancel motion away from a new target and prevent overshoot
-            // when the target moves closer (e.g. at a document edge).
-            const double limit = distance / kTimeConstant;
-            velocity = std::clamp(velocity, std::min(0.0, limit), std::max(0.0, limit));
-            const double slope = limit - velocity;
-            velocity = (velocity + slope * dt / kTimeConstant) * decay;
-            return (distance + slope * dt) * decay;
-        };
-        const QPointF remaining(advance(m_target.x() - current.x(), m_velocity.rx()),
-                                advance(m_target.y() - current.y(), m_velocity.ry()));
-        if (std::abs(remaining.x()) < kSnapDistance && std::abs(remaining.y()) < kSnapDistance) {
+        if (dt >= m_remaining) {
             stop();
             return m_target;
         }
-        return m_target - remaining;
+
+        // The remaining part of a cubic is itself a cubic with the same
+        // endpoint. Evaluate its position and derivative at this frame.
+        const double t = dt / m_remaining;
+        const double u = 1 - t;
+        auto advance = [&](double distance, double& velocity) {
+            const double mean = distance / m_remaining;
+            // Give a fresh start or reversal a little speed right away.
+            // Limiting the tangent to 3x the mean prevents overshoot.
+            if (velocity * distance <= 0) velocity = 0.65 * mean;
+            const double limit = 3 * mean;
+            const double initial = std::clamp(velocity, std::min(0.0, limit), std::max(0.0, limit));
+            velocity = u * ((1 - 3 * t) * initial + 6 * t * mean);
+            return dt * (u * u * initial + t * (3 - 2 * t) * mean);
+        };
+        const QPointF delta(advance(m_target.x() - current.x(), m_velocity.rx()),
+                            advance(m_target.y() - current.y(), m_velocity.ry()));
+        m_remaining -= dt;
+        return current + delta;
     }
 
 private:
     QPointF m_target;
     QPointF m_velocity;
-    bool m_active = false;
+    double m_remaining = 0;
 };

@@ -31,7 +31,7 @@ To build from source instead, see below. Maintainers: [docs/releasing.md](docs/r
 - **Tabs.** Opening a file from the file manager adds a tab to the running window.
 - **Sharp on every monitor**, including fractional scaling. Pages re-render when the window moves to another screen.
 - **Viewing.** Continuous, smooth scrolling, one or two pages side by side, fit width, fit page, zoom at the cursor (Ctrl+wheel, Super+wheel or pinch), rotation, dark pages, thumbnails, outline, printed page numbers and clickable links. Links that aren't web or mail addresses ask first.
-- **Mouse wheel speed on Linux.** Use **Edit → Preferences → Mouse wheel speed** to adjust how far each notch scrolls. Changes apply to open tabs.
+- **Mouse wheel speed on Linux.** Roll the wheel continuously to cover more pages. Pause or reverse direction for finer control. **Edit → Preferences → Mouse wheel speed** adjusts the distance per notch in all open tabs.
 - **Navigation.** Back and forward after following a link or jumping to a page, and bookmarks per file.
 - **Text.** Select, copy, and search with highlighted results, optionally matching case or whole words.
 - **Annotations.** Highlight, underline, strike-out, sticky notes, text boxes, freehand pen with stylus pressure, and an eraser, with undo/redo. Change the colour, line width or font size of existing ones from their context menu. A sidebar lists them all and exports them to Markdown. They are saved as standard PDF annotations, so other readers show them too.

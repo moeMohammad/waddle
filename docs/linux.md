@@ -109,7 +109,7 @@ src/
     DocumentTab.*         one tab = Document + Sidebar + SearchBar + DocumentView; password prompt, save prompts,
                           file watcher reload, per-file state
     DocumentView.*        QAbstractScrollArea: layout, zoom/rotation, painting, tiles, all mouse/tablet/key input
-    SmoothScroller.h      critically damped spring for wheel and key scrolling
+    SmoothScroller.h      cubic Hermite interpolation for wheel and key scrolling
     Sidebar.*             thumbnails (ThumbnailModel), outline tree, bookmarks
     AnnotationPane.*      sidebar list of all annotations, filled on a worker thread while visible
     SearchBar.*
@@ -139,6 +139,7 @@ To add a source file, list it in `add_library(waddle_core …)` in `CMakeLists.t
 - **Display lists can be rasterized in parallel without the lock.** `Document::displayList()` returns a *kept* reference (the caller drops it). `RenderQueue::render()` rasterizes outside the mutex.
 - Page geometry (`m_bounds`), versions and the modified flag are **UI-thread only**. Render requests carry everything a worker needs: bounds, scale, rotation, version.
 - Results go back to the UI thread through a **long-lived context object** (`RenderQueue::instance()` or `qApp`), and the `QPointer` receiver is checked there. Don't call `invokeMethod(receiver, …)` from a worker on an object that might be deleted.
+- During application shutdown a Qt post routine cancels queued page renders and waits for active workers before static destruction of `PageCache`.
 - `std::shared_ptr<Document>` uses a `deleteLater` deleter, because the last reference may drop on a worker thread.
 
 ### MuPDF error handling (`fz_try`)
@@ -186,8 +187,10 @@ Behaviour shared with the other apps is in [shared-spec.md](shared-spec.md#updat
 - Annotation tools are disabled for non-PDF formats (EPUB/XPS/CBZ open read-only).
 - `DocumentView::jumpToPage`/`jumpToLocation` are for jumps the user may want to come back from (Alt+Left). `goToPage`/`goToLocation` don't touch the history.
 - Mouse moves use `Document::tryLinks`: the UI thread must not wait for the document mutex on every move.
-- **Scrolling.** Wheel notches and the arrow, Page Up/Down and Space keys use `DocumentView::glideBy`. A precise timer runs near the display refresh rate. `SmoothScroller` uses elapsed time and a critically damped spring to preserve velocity between notches. Reversing direction discards pending travel on that axis. Jumps, relayouts, mouse presses and external scroll bar changes interrupt the glide.
-- A notch moves `wheelScrollLines()` × 80 logical px, or 240 px with KDE’s default of 3 lines. Edit → Preferences → Mouse wheel speed scales that distance from 25% to 300% (default 100%, stored as `wheelSpeedPercent`). The setting applies to open tabs when accepted and leaves touchpad pixels, keys and zoom alone. A glide covers 95% of the distance in about 128 ms. Sustained spinning above 12 notches per second gradually boosts the distance up to 2.5×. Whole mouse notches glide even when Qt also sends pixels and a scroll phase. Ignore empty phase markers so ScrollEnd cannot cancel the last notch. Touchpad pixel deltas move the view directly.
+- **Scrolling.** Wheel notches and the arrow, Page Up/Down and Space keys use `DocumentView::glideBy`. On Wayland the view listens for `QWindow::requestUpdate()` callbacks during the glide. A precise timer drives the first frame and other platforms, and takes over if callbacks stall or rounding leaves no pixels to repaint.
+- `SmoothScroller` uses a cubic Hermite curve to carry velocity into the next notch and stop at the target. A single step takes 125 ms and an accelerated step takes 145 ms. Reversing direction discards pending travel on that axis. Jumps, relayouts, mouse presses and external scroll bar changes interrupt the glide.
+- A notch moves `wheelScrollLines()` × 120 logical px, or 360 px with KDE’s default of 3 lines. Edit → Preferences → Mouse wheel speed scales that distance from 25% to 300% (default 100%, stored as `wheelSpeedPercent`). The setting applies to open tabs when accepted and leaves touchpad pixels, keys and zoom alone.
+- Above 5 notches a second, successive notches build up to 3× the distance. Use input timestamps to measure the rate, falling back to a local clock for events without timestamps. A pause of 200 ms or a reversal resets the boost. Qt Wayland can label its default pointer as a touchpad. An unphased whole notch still glides. Phased touchpad gestures and fine touchpad pixel deltas move the view directly. Empty phase markers leave the last notch intact.
 - Painting runs every frame while scrolling, so keep `paintPage` cheap: it skips the white page fill under a sharp image and draws the shadow as two thin strips, not a translucent full-page rectangle. Rendering prefetches 3 pages ahead in the scroll direction and 1 behind.
 - `m_rowBottoms` is what the layout's binary searches use, because page bottoms aren't sorted in two-page view.
 

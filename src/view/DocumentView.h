@@ -93,6 +93,7 @@ signals:
 protected:
     bool event(QEvent* e) override;
     bool viewportEvent(QEvent* e) override;
+    bool eventFilter(QObject* watched, QEvent* e) override;
     void paintEvent(QPaintEvent* e) override;
     void resizeEvent(QResizeEvent* e) override;
     void scrollContentsBy(int dx, int dy) override;
@@ -133,9 +134,9 @@ private:
     void setZoomInternal(double zoom, QPointF anchor);
     // Wheel and key scrolling glide; everything else (jumps, dragging, the
     // scroll bars) sets the scroll bars directly, which ends a glide.
-    void glideBy(QPointF delta);
+    void glideBy(QPointF delta, bool rolling = false);
     void glideFrame();
-    void stopGlide();
+    void stopGlide(bool resetWheel = true);
     bool glideInterrupted() const;
 
     std::shared_ptr<Document> m_doc;
@@ -165,12 +166,15 @@ private:
     // smooth scrolling
     SmoothScroller m_glide;
     QTimer m_glideTimer;
+    QPointer<QWindow> m_glideWindow;
+    int m_frameMs = 0;
     QElapsedTimer m_glideClock;
     QPointF m_glidePos;    // exact position; the scroll bars hold it rounded
     QPoint m_glideSet;     // the scroll bar values the glide last set
     QElapsedTimer m_wheelClock;
     QPointF m_lastNotches;
-    double m_wheelRate = 0;   // notches per second, for wheel acceleration
+    quint64 m_lastWheelTime = 0;
+    double m_wheelBoost = 1;
 
     // input state
     Press m_press = Press::None;

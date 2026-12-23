@@ -12,12 +12,13 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 
 ### Changed
 
-- On Linux, each wheel notch now moves twice as far by default and the glide finishes sooner. Adjust **Mouse wheel speed** in **Edit → Preferences** from 25% to 300%. Choose 50% for the previous distance.
+- On Linux, each wheel notch moves farther and a steady roll builds up to three times the distance per notch. Adjust **Mouse wheel speed** in **Edit → Preferences** from 25% to 300%.
 - macOS: the app no longer runs in Apple's App Sandbox, so it can replace itself when updating. Your settings are moved over the first time the new version starts.
 
 ### Fixed
 
-- Linux mouse wheel scrolling now keeps a steady motion between notches and responds immediately when you reverse direction. Scrolling on scaled displays also avoids copying an entire page every frame.
+- Linux waits for active page renders when quitting to prevent a crash if a page was still rendering.
+- Linux wheel scrolling now follows Wayland frame callbacks, carries speed between notches and stops promptly at the end of a roll. Scrolling on scaled displays also avoids copying an entire page every frame.
 
 ## [0.2.0] - 2026-12-17
 

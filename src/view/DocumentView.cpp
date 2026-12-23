@@ -24,6 +24,7 @@
 #include <QTabletEvent>
 #include <QUrl>
 #include <QWheelEvent>
+#include <QWindow>
 
 #include <algorithm>
 #include <cmath>
@@ -37,9 +38,9 @@ constexpr double kMinZoom = 0.1;
 constexpr double kMaxZoom = 8.0;
 constexpr int kMaxHistory = 100;
 constexpr double kLineStep = 50;       // logical px per arrow key
-constexpr double kWheelLineStep = 80;  // logical px per wheel "line" (KDE's default is 3 lines a notch)
-constexpr double kWheelFastRate = 12;  // notches per second where wheel acceleration starts
-constexpr double kWheelMaxBoost = 2.5;
+constexpr double kWheelLineStep = 120;  // logical px per wheel "line" (KDE's default is 3 lines a notch)
+constexpr double kWheelFastRate = 5;   // notches per second where wheel acceleration starts
+constexpr double kWheelMaxBoost = 3;
 constexpr int kPrefetchAhead = 3;      // pages rendered beyond the visible ones, in the scroll direction
 constexpr int kPrefetchBehind = 1;
 const double kZoomSteps[] = {0.1, 0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5,
@@ -62,6 +63,7 @@ DocumentView::DocumentView(std::shared_ptr<Document> doc, QWidget* parent)
     viewport()->setAttribute(Qt::WA_TabletTracking);
     verticalScrollBar()->setSingleStep(20);
     horizontalScrollBar()->setSingleStep(20);
+    m_glideTimer.setSingleShot(true);
     m_glideTimer.setTimerType(Qt::PreciseTimer);
     connect(&m_glideTimer, &QTimer::timeout, this, &DocumentView::glideFrame);
 
@@ -783,13 +785,14 @@ void DocumentView::wheelEvent(QWheelEvent* e)
         e->accept();
         return;
     }
-    // Some mouse events include pixel deltas as well as whole notches.
-    // Keep precise touchpad motion under the fingers, including on backends
-    // that identify a touchpad only by its scroll phases.
+    // Qt Wayland's default pointing device can be a virtual touchpad.
+    // Treat unphased whole notches as wheel input even with pixel deltas.
+    // Keep fine touchpad motion direct, including on backends without phases.
     const bool touchpad = e->pointingDevice() && e->pointingDevice()->type() == QInputDevice::DeviceType::TouchPad;
     const bool wholeNotch = angle.x() % 120 == 0 && angle.y() % 120 == 0;
-    if (!e->pixelDelta().isNull() &&
-        (angle.isNull() || touchpad || (!wholeNotch && e->phase() != Qt::NoScrollPhase))) {
+    const bool phased = e->phase() != Qt::NoScrollPhase;
+    const bool precise = wholeNotch ? (touchpad && phased) : (touchpad || phased);
+    if (!e->pixelDelta().isNull() && (angle.isNull() || precise)) {
         stopGlide();
         QPoint d = e->pixelDelta();
         if (e->modifiers() & Qt::ShiftModifier && d.x() == 0) d = QPoint(d.y(), 0);
@@ -801,23 +804,34 @@ void DocumentView::wheelEvent(QWheelEvent* e)
     QPointF notches = QPointF(angle) / 120.0;
     if (e->modifiers() & Qt::ShiftModifier && notches.x() == 0) notches = QPointF(notches.y(), 0);
 
-    // Spinning the wheel fast goes further per notch, so long documents are
-    // quick to cross; turning it normally keeps the plain step.
+    // Discard an interrupted glide before recording the new roll.
+    if (m_glide.active() && glideInterrupted()) stopGlide();
+
+    // Use the time between physical inputs even when painting delayed
+    // dispatch. Synthetic events may lack timestamps, so keep a local clock.
+    double seconds = 1;
+    if (m_wheelClock.isValid()) {
+        if (m_lastWheelTime && e->timestamp() >= m_lastWheelTime)
+            seconds = (e->timestamp() - m_lastWheelTime) / 1000.0;
+        else
+            seconds = m_wheelClock.nsecsElapsed() / 1e9;
+    }
+    m_wheelClock.start();
+    m_lastWheelTime = e->timestamp();
+
+    // Start at normal speed. A sustained roll builds speed from the second
+    // notch, while slow turns and reversals remain precise.
     const double size = std::abs(notches.x()) + std::abs(notches.y());
-    const double seconds = m_wheelClock.isValid() ? m_wheelClock.restart() / 1000.0 : 1.0;
-    if (!m_wheelClock.isValid()) m_wheelClock.start();
-    if (seconds > 0.25 || QPointF::dotProduct(notches, m_lastNotches) <= 0) {
-        m_wheelRate = 0;
+    if (seconds >= 1.0 / kWheelFastRate || QPointF::dotProduct(notches, m_lastNotches) <= 0) {
+        m_wheelBoost = 1;
     } else {
-        // Limit the contribution of a single pair of closely spaced events.
-        const double rate = std::min(size / std::max(seconds, 0.004), kWheelFastRate * kWheelMaxBoost);
-        m_wheelRate = 0.65 * m_wheelRate + 0.35 * rate;
+        const double rate = size / std::max(seconds, 0.004);
+        const double boost = std::clamp(rate / kWheelFastRate, 1.0, kWheelMaxBoost);
+        m_wheelBoost += (boost - m_wheelBoost) * 0.4 * std::min(size, 1.0);
     }
     m_lastNotches = notches;
-    const double boost = std::clamp(1 + (m_wheelRate - kWheelFastRate) / kWheelFastRate, 1.0, kWheelMaxBoost);
-
-    const double step = kWheelLineStep * std::max(1, QApplication::wheelScrollLines()) * boost;
-    glideBy(-notches * step * (Settings::wheelSpeedPercent() / 100.0));
+    const double step = kWheelLineStep * std::max(1, QApplication::wheelScrollLines()) * m_wheelBoost;
+    glideBy(-notches * step * (Settings::wheelSpeedPercent() / 100.0), m_wheelBoost > 1);
     e->accept();
 }
 
@@ -829,7 +843,7 @@ bool DocumentView::glideInterrupted() const
     return horizontalScrollBar()->value() != m_glideSet.x() || verticalScrollBar()->value() != m_glideSet.y();
 }
 
-void DocumentView::glideBy(QPointF delta)
+void DocumentView::glideBy(QPointF delta, bool rolling)
 {
     QScrollBar* h = horizontalScrollBar();
     QScrollBar* v = verticalScrollBar();
@@ -848,13 +862,26 @@ void DocumentView::glideBy(QPointF delta)
     const QPointF to(destination(m_glidePos.x(), target.x(), delta.x(), h),
                      destination(m_glidePos.y(), target.y(), delta.y(), v));
     if (!m_glide.active() && to == m_glidePos) return;   // already at the edge
-    m_glide.start(to);
+    m_glide.start(to, rolling);
     if (m_glideTimer.isActive()) return;
-    // One step per frame of the screen the view is on.
+    // Wayland delivers QWindow update requests with the compositor's
+    // frame callbacks. Use a timer for the first frame and other platforms.
     const QScreen* screen = viewport()->screen();
     const double hz = screen && screen->refreshRate() > 1 ? screen->refreshRate() : 60.0;
-    m_glideTimer.start(std::max(1, qRound(1000.0 / hz)));
+    m_frameMs = std::max(1, qRound(1000.0 / hz));
+    if (QGuiApplication::platformName().startsWith("wayland")) {
+        m_glideWindow = window()->windowHandle();
+        if (m_glideWindow) m_glideWindow->installEventFilter(this);
+    }
+    m_glideTimer.start(m_frameMs);
     m_glideClock.start();
+}
+
+bool DocumentView::eventFilter(QObject* watched, QEvent* e)
+{
+    if (watched == m_glideWindow && e->type() == QEvent::UpdateRequest && m_glide.active())
+        glideFrame();
+    return QAbstractScrollArea::eventFilter(watched, e);
 }
 
 void DocumentView::glideFrame()
@@ -866,17 +893,33 @@ void DocumentView::glideFrame()
     const double seconds = m_glideClock.nsecsElapsed() / 1e9;
     m_glideClock.restart();
     m_glidePos = m_glide.step(m_glidePos, seconds);
+    const QPoint previous = m_glideSet;
     m_glideSet = QPoint(int(std::lround(m_glidePos.x())), int(std::lround(m_glidePos.y())));
     horizontalScrollBar()->setValue(m_glideSet.x());
     verticalScrollBar()->setValue(m_glideSet.y());
-    if (!m_glide.active()) stopGlide();
+    if (!m_glide.active()) {
+        // A roll can continue even if this step finished between notches.
+        stopGlide(false);
+    } else if (m_glideWindow && m_glideSet != previous) {
+        // Keep a watchdog for occluded windows where callbacks can stop.
+        m_glideTimer.start(3 * m_frameMs);
+        m_glideWindow->requestUpdate();
+    } else {
+        // Rounding can leave both bars unchanged near the end of a glide.
+        // Without a repaint there may be no frame callback.
+        m_glideTimer.start(m_frameMs);
+    }
 }
 
-void DocumentView::stopGlide()
+void DocumentView::stopGlide(bool resetWheel)
 {
+    if (m_glideWindow) {
+        m_glideWindow->removeEventFilter(this);
+        m_glideWindow = nullptr;
+    }
     m_glide.stop();
     m_glideTimer.stop();
-    m_wheelClock.invalidate();
+    if (resetWheel) m_wheelClock.invalidate();
 }
 
 void DocumentView::mousePressEvent(QMouseEvent* e)

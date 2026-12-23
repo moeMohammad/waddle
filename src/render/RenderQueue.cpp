@@ -4,6 +4,7 @@
 #include "mupdf/Document.h"
 #include "mupdf/MuContext.h"
 
+#include <QCoreApplication>
 #include <QRunnable>
 
 #include <algorithm>
@@ -65,6 +66,14 @@ RenderQueue& RenderQueue::instance()
 RenderQueue::RenderQueue()
 {
     m_pool.setMaxThreadCount(std::max(2, QThread::idealThreadCount() - 1));
+    // The queue outlives the application, but PageCache is a static object.
+    // Finish active renders before static destruction starts, even in tests
+    // that never entered QApplication::exec().
+    qAddPostRoutine([] {
+        auto& pool = RenderQueue::instance().m_pool;
+        pool.clear();
+        pool.waitForDone();
+    });
 }
 
 QString RenderQueue::key(const Document* doc, int page, double scale, int rotation, bool dark,
