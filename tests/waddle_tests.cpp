@@ -894,27 +894,28 @@ void WaddleTests::wheelZoomWithCtrlAndSuper()
 void WaddleTests::smoothScrollerEasing()
 {
     const double frame = 1.0 / 60;
+    constexpr double distance = 206.4;
     // A single notch eases in from rest and settles without overshooting.
     {
         SmoothScroller sc;
-        sc.start({}, QPointF(0, 258));
+        sc.start({}, QPointF(0, distance));
         QPointF pos;
         int frames = 0;
         double firstStep = 0;
         while (sc.active() && frames < 30) {
             const QPointF next = sc.step(frame);
-            QVERIFY(next.y() >= pos.y() && next.y() <= 258);
+            QVERIFY(next.y() >= pos.y() && next.y() <= distance);
             if (frames == 0) {
                 firstStep = next.y();
                 QVERIFY(firstStep > 0 && firstStep < 8);
             }
             if (frames == 1) QVERIFY(next.y() - pos.y() > firstStep);
-            if (frames == 5) QVERIFY(next.y() > 129 && next.y() < 180);
+            if (frames == 5) QVERIFY(next.y() > distance * 0.5 && next.y() < distance * 0.7);
             pos = next;
             ++frames;
         }
         QVERIFY(!sc.active());
-        QCOMPARE(pos, QPointF(0, 258));
+        QCOMPARE(pos, QPointF(0, distance));
         QVERIFY(frames >= 10 && frames <= 12);
     }
     // Another notch must not abruptly change the speed at the next frame.
@@ -951,7 +952,7 @@ void WaddleTests::smoothScrollerEasing()
         SmoothScroller sc;
         QPointF pos;
         for (int notch = 1; notch <= 6; ++notch) {
-            sc.start(pos, QPointF(0, 258 * notch));
+            sc.start(pos, QPointF(0, distance * notch));
             double slowest = 1e9, fastest = 0;
             for (int i = 0; i < 10; ++i) {
                 const QPointF next = sc.step(0.010);
@@ -963,7 +964,7 @@ void WaddleTests::smoothScrollerEasing()
         }
         for (int i = 0; i < 10 && sc.active(); ++i) pos = sc.step(0.010);
         QVERIFY(!sc.active());
-        QCOMPARE(pos, QPointF(0, 1548));
+        QCOMPARE(pos, QPointF(0, distance * 6));
     }
     // The speed doesn't depend on the refresh rate.
     {
@@ -1013,30 +1014,33 @@ void WaddleTests::wheelAndKeysGlide()
         ev.setTimestamp(timestamp);
         QApplication::sendEvent(view.viewport(), &ev);
     };
-    const int notch = 86 * std::max(1, QApplication::wheelScrollLines());
+    const double notch = 68.8 * std::max(1, QApplication::wheelScrollLines());
 
     // A notch glides there instead of jumping.
     sendWheel(-120, 700);
     QVERIFY(v->value() < notch);
-    QTRY_COMPARE(v->value(), notch);
+    QTRY_COMPARE(v->value(), qRound(notch));
 
     // Slow notches add up without acceleration even if delivered together.
+    v->setValue(0);
     sendWheel(-120, 1000);
     sendWheel(-120, 1220);
-    QTRY_COMPARE(v->value(), 3 * notch);
+    QTRY_COMPARE(v->value(), qRound(2 * notch));
 
     // Keys glide too.
     QTest::keyClick(&view, Qt::Key_Down);
-    QTRY_COMPARE(v->value(), 3 * notch + 50);
+    QTRY_COMPARE(v->value(), qRound(2 * notch) + 50);
     QTest::keyClick(&view, Qt::Key_Up);
-    QTRY_COMPARE(v->value(), 3 * notch);
+    QTRY_COMPARE(v->value(), qRound(2 * notch));
 
     // A burst travels exactly as far as the same number of slow
     // notches. High-resolution deltas also add up to a single notch.
+    v->setValue(0);
     for (int i = 0; i < 6; ++i) sendWheel(-120, 2000 + i * 50);
-    QTRY_COMPARE(v->value(), 9 * notch);
+    QTRY_COMPARE(v->value(), qRound(6 * notch));
+    v->setValue(0);
     for (int i = 0; i < 4; ++i) sendWheel(-30, 2500 + i * 8);
-    QTRY_COMPARE(v->value(), 10 * notch);
+    QTRY_COMPARE(v->value(), qRound(notch));
 
     // A jump during a glide wins: the glide stops instead of pulling the view back.
     QTest::keyClick(&view, Qt::Key_PageDown);
@@ -1064,7 +1068,7 @@ void WaddleTests::wheelPhasesAndReversal()
     QVERIFY(QTest::qWaitForWindowExposed(&view));
     QScrollBar* v = view.verticalScrollBar();
     v->setValue(0);
-    const int notch = 86 * std::max(1, QApplication::wheelScrollLines());
+    const double notch = 68.8 * std::max(1, QApplication::wheelScrollLines());
     QPointingDevice mouse(QStringLiteral("Mouse"), 41, QInputDevice::DeviceType::Mouse,
                           QPointingDevice::PointerType::Generic, QInputDevice::Capability::Position, 1, 3);
     auto wheel = [&](int angle, int pixels, Qt::ScrollPhase phase) {
@@ -1080,7 +1084,7 @@ void WaddleTests::wheelPhasesAndReversal()
     wheel(-120, -15, Qt::ScrollUpdate);
     wheel(0, 0, Qt::ScrollEnd);
     QCOMPARE(v->value(), 0);
-    QTRY_COMPARE(v->value(), notch);
+    QTRY_COMPARE(v->value(), qRound(notch));
     QVERIFY(changes.size() >= 5);
 
     // Reverse before a burst has reached its target. No more downward
@@ -1092,7 +1096,8 @@ void WaddleTests::wheelPhasesAndReversal()
     // A high-resolution wheel can also finish with an empty phase event.
     wheel(-60, 0, Qt::ScrollUpdate);
     wheel(0, 0, Qt::ScrollEnd);
-    QTRY_COMPARE(v->value(), notch / 2);
+    const int halfNotch = qRound(notch / 2);
+    QTRY_COMPARE(v->value(), halfNotch);
 
     // A touchpad gesture stays precise even if its angle
     // happens to equal a full wheel notch.
@@ -1102,19 +1107,19 @@ void WaddleTests::wheelPhasesAndReversal()
     QWheelEvent touch(pos, view.viewport()->mapToGlobal(pos), QPoint(0, -15), QPoint(0, -120), Qt::NoButton,
                       Qt::NoModifier, Qt::ScrollUpdate, false, Qt::MouseEventNotSynthesized, &pad);
     QApplication::sendEvent(view.viewport(), &touch);
-    QCOMPARE(v->value(), notch / 2 + 15);
+    QCOMPARE(v->value(), halfNotch + 15);
 
     // Qt Wayland can use the same device for an ordinary, unphased notch.
     QWheelEvent discrete(pos, view.viewport()->mapToGlobal(pos), QPoint(0, -15), QPoint(0, -120),
                          Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false, Qt::MouseEventNotSynthesized, &pad);
     QApplication::sendEvent(view.viewport(), &discrete);
-    QCOMPARE(v->value(), notch / 2 + 15);
-    QTRY_COMPARE(v->value(), notch / 2 + 15 + notch);
+    QCOMPARE(v->value(), halfNotch + 15);
+    QTRY_COMPARE(v->value(), halfNotch + 15 + qRound(notch));
 
     QWheelEvent fine(pos, view.viewport()->mapToGlobal(pos), QPoint(0, -8), QPoint(0, -20),
                      Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false, Qt::MouseEventNotSynthesized, &pad);
     QApplication::sendEvent(view.viewport(), &fine);
-    QCOMPARE(v->value(), notch / 2 + 15 + notch + 8);
+    QCOMPARE(v->value(), halfNotch + 15 + qRound(notch) + 8);
 }
 
 void WaddleTests::wheelSpeedPreference()
@@ -1143,7 +1148,7 @@ void WaddleTests::wheelSpeedPreference()
                    Qt::NoModifier, Qt::NoScrollPhase, false);
     QApplication::sendEvent(view.viewport(), &ev);
     Settings::setWheelSpeedPercent(100);
-    QTRY_COMPARE(view.verticalScrollBar()->value(), 129 * std::max(1, QApplication::wheelScrollLines()));
+    QTRY_COMPARE(view.verticalScrollBar()->value(), qRound(68.8 * 1.5 * std::max(1, QApplication::wheelScrollLines())));
 }
 
 void WaddleTests::printDocument()
