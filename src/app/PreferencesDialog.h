@@ -4,6 +4,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QSpinBox;
 
 class PreferencesDialog : public QDialog {
     Q_OBJECT
@@ -16,5 +17,6 @@ private:
     QCheckBox* m_restoreSession;
     QCheckBox* m_newWindow;
     QCheckBox* m_checkUpdates;
+    QSpinBox* m_wheelSpeed;
     QComboBox* m_screen;
 };

@@ -154,6 +154,23 @@ void setSearchMatchCase(bool on) { QSettings().setValue("searchMatchCase", on); 
 bool searchWholeWord() { return QSettings().value("searchWholeWord", false).toBool(); }
 void setSearchWholeWord(bool on) { QSettings().setValue("searchWholeWord", on); }
 
+// Wheel input can arrive hundreds of times a second. Read the preference
+// once and share changes immediately across all open tabs and windows.
+static int& wheelSpeed()
+{
+    static int percent = std::clamp(QSettings().value("wheelSpeedPercent", 100).toInt(),
+                                    kMinWheelSpeed, kMaxWheelSpeed);
+    return percent;
+}
+
+int wheelSpeedPercent() { return wheelSpeed(); }
+
+void setWheelSpeedPercent(int percent)
+{
+    wheelSpeed() = std::clamp(percent, kMinWheelSpeed, kMaxWheelSpeed);
+    QSettings().setValue("wheelSpeedPercent", wheelSpeed());
+}
+
 bool darkMode() { return QSettings().value("darkMode", false).toBool(); }
 void setDarkMode(bool on) { QSettings().setValue("darkMode", on); }
 

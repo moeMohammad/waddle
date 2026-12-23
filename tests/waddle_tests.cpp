@@ -2,6 +2,8 @@
 // Set WADDLE_SCREENSHOT_DIR to also write screenshots of the main window.
 
 #include "app/MainWindow.h"
+#include "app/PreferencesDialog.h"
+#include "app/Settings.h"
 #include "app/UpdateManager.h"
 #include "app/Updater.h"
 #include "mupdf/Document.h"
@@ -31,6 +33,7 @@
 #include <QPrinter>
 #include <QPushButton>
 #include <QSignalSpy>
+#include <QSpinBox>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTextEdit>
@@ -78,6 +81,7 @@ private slots:
     void smoothScrollerEasing();
     void wheelAndKeysGlide();
     void wheelPhasesAndReversal();
+    void wheelSpeedPreference();
     void printDocument();
     void printPreview();
     void updateFeedParsing();
@@ -904,13 +908,21 @@ void WaddleTests::smoothScrollerEasing()
         QCOMPARE(pos, QPointF(0, 500));
         QVERIFY2(frames >= 8 && frames <= 60, qPrintable(QString::number(frames)));
     }
+    // At the default three lines, cover most of a notch within 100 ms.
+    {
+        SmoothScroller sc;
+        sc.start(QPointF(0, 240));
+        QPointF pos;
+        for (int i = 0; i < 6; ++i) pos = sc.step(pos, frame);
+        QVERIFY(pos.y() >= 210 && pos.y() < 240);
+    }
     // Ease into motion, then slow to a stop without overshooting.
     {
         SmoothScroller sc;
         sc.start(QPointF(0, 120));
         const QPointF first = sc.step({}, frame);
         QPointF pos = sc.step(first, frame);
-        QVERIFY(first.y() > 0 && first.y() < 12);
+        QVERIFY(first.y() > 12 && first.y() < 24);
         QVERIFY(pos.y() - first.y() > first.y());
         while (sc.active()) {
             const QPointF next = sc.step(pos, frame);
@@ -977,7 +989,7 @@ void WaddleTests::wheelAndKeysGlide()
                        Qt::NoModifier, Qt::NoScrollPhase, false);
         QApplication::sendEvent(view.viewport(), &ev);
     };
-    const int notch = 40 * std::max(1, QApplication::wheelScrollLines());
+    const int notch = 80 * std::max(1, QApplication::wheelScrollLines());
 
     // A notch glides there instead of jumping.
     sendWheel(-120);
@@ -1031,7 +1043,7 @@ void WaddleTests::wheelPhasesAndReversal()
     QVERIFY(QTest::qWaitForWindowExposed(&view));
     QScrollBar* v = view.verticalScrollBar();
     v->setValue(0);
-    const int notch = 40 * std::max(1, QApplication::wheelScrollLines());
+    const int notch = 80 * std::max(1, QApplication::wheelScrollLines());
     auto wheel = [&](int angle, int pixels, Qt::ScrollPhase phase) {
         const QPointF pos(400, 300);
         QWheelEvent ev(pos, view.viewport()->mapToGlobal(pos), QPoint(0, pixels), QPoint(0, angle),
@@ -1068,6 +1080,35 @@ void WaddleTests::wheelPhasesAndReversal()
                       Qt::NoModifier, Qt::ScrollUpdate, false, Qt::MouseEventNotSynthesized, &pad);
     QApplication::sendEvent(view.viewport(), &touch);
     QCOMPARE(v->value(), notch / 2 + 15);
+}
+
+void WaddleTests::wheelSpeedPreference()
+{
+    auto doc = Document::open(makePdf(QStringLiteral("wheel-speed.pdf"), 4));
+    doc->finishOpen();
+    DocumentView view(doc);
+    view.resize(800, 600);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    view.verticalScrollBar()->setValue(0);
+
+    PreferencesDialog dlg;
+    auto* speed = dlg.findChild<QSpinBox*>();
+    QVERIFY(speed);
+    QCOMPARE(speed->value(), 100);
+    speed->setValue(150);
+    QCOMPARE(Settings::wheelSpeedPercent(), 100);
+    dlg.accept();
+    PreferencesDialog reopened;
+    QCOMPARE(reopened.findChild<QSpinBox*>()->value(), 150);
+
+    // Apply to an already-open document without reopening the tab.
+    const QPointF pos(400, 300);
+    QWheelEvent ev(pos, view.viewport()->mapToGlobal(pos), {}, QPoint(0, -120), Qt::NoButton,
+                   Qt::NoModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(view.viewport(), &ev);
+    Settings::setWheelSpeedPercent(100);
+    QTRY_COMPARE(view.verticalScrollBar()->value(), 120 * std::max(1, QApplication::wheelScrollLines()));
 }
 
 void WaddleTests::printDocument()

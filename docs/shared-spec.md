@@ -47,7 +47,7 @@ Waddle is one product built as separate native apps that share no code. This fil
 | Restore the open tabs on launch | Yes | No Waddle code for it; macOS may restore windows itself | Yes |
 | Presentation mode on a chosen display | Yes | Yes | Yes |
 | Hand (pan) tool | Yes | No | Yes |
-| Smooth wheel and key scrolling | Yes, with immediate direction changes and direct touchpad scrolling | Yes | Yes |
+| Smooth wheel and key scrolling | Yes, with adjustable wheel speed (25–300%, default 100%) and direct touchpad scrolling | Yes | Yes |
 | Print | Yes | Yes | Yes |
 | Print preview | Yes (in Print dialog) | Yes (in Print sheet) | Yes (in Print dialog) |
 | EPUB, XPS, CBZ and FB2, read-only | Yes | No, PDF only | Yes |

@@ -9,8 +9,8 @@
 // each new notch accelerates the page smoothly even in the middle of a glide.
 class SmoothScroller {
 public:
-    static constexpr double kTimeConstant = 0.042;   // 95% of the way in 200 ms
-    static constexpr double kMaxFrame = 0.05;        // cap the effect of a stall
+    static constexpr double kTimeConstant = 0.027;   // 95% of the way in 128 ms
+    static constexpr double kMaxFrame = 0.04;        // cap the effect of a stall
     static constexpr double kSnapDistance = 0.5;     // logical px
 
     bool active() const { return m_active; }

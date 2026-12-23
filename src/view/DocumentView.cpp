@@ -1,5 +1,6 @@
 #include "DocumentView.h"
 
+#include "app/Settings.h"
 #include "mupdf/Document.h"
 #include "mupdf/MuContext.h"
 #include "render/PageCache.h"
@@ -36,7 +37,7 @@ constexpr double kMinZoom = 0.1;
 constexpr double kMaxZoom = 8.0;
 constexpr int kMaxHistory = 100;
 constexpr double kLineStep = 50;       // logical px per arrow key
-constexpr double kWheelLineStep = 40;  // logical px per wheel "line" (KDE's default is 3 lines a notch)
+constexpr double kWheelLineStep = 80;  // logical px per wheel "line" (KDE's default is 3 lines a notch)
 constexpr double kWheelFastRate = 12;  // notches per second where wheel acceleration starts
 constexpr double kWheelMaxBoost = 2.5;
 constexpr int kPrefetchAhead = 3;      // pages rendered beyond the visible ones, in the scroll direction
@@ -816,7 +817,7 @@ void DocumentView::wheelEvent(QWheelEvent* e)
     const double boost = std::clamp(1 + (m_wheelRate - kWheelFastRate) / kWheelFastRate, 1.0, kWheelMaxBoost);
 
     const double step = kWheelLineStep * std::max(1, QApplication::wheelScrollLines()) * boost;
-    glideBy(-notches * step);
+    glideBy(-notches * step * (Settings::wheelSpeedPercent() / 100.0));
     e->accept();
 }
 

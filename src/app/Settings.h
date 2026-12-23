@@ -46,6 +46,11 @@ void setOpenInNewWindow(bool on);
 QString presentationScreen();     // QScreen::name(); empty = screen of the main window
 void setPresentationScreen(const QString& name);
 
+constexpr int kMinWheelSpeed = 25;
+constexpr int kMaxWheelSpeed = 300;
+int wheelSpeedPercent();
+void setWheelSpeedPercent(int percent);
+
 bool darkMode();
 void setDarkMode(bool on);
 

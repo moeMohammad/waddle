@@ -8,6 +8,7 @@
 #include <QFormLayout>
 #include <QGuiApplication>
 #include <QScreen>
+#include <QSpinBox>
 
 PreferencesDialog::PreferencesDialog(QWidget* parent) : QDialog(parent)
 {
@@ -26,6 +27,14 @@ PreferencesDialog::PreferencesDialog(QWidget* parent) : QDialog(parent)
     m_checkUpdates->setToolTip(tr("Once a day, Waddle asks GitHub for the latest version. It sends only its own version number."));
     m_checkUpdates->setChecked(Settings::checkForUpdates());
     form->addRow(m_checkUpdates);
+
+    m_wheelSpeed = new QSpinBox(this);
+    m_wheelSpeed->setRange(Settings::kMinWheelSpeed, Settings::kMaxWheelSpeed);
+    m_wheelSpeed->setSingleStep(25);
+    m_wheelSpeed->setSuffix(tr("%"));
+    m_wheelSpeed->setValue(Settings::wheelSpeedPercent());
+    m_wheelSpeed->setToolTip(tr("How far the document moves per mouse wheel notch. The default is 100%."));
+    form->addRow(tr("Mouse wheel speed"), m_wheelSpeed);
 
     m_screen = new QComboBox(this);
     m_screen->addItem(tr("Same monitor as the main window"), QString());
@@ -48,6 +57,7 @@ void PreferencesDialog::accept()
     Settings::setRestoreSession(m_restoreSession->isChecked());
     Settings::setOpenInNewWindow(m_newWindow->isChecked());
     Settings::setCheckForUpdates(m_checkUpdates->isChecked());
+    Settings::setWheelSpeedPercent(m_wheelSpeed->value());
     Settings::setPresentationScreen(m_screen->currentData().toString());
     QDialog::accept();
 }
