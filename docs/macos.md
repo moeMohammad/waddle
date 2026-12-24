@@ -144,6 +144,7 @@ PDF page space is in points with the origin at the **bottom left** of the page. 
 - A FreeText `/DA` that starts with `/` is written as a name, so it starts with the colour. macOS 26 ignores that value and writes its own string (`/Helvetica 12 Tf 0 0 1 rg`, sometimes after a line break), which MuPDF parses the same way. So tests check a `/DA`'s font, size and colour (`TestPDF.hasDefaultAppearance`), not its exact bytes.
 - Moving an ink annotation read from a file needs its paths and colour set again (`AnnotationEditor.refreshAfterMove`).
 - A note's popup must be removed before the note.
+- `PDFView.highlightedSelections` takes time in proportion to the square of the number of selections on screen, so `SearchController` merges each page's matches into one.
 - `PDFThumbnailView` ignores `/Rotate`, so the sidebar draws its own thumbnails (`ThumbnailViewController`). An edit redraws only its page's thumbnail: `AnnotationEditor.onChange` passes the page, so every change must go through the editor.
 
 ### No sandbox, and the settings migration
@@ -168,7 +169,7 @@ The shared behaviour is in [shared-spec.md](shared-spec.md) (Updates). On the Ma
 
 ## Testing
 
-- CI (`.github/workflows/ci.yml`) runs `test.sh` and `build.sh` on a GitHub macOS runner on every push and pull request, so the Mac app gets checked even when you change it from another OS. A green run doesn't replace the install step of the definition of done.
+- CI (`.github/workflows/ci.yml`) runs `test.sh` and `build.sh` on a GitHub macOS runner on every push that affects it, so the Mac app gets checked even when you change it from another OS. A green run doesn't replace the install step of the definition of done.
 - `macos/scripts/test.sh` runs the `WaddleTests` target.
 - **Add a test** when you change annotations, saving or anything PDFKit reads off the main thread. Make PDFs with `TestPDF.swift`, and never write to the user's documents.
 - `UpdateTests` covers the update logic with JSON strings and temporary files: feed parsing, version order, notes, SHA256SUMS, the can-self-update decision, the automatic-check timing and outcome, size and hash checks, the bundle check, the swap script itself (in a temporary folder, without relaunching) and the settings migration. They never use the network or the app's real settings: the migration test uses a `UserDefaults(suiteName:)` it deletes afterwards. The app skips the migration and update checks when it runs as the test host.

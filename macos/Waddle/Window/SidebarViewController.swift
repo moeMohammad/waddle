@@ -86,6 +86,8 @@ final class SidebarViewController: NSViewController {
         thumbnails.reload()
         outline.reload()
         reloadBookmarks()
+        annotationItems = []        // they'd keep the old document in memory while the list is hidden
+        annotations.show([])
         annotationsChanged()
         // No table of contents: default to thumbnails.
         if !outline.hasOutline, picker.selectedSegment == Pane.outline.rawValue { picker.selectedSegment = 0 }
