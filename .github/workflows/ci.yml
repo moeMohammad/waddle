@@ -90,6 +90,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.windows == 'true'
     runs-on: windows-2025-vs2026   # the only image with the v145 C++ toolset
+    env:
+      WADDLE_MUPDF_NO_LTCG: 1      # links in seconds; release.yml builds the optimised MuPDF
     steps:
       - uses: actions/checkout@v7
 
@@ -101,7 +103,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: third_party/mupdf-win
-          key: mupdf-${{ env.MUPDF_VERSION }}-win-x64-v145
+          key: mupdf-${{ env.MUPDF_VERSION }}-win-x64-v145-noltcg
 
       - name: Test
         shell: pwsh

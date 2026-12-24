@@ -16,7 +16,7 @@ windows\scripts\build.ps1     # builds everything into windows\build\app
 windows\scripts\install.ps1   # builds, then installs for this user
 ```
 
-- The first build downloads and builds MuPDF into `third_party\mupdf-win`. It takes a few minutes, so allow at least 10. After that, builds take seconds.
+- The first build downloads and builds MuPDF into `third_party\mupdf-win`. It takes a few minutes, so allow at least 10. After that, builds take seconds. Leave `WADDLE_MUPDF_NO_LTCG` unset: it's for CI, where it makes linking faster but rendering about 25% slower.
 - `windows\scripts\package.ps1` builds the release downloads into `dist\`: a portable zip and a per-user installer. It needs Inno Setup 6 (`winget install JRSoftware.InnoSetup`). The release workflow runs it. See [releasing.md](releasing.md).
 - `make-icons.ps1` packs the PNGs from `data/icons` into `windows\app\Assets\waddle.ico`. Rerun it if the logo changes.
 - To try a build without installing or disturbing a running copy:
@@ -204,7 +204,7 @@ Each of these has already cost time here:
 
 ## Testing
 
-- CI (`.github/workflows/ci.yml`) runs `test.ps1` and `build.ps1` on the `windows-2025-vs2026` runner on every push that affects it. A green run doesn't replace checking the UI or the install step.
+- CI (`.github/workflows/ci.yml`) runs `test.ps1` and `build.ps1` on the `windows-2025-vs2026` runner on every push that affects it. It tests MuPDF without link-time code generation, which saves about a minute a run; the Release workflow ships the optimised build. A green run doesn't replace checking the UI or the install step.
 - `windows\scripts\test.ps1` covers opening every format, encrypted files, paths outside the system code page, broken files, rendering, parallel renders, closing during a render, the render queue, selection, search, links, outline, every annotation type, undo and redo, save, Save As, failed saves, reload, settings, layout and coordinates.
 - **Add a test** when you change the core, the engine or the layout. Generate PDFs with `TestPdf`, and never write to the user's documents.
 - **Update tests never use the network.** `UpdateTests.cs` feeds JSON strings or local files, and serves downloads through `StubHandler`. Pass a feed to `UpdateClient` explicitly, so `WADDLE_UPDATE_FEED` on the machine can't change a test.
