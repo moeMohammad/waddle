@@ -150,13 +150,23 @@ QImage RenderQueue::render(Document* doc, int page, const QRectF& boundsPt, doub
         return {};
     }
 
+    // MuPDF draws straight into the image's own memory, so the page is never held twice.
+    // Both use 4 bytes per pixel with no padding between rows.
+    QImage img(area.x1 - area.x0, area.y1 - area.y0, QImage::Format_RGB32);
+    if (img.isNull()) {
+        fz_drop_display_list(ctx, list);
+        qWarning("Render of page %d failed: out of memory", page + 1);
+        return {};
+    }
+    uchar* const bits = img.bits();
+
     fz_pixmap* volatile pix = nullptr;
     fz_device* volatile dev = nullptr;
     volatile bool ok = true;
     fz_try(ctx)
     {
         // BGRA bytes == QImage::Format_RGB32 on little-endian; Qt draws it without conversion.
-        pix = fz_new_pixmap_with_bbox(ctx, fz_device_bgr(ctx), area, nullptr, 1);
+        pix = fz_new_pixmap_with_bbox_and_data(ctx, fz_device_bgr(ctx), area, nullptr, 1, bits);
         fz_clear_pixmap_with_value(ctx, pix, 0xff);
         dev = fz_new_draw_device(ctx, fz_identity, pix);
         fz_run_display_list(ctx, list, dev, ctm, fz_rect_from_irect(area), nullptr);
@@ -167,20 +177,13 @@ QImage RenderQueue::render(Document* doc, int page, const QRectF& boundsPt, doub
     {
         fz_drop_device(ctx, dev);
         fz_drop_display_list(ctx, list);
+        fz_drop_pixmap(ctx, pix);   // only the pixmap itself: the pixels belong to `img`
     }
     fz_catch(ctx)
     {
         qWarning("Render of page %d failed: %s", page + 1, fz_caught_message(ctx));
         ok = false;
     }
-    if (!ok) {
-        fz_drop_pixmap(ctx, pix);
-        return {};
-    }
-    // Copy BEFORE dropping the pixmap: QImage would otherwise point at freed memory.
-    QImage img = QImage(fz_pixmap_samples(ctx, pix), fz_pixmap_width(ctx, pix), fz_pixmap_height(ctx, pix),
-                        int(fz_pixmap_stride(ctx, pix)), QImage::Format_RGB32)
-                     .copy();
-    fz_drop_pixmap(ctx, pix);
+    if (!ok) return {};
     return img;
 }

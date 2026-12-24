@@ -103,11 +103,11 @@ void PresentationWindow::paintEvent(QPaintEvent*)
 
     QRectF target;
     const double scale = physicalScale(m_page, &target);
-    QImage img = PageCache::instance().get(
+    const QImage img = PageCache::instance().get(
         RenderQueue::key(m_doc.get(), m_page, scale, 0, false, m_doc->pageVersion(m_page)));
     if (!img.isNull()) {
-        img.setDevicePixelRatio(devicePixelRatioF());
-        p.drawImage(target.topLeft(), img);
+        // Sized by the destination: setting the shared image's DPR would copy all of it.
+        p.drawImage(QRectF(target.topLeft(), QSizeF(img.size()) / devicePixelRatioF()), img, QRectF(img.rect()));
     } else {
         const QImage fb = PageCache::instance().fallback(RenderQueue::pageKey(m_doc.get(), m_page, 0, false));
         p.fillRect(target, Qt::white);
