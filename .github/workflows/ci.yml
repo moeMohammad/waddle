@@ -58,7 +58,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config fonts-dejavu-core \
+            build-essential ccache pkg-config fonts-dejavu-core \
             libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 \
             libfontconfig1 libfreetype6 libdbus-1-3 libcups2 \
             libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
@@ -76,11 +76,25 @@ jobs:
           path: third_party/mupdf
           key: mupdf-${{ env.MUPDF_VERSION }}-ubuntu-24.04
 
+      # Compiled objects, so a push only compiles the files it affects. Caches can't be
+      # overwritten, so every commit saves its own and starts from the newest earlier one.
+      - name: Cache compiled objects
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ccache
+          key: ccache-ubuntu-24.04-${{ github.sha }}
+          restore-keys: ccache-ubuntu-24.04-
+
       - name: Build
+        env:
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+          CCACHE_MAXSIZE: 100M
         run: |
           ./packaging/build-mupdf.sh
           cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR"
+          ccache --zero-stats
           cmake --build build -j"$(nproc)"
+          ccache --show-stats
 
       - name: Test
         run: cd build && ctest --output-on-failure
