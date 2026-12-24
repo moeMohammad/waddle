@@ -124,6 +124,7 @@ private:
     void visibleRange(int* first, int* last) const;
     void updateCurrentPage();
     void onDprChanged();
+    void applyZoom(double zoom);
     void invalidateRenders();
     void requestPages(int first, int last);
     void paintPage(QPainter& p, int page, const QRect& clip);
@@ -158,6 +159,7 @@ private:
     int m_currentPage = 0;
     qreal m_lastDpr = 0;
     std::shared_ptr<std::atomic<int>> m_generation;
+    QTimer m_zoomSettle;   // running while the zoom is still changing
     int m_lastFirst = -1, m_lastLast = -1;
     bool m_laidOut = false;
     int m_pendingPage = -1;
