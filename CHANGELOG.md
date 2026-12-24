@@ -4,6 +4,11 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+### Fixed
+
+- macOS: searching for something very common, such as a single letter, no longer freezes the window.
+- macOS: when a file changes on disk while you're searching it, Next Match no longer steps through the old version, and the old version's memory is freed.
+
 ## [0.2.1] - 2026-12-24
 
 ### Added
