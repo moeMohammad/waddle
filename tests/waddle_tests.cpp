@@ -52,6 +52,7 @@ private slots:
     void searchController();
     void annotateSaveReopen();
     void moveDeleteUndo();
+    void saveKeepsRenderedPages();
     void saveAsFullRewrite();
     void encryptedDocument();
     void brokenDocument();
@@ -78,6 +79,7 @@ private slots:
     void twoPageLayout();
     void tryLinksDoesNotBlock();
     void wheelZoomWithCtrlAndSuper();
+    void changingZoomRendersOnlyVisiblePages();
     void smoothScrollerEasing();
     void wheelAndKeysGlide();
     void wheelPhasesAndReversal();
@@ -318,6 +320,47 @@ void WaddleTests::moveDeleteUndo()
     QCOMPARE(doc->annotations(0).size(), 1);
     doc->undo();
     QCOMPARE(doc->annotations(0).size(), 2);
+}
+
+void WaddleTests::saveKeepsRenderedPages()
+{
+    auto doc = Document::open(makePdf(QStringLiteral("saverender.pdf"), 2));
+    doc->finishOpen();
+    const auto renderAll = [&] {
+        QVector<QImage> images;
+        for (int page = 0; page < 2; ++page)
+            images.append(RenderQueue::render(doc.get(), page, doc->pageBounds(page), 1.5, 0, false, {}));
+        return images;
+    };
+    const auto versions = [&] { return QVector<quint64>{doc->pageVersion(0), doc->pageVersion(1)}; };
+
+    const auto quads = doc->highlightSelection(0, QPointF(50, 70), QPointF(500, 110));
+    QVERIFY(doc->addMarkup(0, MarkupKind::Highlight, quads, QColor(255, 235, 59)));
+    QVERIFY(doc->addNote(0, QPointF(400, 300), QStringLiteral("note"), QColor(255, 213, 79)));
+    QVERIFY(doc->addFreeText(0, QRectF(100, 400, 250, 40), QStringLiteral("Typed text"), 14, Qt::black));
+    QVERIFY(doc->addInk(1, {{QPointF(100, 100), QPointF(150, 160)}}, 2.0f, Qt::red));
+
+    // Keeping the versions is only right while a saved page looks exactly as it did.
+    // Three ways to save: an incremental one, a full rewrite (after undo), and Save As.
+    const auto check = [&](const std::function<void()>& save) {
+        const auto imagesBefore = renderAll();
+        const auto versionsBefore = versions();
+        save();
+        QCOMPARE(versions(), versionsBefore);
+        QCOMPARE(renderAll(), imagesBefore);
+    };
+    check([&] { doc->save(); });
+    QVERIFY(doc->addNote(1, QPointF(300, 500), QStringLiteral("more"), Qt::yellow));
+    doc->undo();
+    doc->redo();
+    check([&] { doc->save(); });
+    check([&] { doc->saveAs(m_dir.filePath(QStringLiteral("saverender2.pdf"))); });
+
+    // An edit after a save still gets a version of its own.
+    const auto saved = versions();
+    QVERIFY(doc->addNote(1, QPointF(100, 600), QStringLiteral("later"), Qt::yellow));
+    QCOMPARE(doc->pageVersion(0), saved[0]);
+    QVERIFY(doc->pageVersion(1) > saved[1]);
 }
 
 void WaddleTests::saveAsFullRewrite()
@@ -889,6 +932,39 @@ void WaddleTests::wheelZoomWithCtrlAndSuper()
     QVERIFY(qAbs(view.zoom() - 1.1) < 1e-4);
     sendWheel(-120, Qt::MetaModifier);
     QVERIFY(qAbs(view.zoom() - 1.0) < 1e-4);
+}
+
+void WaddleTests::changingZoomRendersOnlyVisiblePages()
+{
+    auto doc = Document::open(makePdf(QStringLiteral("settle.pdf"), 6));
+    doc->finishOpen();
+    DocumentView view(doc);   // fit width, so every new width is a new zoom
+    view.resize(800, 600);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    const auto cached = [&](int page, double zoom) {
+        const double scale = zoom * 96.0 / 72.0 * view.viewport()->devicePixelRatioF();
+        return PageCache::instance().contains(
+            RenderQueue::key(doc.get(), page, scale, 0, false, doc->pageVersion(page)));
+    };
+    // At rest, the page after the visible one is rendered too.
+    QTRY_VERIFY(cached(0, view.zoom()) && cached(1, view.zoom()));
+
+    QVector<double> passing;
+    const auto step = [&](const std::function<void()>& change) {
+        change();
+        view.grab();   // paints, which is what requests renders
+        passing.append(view.zoom());
+    };
+    for (int width : {780, 760, 740, 720}) step([&] { view.resize(width, 600); });
+    for (double zoom : {1.3, 1.4, 1.5}) step([&] { view.setZoom(zoom); });
+    const double last = passing.takeLast();
+
+    QTRY_VERIFY(cached(0, last) && cached(1, last));
+    for (double zoom : passing) {
+        QVERIFY(!qFuzzyCompare(zoom, last));
+        QVERIFY2(!cached(1, zoom), "an off-screen page was rendered at a zoom that was only passed through");
+    }
 }
 
 void WaddleTests::smoothScrollerEasing()
