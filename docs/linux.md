@@ -148,7 +148,7 @@ To add a source file, list it in `add_library(waddle_core …)` in `CMakeLists.t
 
 ### Rendering & HiDPI
 - `logicalScale = zoom * 96/72`. Render at `physicalScale = logicalScale * devicePixelRatioF()`. For sharp pages and tiles, draw into a destination rectangle of size `QSizeF(img.size()) / dpr`. Changing the cached image's DPR detaches the shared image and copies its pixels on each frame. `pageViewRect()` snaps page origins to physical pixels so text stays sharp at 125%/150%.
-- Cache key = `uid:page:scale:rotation:dark:version:tile`. Use `Document::uid()`, **never pointer addresses**, because addresses get reused after a tab closes. Page versions must never repeat for a document, including across `reload()`, or old images get drawn. `PageCache::fallback()` is drawn scaled while the sharp image renders.
+- Cache key = `uid:page:scale:rotation:dark:version:tile`. Use `Document::uid()`, **never pointer addresses**, because addresses get reused after a tab closes. Page versions must never repeat for different content in a document, including across `reload()`, or old images get drawn. Saving doesn't change how a page looks, so it keeps the versions and the images (`saveKeepsRenderedPages` checks both). `PageCache::fallback()` is drawn scaled while the sharp image renders.
 - Images are `Format_RGB32`: the MuPDF BGRA pixmap is used directly, so Qt draws it without converting.
 - Pages larger than 4096 physical px render as 1024 px tiles over a low-resolution base image.
 - `++generation` (zoom, rotation, dark mode, DPR change, scrolling far) makes queued jobs exit early. DPR changes arrive through `QEvent::DevicePixelRatioChange`, with a paint-time fallback check.

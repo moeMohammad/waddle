@@ -4,6 +4,10 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+### Fixed
+
+- Linux: saving no longer renders the open pages and thumbnails again.
+
 ## [0.2.1] - 2026-12-24
 
 ### Added
