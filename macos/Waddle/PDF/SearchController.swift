@@ -9,6 +9,11 @@ final class SearchController: NSObject, NSSearchFieldDelegate, PDFDocumentDelega
         didSet {
             oldValue?.cancelFindString()
             NotificationCenter.default.removeObserver(self)
+            // Matches keep their document, and its whole file, in memory. They also point at pages
+            // that are gone. The text stays in the field, so Return searches the new document.
+            clearMatches()
+            searching = false
+            query = ""
             if let pdf {
                 NotificationCenter.default.addObserver(self, selector: #selector(didEndFind(_:)),
                                                        name: .PDFDocumentDidEndFind, object: pdf)
@@ -17,6 +22,12 @@ final class SearchController: NSObject, NSSearchFieldDelegate, PDFDocumentDelega
     }
 
     private var matches: [PDFSelection] = []
+    /// One selection per page that covers all of its matches: PDFKit takes time in proportion to the
+    /// square of the number of highlighted selections on screen, so one per match froze the window
+    /// for many seconds when a page had a thousand of them.
+    private var highlights: [PDFSelection] = []
+    private var highlightRows: [ObjectIdentifier: Int] = [:]
+    private var highlighted = 0             // how many of `matches` are in `highlights`
     private var current = -1
     private var searching = false
     private var finished = false
@@ -25,6 +36,8 @@ final class SearchController: NSObject, NSSearchFieldDelegate, PDFDocumentDelega
 
     var onStatusChanged: (() -> Void)?
     var hasMatches: Bool { !matches.isEmpty }
+    var matchCount: Int { matches.count }
+    var isFinished: Bool { finished }
 
     init(pdfView: PDFView, field: NSSearchField) {
         self.pdfView = pdfView
@@ -127,11 +140,8 @@ final class SearchController: NSObject, NSSearchFieldDelegate, PDFDocumentDelega
     func search(_ text: String) {
         guard let pdf else { return }
         pdf.cancelFindString()
-        matches.removeAll()
-        current = -1
-        finished = false
+        clearMatches()
         query = text
-        pdfView.highlightedSelections = nil
         guard !text.isEmpty else { searching = false; onStatusChanged?(); return }
         searching = true
         pdf.delegate = self
@@ -139,6 +149,16 @@ final class SearchController: NSObject, NSSearchFieldDelegate, PDFDocumentDelega
         if !matchCase { options.insert(.caseInsensitive) }
         pdf.beginFindString(text, withOptions: options)
         onStatusChanged?()
+    }
+
+    private func clearMatches() {
+        matches = []
+        highlights = []
+        highlightRows = [:]
+        highlighted = 0
+        current = -1
+        finished = false
+        pdfView.highlightedSelections = nil
     }
 
     func cancel() {
@@ -170,7 +190,6 @@ final class SearchController: NSObject, NSSearchFieldDelegate, PDFDocumentDelega
     private func add(_ sel: PDFSelection) {
         guard searching else { return }
         if wholeWord, !Self.isWholeWord(sel) { return }
-        sel.color = NSColor.systemYellow.withAlphaComponent(0.45)
         matches.append(sel)
         if current < 0 { select(0) }
         scheduleHighlight()
@@ -184,16 +203,36 @@ final class SearchController: NSObject, NSSearchFieldDelegate, PDFDocumentDelega
             try? await Task.sleep(for: .milliseconds(100))
             guard let self else { return }
             self.highlightPending = false
-            self.pdfView.highlightedSelections = self.matches
+            self.updateHighlights()
             self.onStatusChanged?()
         }
+    }
+
+    /// Adds the matches found since the last call to their pages' highlights, and shows them.
+    private func updateHighlights() {
+        guard let pdf, highlighted < matches.count else { return }
+        var added: [Int: [PDFSelection]] = [:]
+        for match in matches[highlighted...] {
+            guard let page = match.pages.first else { continue }
+            let row = highlightRows[ObjectIdentifier(page)] ?? highlights.count
+            if row == highlights.count {
+                highlightRows[ObjectIdentifier(page)] = row
+                let highlight = PDFSelection(document: pdf)
+                highlight.color = NSColor.systemYellow.withAlphaComponent(0.45)
+                highlights.append(highlight)
+            }
+            added[row, default: []].append(match)
+        }
+        for (row, selections) in added { highlights[row].add(selections) }
+        highlighted = matches.count
+        pdfView.highlightedSelections = highlights
     }
 
     @objc private func didEndFind(_ note: Notification) {
         guard searching else { return }
         searching = false
         finished = true
-        pdfView.highlightedSelections = matches
+        updateHighlights()
         onStatusChanged?()
     }
 }
