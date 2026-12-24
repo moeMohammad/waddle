@@ -139,6 +139,14 @@ pdf_annot* nthAnnotation(fz_context* ctx, pdf_page* page, int index)
     return nullptr;
 }
 
+// Whether the page has anything whose quoted text could be asked for. Runs inside fz_try.
+bool hasTextMarkup(fz_context* ctx, pdf_page* page)
+{
+    for (pdf_annot* a = pdf_first_annot(ctx, page); a; a = pdf_next_annot(ctx, a))
+        if (isTextMarkup(pdf_annot_type(ctx, a))) return true;
+    return false;
+}
+
 // The text from the start of the first quad to the end of the last, or nullptr.
 // Plain C so it can run inside fz_try. Free the result with fz_free.
 char* markupText(fz_context* ctx, fz_stext_page* text, pdf_annot* a)
@@ -611,8 +619,24 @@ std::string Document::annotationsJson(int page, bool withText)
     if (!isPdf()) return "[]";
     fz_context* ctx = muContext();
     std::lock_guard lock(m_mutex);
-    fz_stext_page* text = withText ? textPageLocked(ctx, page) : nullptr;
     fz_page* volatile p = nullptr;
+    // Most pages have no markup, and extracting a page's text costs far more than looking.
+    // textPageLocked throws, so it can't be called inside fz_try.
+    volatile bool needsText = false;
+    if (withText) {
+        fz_try(ctx)
+        {
+            p = fz_load_page(ctx, m_doc, page);
+            needsText = hasTextMarkup(ctx, pdf_page_from_fz_page(ctx, p));
+        }
+        fz_always(ctx)
+        {
+            fz_drop_page(ctx, p);
+            p = nullptr;
+        }
+        fz_catch(ctx) { throw MuError(fz_caught_message(ctx)); }
+    }
+    fz_stext_page* text = needsText ? textPageLocked(ctx, page) : nullptr;
     std::string out = "[";
     fz_try(ctx)
     {
