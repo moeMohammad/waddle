@@ -1113,7 +1113,8 @@ void Document::save()
         closeLocked(ctx);
         openLocked(ctx);
     }
-    for (auto& v : m_versions) ++v;
+    // The page versions stay: the pages look the same as before the save, so
+    // the images already rendered are still right.
     setModified(false);
     emit pageChanged(-1);
     emit undoStateChanged();
@@ -1152,7 +1153,8 @@ void Document::saveAs(const QString& newPath)
         m_path = abs;
         openLocked(ctx);
     }
-    for (auto& v : m_versions) ++v;
+    // The page versions stay: the pages look the same as before the save, so
+    // the images already rendered are still right.
     setModified(false);
     emit pageChanged(-1);
     emit undoStateChanged();

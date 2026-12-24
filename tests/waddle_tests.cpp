@@ -52,6 +52,7 @@ private slots:
     void searchController();
     void annotateSaveReopen();
     void moveDeleteUndo();
+    void saveKeepsRenderedPages();
     void saveAsFullRewrite();
     void encryptedDocument();
     void brokenDocument();
@@ -319,6 +320,47 @@ void WaddleTests::moveDeleteUndo()
     QCOMPARE(doc->annotations(0).size(), 1);
     doc->undo();
     QCOMPARE(doc->annotations(0).size(), 2);
+}
+
+void WaddleTests::saveKeepsRenderedPages()
+{
+    auto doc = Document::open(makePdf(QStringLiteral("saverender.pdf"), 2));
+    doc->finishOpen();
+    const auto renderAll = [&] {
+        QVector<QImage> images;
+        for (int page = 0; page < 2; ++page)
+            images.append(RenderQueue::render(doc.get(), page, doc->pageBounds(page), 1.5, 0, false, {}));
+        return images;
+    };
+    const auto versions = [&] { return QVector<quint64>{doc->pageVersion(0), doc->pageVersion(1)}; };
+
+    const auto quads = doc->highlightSelection(0, QPointF(50, 70), QPointF(500, 110));
+    QVERIFY(doc->addMarkup(0, MarkupKind::Highlight, quads, QColor(255, 235, 59)));
+    QVERIFY(doc->addNote(0, QPointF(400, 300), QStringLiteral("note"), QColor(255, 213, 79)));
+    QVERIFY(doc->addFreeText(0, QRectF(100, 400, 250, 40), QStringLiteral("Typed text"), 14, Qt::black));
+    QVERIFY(doc->addInk(1, {{QPointF(100, 100), QPointF(150, 160)}}, 2.0f, Qt::red));
+
+    // Keeping the versions is only right while a saved page looks exactly as it did.
+    // Three ways to save: an incremental one, a full rewrite (after undo), and Save As.
+    const auto check = [&](const std::function<void()>& save) {
+        const auto imagesBefore = renderAll();
+        const auto versionsBefore = versions();
+        save();
+        QCOMPARE(versions(), versionsBefore);
+        QCOMPARE(renderAll(), imagesBefore);
+    };
+    check([&] { doc->save(); });
+    QVERIFY(doc->addNote(1, QPointF(300, 500), QStringLiteral("more"), Qt::yellow));
+    doc->undo();
+    doc->redo();
+    check([&] { doc->save(); });
+    check([&] { doc->saveAs(m_dir.filePath(QStringLiteral("saverender2.pdf"))); });
+
+    // An edit after a save still gets a version of its own.
+    const auto saved = versions();
+    QVERIFY(doc->addNote(1, QPointF(100, 600), QStringLiteral("later"), Qt::yellow));
+    QCOMPARE(doc->pageVersion(0), saved[0]);
+    QVERIFY(doc->pageVersion(1) > saved[1]);
 }
 
 void WaddleTests::saveAsFullRewrite()
