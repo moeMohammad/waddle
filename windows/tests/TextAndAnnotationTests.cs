@@ -226,6 +226,22 @@ public class AnnotationTests : IDisposable
     }
 
     [Fact]
+    public void PagesWithoutMarkupAreStillListed()
+    {
+        // Their text isn't extracted, because nothing on them quotes any.
+        var path = _folder.Write("pages.pdf", TestPdf.CreateWithText([["First page"], ["Second page"], ["Third page"]]));
+        using var document = Open(path);
+        document.AddMarkup(0, MarkupKind.Highlight, Line(document), s_red);
+        document.AddNote(1, new PagePoint(100, 100), "A note", s_red);
+
+        Assert.Equal("First page", Assert.Single(document.GetAnnotations(0, withText: true)).Quoted.Trim());
+        var note = Assert.Single(document.GetAnnotations(1, withText: true));
+        Assert.Equal("A note", note.Contents);
+        Assert.Equal("", note.Quoted);
+        Assert.Empty(document.GetAnnotations(2, withText: true));
+    }
+
+    [Fact]
     public void QuotedTextIsOnlyFilledOnRequest()
     {
         using var document = Open(Sample());
