@@ -4,6 +4,10 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+### Fixed
+
+- Linux: resizing the window or sidebar and pinch-zooming use far less CPU and memory, and the page sharpens sooner afterwards.
+
 ## [0.2.1] - 2026-12-24
 
 ### Added

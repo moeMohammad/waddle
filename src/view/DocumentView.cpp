@@ -41,6 +41,7 @@ constexpr double kLineStep = 50;       // logical px per arrow key
 constexpr double kWheelNotchStep = 160; // logical px at the default 3 lines per notch
 constexpr int kPrefetchAhead = 3;      // pages rendered beyond the visible ones, in the scroll direction
 constexpr int kPrefetchBehind = 1;
+constexpr int kZoomSettleMs = 120;     // the zoom has to rest this long before pages are prefetched
 const double kZoomSteps[] = {0.1, 0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5,
                              1.75, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0};
 }
@@ -64,6 +65,9 @@ DocumentView::DocumentView(std::shared_ptr<Document> doc, QWidget* parent)
     m_glideTimer.setSingleShot(true);
     m_glideTimer.setTimerType(Qt::PreciseTimer);
     connect(&m_glideTimer, &QTimer::timeout, this, &DocumentView::glideFrame);
+    m_zoomSettle.setSingleShot(true);
+    m_zoomSettle.setInterval(kZoomSettleMs);
+    connect(&m_zoomSettle, &QTimer::timeout, this, [this] { viewport()->update(); });   // prefetches now
 
     auto repaint = [this] { viewport()->update(); };
     connect(m_selection, &SelectionController::changed, this, repaint);
@@ -149,7 +153,7 @@ void DocumentView::relayout(bool keepPosition)
     if (keepPosition && m_laidOut && !m_pageRects.isEmpty())
         anchorPt = viewToPage(QPointF(viewport()->width() / 2.0, 0), &anchorPage);
 
-    if (m_zoomMode != ZoomMode::Custom) m_zoom = fitZoom(m_zoomMode);
+    if (m_zoomMode != ZoomMode::Custom) applyZoom(fitZoom(m_zoomMode));
     const int n = m_doc->pageCount();
     const double s = logicalScale();
     const int perRow = m_twoPage ? 2 : 1;
@@ -327,9 +331,7 @@ void DocumentView::setZoomInternal(double zoom, QPointF anchor)
     // Keep the point under the cursor fixed.
     int page = -1;
     const QPointF pt = viewToPage(anchor, &page);
-    const bool changed = !qFuzzyCompare(zoom, m_zoom);
-    m_zoom = zoom;
-    if (changed) invalidateRenders();
+    applyZoom(zoom);
     relayout(false);
     if (page >= 0) {
         const QPointF v = pageToView(page, pt);
@@ -500,6 +502,14 @@ void DocumentView::scrollToRect(int page, const QRectF& rectPt)
 
 // ---------------------------------------------------------------- rendering
 
+void DocumentView::applyZoom(double zoom)
+{
+    if (qFuzzyCompare(zoom, m_zoom)) return;
+    m_zoom = zoom;
+    invalidateRenders();
+    m_zoomSettle.start();
+}
+
 void DocumentView::invalidateRenders()
 {
     ++*m_generation;   // renders queued for the old scale exit early
@@ -547,8 +557,11 @@ void DocumentView::requestPages(int first, int last)
         RenderQueue::instance().request(r, this, [done, page] { done(page); });
     };
 
-    const int before = m_scrollDir < 0 ? kPrefetchAhead : kPrefetchBehind;
-    const int after = m_scrollDir < 0 ? kPrefetchBehind : kPrefetchAhead;
+    // While the zoom is still changing (a pinch, or resizing in a fit mode), pages off
+    // screen would be rendered at sizes that are never shown.
+    const bool settling = m_zoomSettle.isActive();
+    const int before = settling ? 0 : m_scrollDir < 0 ? kPrefetchAhead : kPrefetchBehind;
+    const int after = settling ? 0 : m_scrollDir < 0 ? kPrefetchBehind : kPrefetchAhead;
     for (int page = std::max(0, first - before); page <= std::min(n - 1, last + after); ++page) {
         const bool visible = page >= first && page <= last;
         const QRectF b = m_doc->pageBounds(page);
