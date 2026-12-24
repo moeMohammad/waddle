@@ -1,5 +1,6 @@
-# Builds all three apps and runs their tests on every push and pull request.
-# release.yml also calls it, so a release is only built after these pass.
+# Builds the apps a push affects and runs their tests (see .github/scripts/affected-platforms.sh).
+# release.yml also calls it, and then it always builds all three, so a release is only built
+# after everything passes. To test everything by hand: Actions tab -> CI -> Run workflow.
 name: CI
 
 on:
@@ -24,8 +25,31 @@ env:
   MUPDF_VERSION: 1.26.11
 
 jobs:
+  changes:
+    name: Affected apps
+    # A pull request from a branch of this repository is already tested by its push.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read            # to find the last commit that passed
+    outputs:
+      linux: ${{ steps.affected.outputs.linux }}
+      windows: ${{ steps.affected.outputs.windows }}
+      macos: ${{ steps.affected.outputs.macos }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: affected
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/affected-platforms.sh | tee -a "$GITHUB_OUTPUT"
+
   linux:
     name: Linux (build + ctest)
+    needs: changes
+    if: needs.changes.outputs.linux == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -77,7 +101,11 @@ jobs:
 
   windows:
     name: Windows (build + tests)
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
     runs-on: windows-2025-vs2026   # the only image with the v145 C++ toolset
+    env:
+      WADDLE_MUPDF_NO_LTCG: 1      # links in seconds; release.yml builds the optimised MuPDF
     steps:
       - uses: actions/checkout@v7
 
@@ -89,7 +117,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: third_party/mupdf-win
-          key: mupdf-${{ env.MUPDF_VERSION }}-win-x64-v145
+          key: mupdf-${{ env.MUPDF_VERSION }}-win-x64-v145-noltcg
 
       - name: Test
         shell: pwsh
@@ -101,6 +129,8 @@ jobs:
 
   macos:
     name: macOS (build + tests)
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7

@@ -59,7 +59,7 @@ From 1.0 on, **MAJOR** is for a change that breaks compatibility, such as files 
 
 Only when the user asks for a release. Committing and pushing are part of it, so they're allowed here even though AGENTS.md says not to commit or push unasked.
 
-1. **Check CI is green on `main`.** `gh run list --branch main --workflow ci.yml --limit 1` must show success for the commit you're about to release. CI skips pushes that only change Markdown, so if the newest commits are doc-only, the run for the last commit before them counts. Make sure your local `main` matches `origin/main`.
+1. **Check CI is green on `main`.** `gh run list --branch main --workflow ci.yml --limit 1` must show success for the commit you're about to release. CI skips pushes that only change Markdown, so if the newest commits are doc-only, the run for the last commit before them counts. A green run may have skipped apps that hadn't changed since they last passed; the Release workflow tests all three again. Make sure your local `main` matches `origin/main`.
 2. **Choose the number.** Read `## [Unreleased]` in `CHANGELOG.md` and apply the rules above. If it's empty, there's nothing to release: tell the user.
 3. **Set the version:**
    ```bash
@@ -83,7 +83,7 @@ To test the builds without making a release, open **Actions → Release → Run 
 
 ## How each build works
 
-Separately from releases, [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) builds all three apps and runs their tests on every push to any branch and on every pull request. It skips changes that only touch Markdown files.
+Separately from releases, [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) builds and tests the apps a push affects, on every branch. `.github/scripts/affected-platforms.sh` picks them by comparing the push with the newest earlier commit that passed CI, so a change whose run failed or was cancelled still gets tested by the next push. A change it can't place, such as one to the workflow itself, builds all three. So do a release and a run started by hand (`gh workflow run ci.yml --ref <branch>`). Pull requests from a fork are tested too; those from this repository rely on their branch's push run. Changes that only touch Markdown files are skipped.
 
 GitHub Actions builds the downloads for all three apps and attaches them to a GitHub release ([`.github/workflows/release.yml`](../.github/workflows/release.yml)). No Mac or Windows PC is needed: each app builds on a GitHub runner for its own OS. The workflow's first job runs `packaging/check-version.sh` and stops if the tag doesn't match all four build files. Then it runs the same tests as CI, and builds nothing if they fail.
 
