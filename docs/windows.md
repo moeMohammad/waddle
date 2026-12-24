@@ -150,7 +150,7 @@ The rules in `core/src/MuContext.h` are the same as on Linux: never `return` out
 - `GlideBy` is for wheel and key scrolling: it eases towards a target, frame by frame, on `CompositionTarget.Rendering`. `ScrollTo` jumps, and cancels any glide. Scrollbars, panning and page jumps use it.
 - `SetScroll` runs every frame while gliding, so it only sets the bars' values. Setting a bar's range or visibility would trigger a layout pass each time.
 - Anything that runs on a page change runs during scrolling, so it must not wait for the document lock. `DocumentTab.CanUndo` and `CanRedo` are cached for that reason.
-- `PagesAhead` renders beyond the visible pages, so a glide reaches sharp pages.
+- `PagesAhead` renders beyond the visible pages, so a glide reaches sharp pages. It waits until the visible pages are sharp, so zooming and resizing don't render neighbours at sizes that are only passed through.
 
 ### Printing
 `DocumentPrinter.cs` uses `PrintManagerInterop` (`GetForWindow` and `ShowPrintUIForWindowAsync`) with Win2D's `CanvasPrintDocument`, which gives the native Windows print dialog with live print preview, orientation and custom page ranges in an unpackaged app. Each page is rendered by MuPDF on a worker thread (capped at 150 DPI for preview and 300 DPI for printing), fitted and centred upright inside the printer's printable area by `PrintLayout.FitPage`. Annotations print, and dark pages don't. `Print.cpp` (GDI via `PrintDlgEx`) stays as a fallback if `PrintManager.IsSupported()` is false, and for the headless `PrintingTests`.
