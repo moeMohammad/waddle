@@ -56,7 +56,10 @@ public sealed class ThumbnailItem(int page, string label, double width, double h
         }
     }
 
-    public int Requested { get; set; }   // bumped to ignore a render that an edit made stale
+    /// <summary>Advanced when the last render asked for is no longer wanted: an edit made it stale, or
+    /// the thumbnail scrolled away. The queue then skips it. Internal, because the XAML compiler would
+    /// otherwise try to use its type.</summary>
+    internal RenderGeneration Renders { get; } = new();
 }
 
 public sealed class AnnotationRow(ListedAnnotation item)
@@ -82,7 +85,6 @@ public sealed partial class Sidebar : UserControl
 {
     private const double ThumbnailWidth = 170;
 
-    private readonly RenderGeneration _generation = new();
     private readonly HashSet<ThumbnailItem> _realized = [];
     private List<ThumbnailItem> _items = [];
     private DocumentTab? _tab;
@@ -108,7 +110,7 @@ public sealed partial class Sidebar : UserControl
     public void ReloadPages()
     {
         if (_tab == null) return;
-        _generation.Advance();
+        foreach (var item in _realized) item.Renders.Advance();
         _realized.Clear();
         var count = _tab.Pages.Length;
         _items = new List<ThumbnailItem>(count);
@@ -181,7 +183,7 @@ public sealed partial class Sidebar : UserControl
         if (args.InRecycleQueue) {
             // Off screen again, so give the memory back.
             _realized.Remove(item);
-            ++item.Requested;
+            item.Renders.Advance();
             item.Image = null;
             return;
         }
@@ -192,14 +194,15 @@ public sealed partial class Sidebar : UserControl
     private void RequestThumbnail(ThumbnailItem item)
     {
         if (View is not { } view) return;
-        var request = ++item.Requested;
+        item.Renders.Advance();
+        var request = item.Renders.Value;
         var document = view.Document;
         var bounds = _tab!.Pages[item.Page];
         var scale = ThumbnailWidth * (XamlRoot?.RasterizationScale ?? 1) / bounds.Width;
         var render = new RenderRequest(document.Uid, item.Page, bounds, scale, 0, false);
-        RenderQueue.Shared.Enqueue(document, render, RenderPriority.Nearby, _generation,
+        RenderQueue.Shared.Enqueue(document, render, RenderPriority.Nearby, item.Renders,
             image => DispatcherQueue.TryEnqueue(() => {
-                if (image != null && item.Requested == request && _realized.Contains(item)) item.Image = ToBitmap(image);
+                if (image != null && item.Renders.Value == request && _realized.Contains(item)) item.Image = ToBitmap(image);
             }),
             () => { });
     }
