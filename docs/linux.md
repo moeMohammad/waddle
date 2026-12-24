@@ -109,7 +109,7 @@ src/
     DocumentView.*        QAbstractScrollArea: layout, zoom/rotation, painting, tiles, all mouse/tablet/key input
     SmoothScroller.h      cubic Bézier easing for wheel and key scrolling
     Sidebar.*             thumbnails (ThumbnailModel), outline tree, bookmarks
-    AnnotationPane.*      sidebar list of all annotations, filled on a worker thread while visible
+    AnnotationPane.*      sidebar list of all annotations, filled on a worker thread while visible; an edit re-reads only its page
     SearchBar.*
   tools/
     ToolMode.h            ToolMode enum + ToolOptions singleton (colors, pen width, font size)

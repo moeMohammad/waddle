@@ -15,6 +15,7 @@
 #include "tools/AnnotationController.h"
 #include "tools/AnnotationExport.h"
 #include "tools/SearchController.h"
+#include "view/AnnotationPane.h"
 #include "view/DocumentTab.h"
 #include "view/DocumentView.h"
 #include "view/SmoothScroller.h"
@@ -27,6 +28,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPdfWriter>
@@ -72,6 +74,7 @@ private slots:
     void signatureDetection();
     void searchOptions();
     void annotationDetailsAndEdits();
+    void annotationPaneUpdatesEditedPages();
     void annotationMarkdown();
     void bookmarkToggling();
     void navigationHistory();
@@ -765,6 +768,53 @@ void WaddleTests::annotationDetailsAndEdits()
     QCOMPARE(saved[1].lineWidth, 6.0f);
     QCOMPARE(saved[2].color, QColor(255, 0, 0));
     QCOMPARE(saved[2].fontSize, 18.0f);
+}
+
+void WaddleTests::annotationPaneUpdatesEditedPages()
+{
+    auto doc = Document::open(makePdf(QStringLiteral("pane.pdf"), 4));
+    doc->finishOpen();
+    AnnotationPane pane(doc);
+    pane.resize(200, 400);
+    pane.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&pane));
+    auto* list = pane.findChild<QListWidget*>();
+    QVERIFY(list);
+    const auto rows = [&] {
+        QStringList out;
+        for (int i = 0; i < list->count(); ++i) out << list->item(i)->text().section(QLatin1Char('\n'), -1);
+        return out;
+    };
+    const auto note = [&](int page, const QString& text) {
+        return doc->addNote(page, QPointF(100, 100), text, Qt::yellow);
+    };
+    QTRY_COMPARE(rows(), QStringList{QStringLiteral("No annotations")});
+
+    // Rows stay in page order, whatever order the pages are edited in.
+    QVERIFY(note(2, QStringLiteral("c1")));
+    QTRY_COMPARE(rows(), QStringList{QStringLiteral("c1")});
+    QListWidgetItem* untouched = list->item(0);
+    QVERIFY(note(0, QStringLiteral("a1")));
+    QVERIFY(note(3, QStringLiteral("d1")));
+    QTRY_COMPARE(rows(), (QStringList{QStringLiteral("a1"), QStringLiteral("c1"), QStringLiteral("d1")}));
+    QCOMPARE(list->item(1), untouched);   // page 3 wasn't edited, so it wasn't listed again
+    QVERIFY(note(0, QStringLiteral("a2")));
+    QTRY_COMPARE(rows(), (QStringList{QStringLiteral("a1"), QStringLiteral("a2"), QStringLiteral("c1"), QStringLiteral("d1")}));
+    QCOMPARE(list->item(2), untouched);
+
+    // Deleting a page's last annotation removes its row.
+    QVERIFY(doc->deleteAnnot(3, doc->annotations(3)[0].index));
+    QTRY_COMPARE(rows(), (QStringList{QStringLiteral("a1"), QStringLiteral("a2"), QStringLiteral("c1")}));
+
+    // Undo doesn't say which page changed, so everything is listed again.
+    doc->undo();
+    QTRY_COMPARE(rows(), (QStringList{QStringLiteral("a1"), QStringLiteral("a2"), QStringLiteral("c1"), QStringLiteral("d1")}));
+
+    // Edits made while the list is hidden show up when it comes back.
+    pane.hide();
+    for (int page : {0, 0, 2, 3}) QVERIFY(doc->deleteAnnot(page, doc->annotations(page)[0].index));
+    pane.show();
+    QTRY_COMPARE(rows(), QStringList{QStringLiteral("No annotations")});
 }
 
 void WaddleTests::annotationMarkdown()
