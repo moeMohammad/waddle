@@ -141,6 +141,36 @@ final class AnnotationRoundTripTests: XCTestCase {
         XCTAssertEqual(a.bounds, old)
     }
 
+    /// The sidebar redraws only the thumbnail of the page it is told about.
+    @MainActor func testEveryChangeNamesItsPage() throws {
+        let doc = TestPDF.blank(pages: 3)
+        let first = try XCTUnwrap(doc.page(at: 0)), last = try XCTUnwrap(doc.page(at: 2))
+        let um = UndoManager()
+        um.groupsByEvent = false
+        let editor = AnnotationEditor(pdfView: nil, undoManager: um)
+        var changed: [Int] = []
+        editor.onChange = { changed.append(doc.index(for: $0)) }
+        func step(_ body: () -> Void) { um.beginUndoGrouping(); body(); um.endUndoGrouping() }
+
+        let note = AnnotationFactory.note(at: NSPoint(x: 50, y: 50), color: .yellow)
+        step { editor.add(note, to: last, name: "Note") }
+        XCTAssertEqual(changed, [2])
+        step { editor.setContents(note, "text", on: last) }
+        um.undo()
+        um.redo()
+        XCTAssertEqual(changed, [2, 2, 2, 2])
+        step { editor.remove(note, from: last, name: "Delete") }
+        changed = []
+        um.undo()
+        XCTAssertEqual(Set(changed), [2])
+
+        let ink = try XCTUnwrap(AnnotationFactory.ink(points: [NSPoint(x: 10, y: 10), NSPoint(x: 90, y: 90)], width: 2, color: .red))
+        changed = []
+        first.addAnnotation(ink)
+        step { editor.registerAdded(ink, on: first, name: "Pen") }
+        XCTAssertEqual(changed, [0])
+    }
+
     @MainActor func testEraseDragIsOneUndoStep() {
         let doc = TestPDF.blank()
         let page = doc.page(at: 0)!

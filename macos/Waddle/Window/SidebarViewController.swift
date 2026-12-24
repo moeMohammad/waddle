@@ -75,7 +75,10 @@ final class SidebarViewController: NSViewController {
         annotations.onSelect = { [weak self] row in self?.revealAnnotation(row) }
         annotations.onRemove = { [weak self] row in self?.removeAnnotation(row) }
         annotations.onFooter = { [weak self] in self?.onExportAnnotations?() }
-        pdfView.onAnnotationsChanged = { [weak self] in self?.annotationsChanged() }
+        pdfView.onAnnotationsChanged = { [weak self] page in
+            self?.thumbnails.annotationsChanged(on: page)
+            self?.annotationsChanged()
+        }
     }
 
     func reload() {
@@ -83,6 +86,8 @@ final class SidebarViewController: NSViewController {
         thumbnails.reload()
         outline.reload()
         reloadBookmarks()
+        annotationItems = []        // they'd keep the old document in memory while the list is hidden
+        annotations.show([])
         annotationsChanged()
         // No table of contents: default to thumbnails.
         if !outline.hasOutline, picker.selectedSegment == Pane.outline.rawValue { picker.selectedSegment = 0 }
