@@ -75,7 +75,10 @@ final class SidebarViewController: NSViewController {
         annotations.onSelect = { [weak self] row in self?.revealAnnotation(row) }
         annotations.onRemove = { [weak self] row in self?.removeAnnotation(row) }
         annotations.onFooter = { [weak self] in self?.onExportAnnotations?() }
-        pdfView.onAnnotationsChanged = { [weak self] in self?.annotationsChanged() }
+        pdfView.onAnnotationsChanged = { [weak self] page in
+            self?.thumbnails.annotationsChanged(on: page)
+            self?.annotationsChanged()
+        }
     }
 
     func reload() {

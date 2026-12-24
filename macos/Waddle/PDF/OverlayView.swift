@@ -6,8 +6,9 @@ final class OverlayView: NSView {
     var strokePoints: [NSPoint] = [] { didSet { needsDisplay = true } }
     var strokeColor: NSColor = .systemRed
     var strokeWidth: CGFloat = 2
-    var rubberBand: NSRect? { didSet { needsDisplay = true } }
-    var selectionRect: NSRect? { didSet { needsDisplay = true } }
+    // Set on every scroll step, usually from nil to nil.
+    var rubberBand: NSRect? { didSet { if rubberBand != oldValue { needsDisplay = true } } }
+    var selectionRect: NSRect? { didSet { if selectionRect != oldValue { needsDisplay = true } } }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override var isOpaque: Bool { false }
