@@ -104,7 +104,7 @@ Every download includes `LICENSE.txt`, `THIRD_PARTY_NOTICES.md`, `SOURCE.txt` an
 - **Windows** runs on `windows-2025-vs2026`, the only GitHub image with the v145 C++ toolset. `package.ps1` runs `build.ps1`, copies the Visual C++ runtime DLLs next to `waddle_core.dll` (clean PCs don't have them), zips the folder, and builds the installer. The installer mirrors `install.ps1`: `%LOCALAPPDATA%\Programs\Waddle`, a Start menu entry and "Open with" entries, no admin rights, and never the default app.
 - **macOS** runs on `macos-latest` (Apple silicon) with XcodeGen from Homebrew. The app is ad-hoc signed, as in local builds.
 
-MuPDF builds are cached per runner, so only the first run takes the extra minutes.
+MuPDF builds and the Windows NuGet packages are cached per runner, so only the first run takes the extra minutes.
 
 ## Not done yet
 

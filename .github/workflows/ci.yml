@@ -68,8 +68,18 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-dotnet@v6
+        id: dotnet
         with:
           dotnet-version: '10.0.x'
+
+      # The Windows App SDK and the self-contained .NET runtime. The runtime's version follows
+      # the SDK's, so that is in the key too. No restore-keys: package.ps1 collects license
+      # files from this folder, so it must hold only what the build uses.
+      - name: Cache NuGet packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ steps.dotnet.outputs.dotnet-version }}-${{ hashFiles('windows/**/*.csproj', 'windows/Directory.Build.props') }}
 
       - name: Cache MuPDF
         uses: actions/cache@v6
