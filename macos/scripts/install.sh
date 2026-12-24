@@ -4,7 +4,8 @@
 # to get the new build.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-./scripts/build.sh
+# Only for this Mac's processor. Set WADDLE_ARCHS to install something else.
+WADDLE_ARCHS="${WADDLE_ARCHS:-$(uname -m)}" ./scripts/build.sh
 APP=build/Build/Products/Release/Waddle.app
 rm -rf /Applications/Waddle.app
 ditto "$APP" /Applications/Waddle.app

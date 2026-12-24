@@ -48,6 +48,9 @@ jobs:
   tests:
     name: Tests
     needs: version
+    permissions:
+      contents: read
+      actions: read            # ci.yml's "Affected apps" job asks for it
     uses: ./.github/workflows/ci.yml
 
   linux:

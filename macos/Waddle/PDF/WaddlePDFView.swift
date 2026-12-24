@@ -19,7 +19,7 @@ final class WaddlePDFView: PDFView {
     }
     var onToolChanged: (() -> Void)?
     /// An annotation was added, changed or removed.
-    var onAnnotationsChanged: (() -> Void)?
+    var onAnnotationsChanged: ((PDFPage) -> Void)?
     /// The selected annotation changed.
     var onSelectionChanged: (() -> Void)?
 
@@ -30,7 +30,7 @@ final class WaddlePDFView: PDFView {
         didSet {
             guard undoManagerForEdits !== oldValue else { return }           // a reload keeps it
             editor = AnnotationEditor(pdfView: self, undoManager: undoManagerForEdits)
-            editor.onChange = { [weak self] in self?.onAnnotationsChanged?() }
+            editor.onChange = { [weak self] page in self?.onAnnotationsChanged?(page) }
             for name in [NSNotification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
                 NotificationCenter.default.addObserver(self, selector: #selector(undoChanged(_:)),
                                                        name: name, object: undoManagerForEdits)

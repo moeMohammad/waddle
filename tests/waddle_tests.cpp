@@ -79,6 +79,7 @@ private slots:
     void twoPageLayout();
     void tryLinksDoesNotBlock();
     void wheelZoomWithCtrlAndSuper();
+    void changingZoomRendersOnlyVisiblePages();
     void smoothScrollerEasing();
     void wheelAndKeysGlide();
     void wheelPhasesAndReversal();
@@ -931,6 +932,39 @@ void WaddleTests::wheelZoomWithCtrlAndSuper()
     QVERIFY(qAbs(view.zoom() - 1.1) < 1e-4);
     sendWheel(-120, Qt::MetaModifier);
     QVERIFY(qAbs(view.zoom() - 1.0) < 1e-4);
+}
+
+void WaddleTests::changingZoomRendersOnlyVisiblePages()
+{
+    auto doc = Document::open(makePdf(QStringLiteral("settle.pdf"), 6));
+    doc->finishOpen();
+    DocumentView view(doc);   // fit width, so every new width is a new zoom
+    view.resize(800, 600);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    const auto cached = [&](int page, double zoom) {
+        const double scale = zoom * 96.0 / 72.0 * view.viewport()->devicePixelRatioF();
+        return PageCache::instance().contains(
+            RenderQueue::key(doc.get(), page, scale, 0, false, doc->pageVersion(page)));
+    };
+    // At rest, the page after the visible one is rendered too.
+    QTRY_VERIFY(cached(0, view.zoom()) && cached(1, view.zoom()));
+
+    QVector<double> passing;
+    const auto step = [&](const std::function<void()>& change) {
+        change();
+        view.grab();   // paints, which is what requests renders
+        passing.append(view.zoom());
+    };
+    for (int width : {780, 760, 740, 720}) step([&] { view.resize(width, 600); });
+    for (double zoom : {1.3, 1.4, 1.5}) step([&] { view.setZoom(zoom); });
+    const double last = passing.takeLast();
+
+    QTRY_VERIFY(cached(0, last) && cached(1, last));
+    for (double zoom : passing) {
+        QVERIFY(!qFuzzyCompare(zoom, last));
+        QVERIFY2(!cached(1, zoom), "an off-screen page was rendered at a zoom that was only passed through");
+    }
 }
 
 void WaddleTests::smoothScrollerEasing()
