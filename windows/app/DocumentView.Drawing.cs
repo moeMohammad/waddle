@@ -49,16 +49,21 @@ public sealed partial class DocumentView
         _firstRequested = first;
         _lastRequested = last;
 
+        var ready = true;
         for (var page = first; page <= last; ++page) {
-            DrawPage(session, page, dpiScale);
+            ready &= DrawPage(session, page, dpiScale);
             DrawPageOverlays(session, page);
         }
         DrawLiveStroke(session);
 
-        // Render ahead too, so scrolling reaches pages that are already sharp.
-        for (var i = 1; i <= PagesAhead; ++i) {
-            if (first - i >= 0) Prepare(first - i, dpiScale);
-            if (last + i < _pages.Length) Prepare(last + i, dpiScale);
+        // Render ahead too, so scrolling reaches pages that are already sharp. Not before the visible
+        // pages are done: while the zoom changes, that work would be for sizes that are never shown.
+        // OnRendered draws again, so this runs as soon as they are.
+        if (ready) {
+            for (var i = 1; i <= PagesAhead; ++i) {
+                if (first - i >= 0) Prepare(first - i, dpiScale);
+                if (last + i < _pages.Length) Prepare(last + i, dpiScale);
+            }
         }
         LoadVisibleLinks(first, last);
     }
@@ -67,7 +72,8 @@ public sealed partial class DocumentView
         new(_document.Uid, page, _pages[page], _zoom * PageLayout.DipsPerPoint * dpiScale, _rotation, _dark,
             Version: _versions[page]);
 
-    private void DrawPage(CanvasDrawingSession session, int page, double dpiScale)
+    /// <returns>False while the page still waits for its sharp image.</returns>
+    private bool DrawPage(CanvasDrawingSession session, int page, double dpiScale)
     {
         var rect = _layout![page];
         // Snapped to physical pixels, so text stays sharp at 125% and 150%.
@@ -80,18 +86,19 @@ public sealed partial class DocumentView
         var (width, height) = PdfDocument.PagePixelSize(request.Bounds, request.Scale, request.Rotation);
         if (Math.Max(width, height) > TileThreshold) {
             DrawTiles(session, request, width, height, x, y, destination, dpiScale);
-            return;
+            return true;   // neighbours this big aren't rendered ahead anyway
         }
 
         if (BitmapCache.Sharp(request) is { } sharp) {
             // Pixel for pixel, so nothing is resampled.
             var size = new Rect(x, y, sharp.SizeInPixels.Width / dpiScale, sharp.SizeInPixels.Height / dpiScale);
             session.DrawImage(sharp, size, sharp.Bounds, 1, CanvasImageInterpolation.NearestNeighbor);
-            return;
+            return true;
         }
         if (BitmapCache.Fallback(request) is { } fallback)
             session.DrawImage(fallback, destination, fallback.Bounds, 1, CanvasImageInterpolation.Linear);
         Request(request, RenderPriority.Visible, dpiScale);
+        return _failed.Contains(request);   // a page that can't render mustn't hold up the others
     }
 
     private void DrawTiles(CanvasDrawingSession session, RenderRequest whole, int width, int height,
