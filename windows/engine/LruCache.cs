@@ -40,6 +40,11 @@ public sealed class LruCache<TKey, TValue>(long maxCost, Action<TValue>? evicted
         evicted?.Invoke(node.Value.Value);
     }
 
+    public void RemoveWhere(Func<TKey, bool> match)
+    {
+        foreach (var key in _entries.Keys.Where(match).ToArray()) Remove(key);
+    }
+
     public void Clear()
     {
         while (_order.Count > 0) Remove(_order.Last!.Value.Key);

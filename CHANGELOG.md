@@ -4,6 +4,10 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+### Fixed
+
+- Windows: closing a tab frees the memory its pages used, up to about 430 MB.
+
 ## [0.2.1] - 2026-12-24
 
 ### Added

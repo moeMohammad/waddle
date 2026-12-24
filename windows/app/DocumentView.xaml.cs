@@ -259,6 +259,7 @@ public sealed partial class DocumentView : UserControl, IDisposable
         _generation.Advance();
         Search.Dispose();
         PageCanvas.RemoveFromVisualTree();
+        BitmapCache.Forget(_document.Uid);
         _document.Dispose();
     }
 

@@ -144,7 +144,7 @@ The rules in `core/src/MuContext.h` are the same as on Linux: never `return` out
 - While a sharp image renders, `BitmapCache.Fallback` draws the page's last image scaled. It ignores the version on purpose, so an edited page doesn't flash white.
 - Pages larger than 4096 physical pixels render as 1024-pixel tiles over a blurry base image.
 - `RenderGeneration.Advance()` (zoom, rotation, dark mode, DPI change, scrolling far) makes queued jobs drop out. A job dropped as stale still reports back, so the view can ask again if the page is still on screen.
-- Every bitmap belongs to the GPU device, so a lost device clears `BitmapCache`.
+- Every bitmap belongs to the GPU device, so a lost device clears `BitmapCache`. Closing a tab removes its document's bitmaps (`BitmapCache.Forget`).
 
 ### Scrolling
 - `GlideBy` is for wheel and key scrolling: it eases towards a target, frame by frame, on `CompositionTarget.Rendering`. `ScrollTo` jumps, and cancels any glide. Scrollbars, panning and page jumps use it.
