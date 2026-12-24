@@ -52,18 +52,18 @@ if (-not (Test-Path (Join-Path $extracted 'platform\win32\mupdf.sln'))) { throw 
 if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
 Move-Item $extracted $dest
 
-# MuPDF's projects ask for /GL, which leaves code generation to the linker: every clean link of
-# waddle_core.dll then compiles all of MuPDF and Tesseract, which takes over a minute. CI sets
-# WADDLE_MUPDF_NO_LTCG to skip that. Never use it for a build people run: pages render about 25% slower.
-$options = if ($env:WADDLE_MUPDF_NO_LTCG) { @('/p:WholeProgramOptimization=false') } else { @() }
-
-Invoke-MSBuild (Join-Path $dest 'platform\win32\mupdf.sln') ($options + @(
+$options = @(
     '/t:libmupdf'
     '/p:Configuration=Release'
     '/p:Platform=x64'
     "/p:PlatformToolset=$PlatformToolset"
     "/p:WindowsTargetPlatformVersion=$WindowsSdkVersion"
-))
+)
+# MuPDF's projects ask for /GL, which leaves code generation to the linker: every clean link of
+# waddle_core.dll then compiles all of MuPDF and Tesseract, which takes over a minute. CI sets
+# WADDLE_MUPDF_NO_LTCG to skip that. Never use it for a build people run: pages render about 25% slower.
+if ($env:WADDLE_MUPDF_NO_LTCG) { $options += '/p:WholeProgramOptimization=false' }
+Invoke-MSBuild (Join-Path $dest 'platform\win32\mupdf.sln') $options
 
 if (-not (Test-Path $lib)) { throw "MuPDF built, but $lib is missing" }
 Write-Host "MuPDF $Version built."
