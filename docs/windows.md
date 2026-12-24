@@ -204,7 +204,7 @@ Each of these has already cost time here:
 
 ## Testing
 
-- CI (`.github/workflows/ci.yml`) runs `test.ps1` and `build.ps1` on the `windows-2025-vs2026` runner on every push and pull request. A green run doesn't replace checking the UI or the install step.
+- CI (`.github/workflows/ci.yml`) runs `test.ps1` and `build.ps1` on the `windows-2025-vs2026` runner on every push that affects it. A green run doesn't replace checking the UI or the install step.
 - `windows\scripts\test.ps1` covers opening every format, encrypted files, paths outside the system code page, broken files, rendering, parallel renders, closing during a render, the render queue, selection, search, links, outline, every annotation type, undo and redo, save, Save As, failed saves, reload, settings, layout and coordinates.
 - **Add a test** when you change the core, the engine or the layout. Generate PDFs with `TestPdf`, and never write to the user's documents.
 - **Update tests never use the network.** `UpdateTests.cs` feeds JSON strings or local files, and serves downloads through `StubHandler`. Pass a feed to `UpdateClient` explicitly, so `WADDLE_UPDATE_FEED` on the machine can't change a test.
