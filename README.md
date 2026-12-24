@@ -77,7 +77,7 @@ cmake --build build -j
 
 To build the `.rpm` (and the `.deb`, if an `ubuntu-build` distrobox exists), run `./packaging/build-packages.sh`. The packages land in `dist/`.
 
-[docs/linux.md](docs/linux.md) explains the architecture: threading model, render pipeline, HiDPI handling and saving. `waddle-implementation-guide.md` is the original design spec.
+[docs/linux.md](docs/linux.md) explains the architecture: threading model, render pipeline, HiDPI handling and saving.
 
 ## Shortcuts
 
@@ -116,7 +116,7 @@ In Select mode, click an annotation to select it. Drag it to move it, and press 
 macos/scripts/install.sh
 ```
 
-This builds `Waddle.app` and installs it into `/Applications`. Run the tests with `macos/scripts/test.sh`. To make it the default PDF app, select any PDF in Finder, choose Get Info, set Open with to Waddle and click **Change All…**. `waddle-macos-implementation-guide.md` describes the design.
+This builds `Waddle.app` and installs it into `/Applications`. Run the tests with `macos/scripts/test.sh`. To make it the default PDF app, select any PDF in Finder, choose Get Info, set Open with to Waddle and click **Change All…**. [docs/macos.md](docs/macos.md) describes the design.
 
 ## Windows
 

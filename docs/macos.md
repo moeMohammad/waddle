@@ -2,8 +2,6 @@
 
 Read this before changing anything in `macos/`. It is a separate Swift, AppKit and PDFKit app that shares no code with the Linux app, only the features and file format in [shared-spec.md](shared-spec.md). It needs a Mac with macOS 14 or newer and Xcode, so it can't be built on Linux or Windows.
 
-[`waddle-macos-implementation-guide.md`](../waddle-macos-implementation-guide.md) is the original design spec: API choices, feature-by-feature notes, milestones and pitfalls. Read the relevant section before changing a subsystem. This file describes the code as it is now, so if the two disagree, trust this file and the code.
-
 ---
 
 ## Build, test & install

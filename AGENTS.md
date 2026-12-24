@@ -29,6 +29,14 @@ Check which OS you're on first, then read that platform's doc before changing it
 
 Each app only builds on its own OS. Build and test the app for this machine's OS as its definition of done says. For the others, still write the code, then say plainly that it wasn't built or tested here. CI compiles and tests all three on every push (see below), so offer to push a branch to check them. Never report unbuilt code as verified.
 
+## Tracking unfinished work (`TODO.md`)
+
+[TODO.md](TODO.md) tracks unfinished work per platform (`macOS`, `Linux`, `Windows`).
+
+- **Incomplete work:** if something feels incomplete or still needs follow-up on a platform, add it under that platform's section in `TODO.md`.
+- **Cross-platform gaps:** when work is done on one platform and is missing from the others, add it under each remaining platform's section in `TODO.md`.
+- **Removing items:** only remove an item from `TODO.md` once it is verifiably done (built, tested and verified for that platform — not while it is still unbuilt or unverified).
+
 ## CI and releases
 
 Every push builds all three apps and runs their tests on GitHub Actions (`.github/workflows/ci.yml`). All apps share one version, bumped only when cutting a release. **[docs/releasing.md](docs/releasing.md) is the reference for the current version, when to bump which number, the changelog and the release steps.** Read it before touching versions or releasing, and only release when the user asks.
@@ -45,6 +53,6 @@ Every push builds all three apps and runs their tests on GitHub Actions (`.githu
 ## Keeping these docs current
 
 - Keep this file short: it's loaded in every session. Platform detail goes in the platform doc.
-- **Update every Markdown file a change affects, in the same change** (`AGENTS.md`, `README.md`, `CHANGELOG.md`, `docs/*.md`), so the docs never describe an old state. That includes machine facts such as OS and toolchain versions, paths and scripts. A change is not done while a doc is out of date.
+- **Update every Markdown file a change affects, in the same change** (`AGENTS.md`, `README.md`, `CHANGELOG.md`, `TODO.md`, `docs/*.md`), so the docs never describe an old state. That includes machine facts such as OS and toolchain versions, paths and scripts. A change is not done while a doc is out of date.
 - **Every user-visible change gets an entry under `## [Unreleased]` in `CHANGELOG.md`.** Don't bump the version per change.
-- `docs/linux.md`, `docs/macos.md` and `docs/windows.md` describe the code as it is now. `waddle-implementation-guide.md` and `waddle-macos-implementation-guide.md` are the original design specs, so read them for background and don't treat them as current.
+- `docs/linux.md`, `docs/macos.md` and `docs/windows.md` describe the code as it is now.

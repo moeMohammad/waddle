@@ -4,8 +4,6 @@ Read this before changing anything outside `macos/`. The Linux app lives at the 
 
 The owner uses the installed build every day as their PDF viewer. **Any change you make is only "done" once it's rebuilt, tested, and reinstalled on this machine** (see [Rebuild & install](#rebuild--install-do-this-after-every-change)).
 
-[`waddle-implementation-guide.md`](../waddle-implementation-guide.md) is the original design spec: features, threading model, MuPDF API usage, milestones and pitfalls. Read the relevant section before changing a subsystem. This file describes the code as it is now, so if the two disagree, trust this file and the code.
-
 Behaviour shared with the other apps is in [shared-spec.md](shared-spec.md).
 
 ---
