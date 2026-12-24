@@ -52,6 +52,13 @@ internal static class BitmapCache
     public static CanvasBitmap? Fallback(RenderRequest request) =>
         s_fallback.TryGet(FallbackKey(request), out var shared) ? shared.Bitmap : null;
 
+    /// <summary>Frees a closed document's images. Ids are never reused, so nothing could use them again.</summary>
+    public static void Forget(long documentUid)
+    {
+        s_sharp.RemoveWhere(request => request.DocumentUid == documentUid);
+        s_fallback.RemoveWhere(key => key.Item1 == documentUid);
+    }
+
     /// <summary>Every bitmap belongs to the GPU device, so a lost device takes them all with it.</summary>
     public static void Clear()
     {

@@ -10,6 +10,7 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 - macOS: when a file changes on disk while you're searching it, Next Match no longer steps through the old version, and the old version's memory is freed.
 - Linux: resizing the window or sidebar and pinch-zooming use far less CPU and memory, and the page sharpens sooner afterwards.
 - Linux: saving no longer renders the open pages and thumbnails again.
+- Windows: closing a tab frees the memory its pages used, up to about 430 MB.
 
 ## [0.2.1] - 2026-12-24
 

@@ -166,6 +166,23 @@ public class LruCacheTests
     }
 
     [Fact]
+    public void RemoveWhereReleasesOnlyTheMatches()
+    {
+        var evicted = new List<string>();
+        var cache = new LruCache<(int Document, int Page), string>(100, evicted.Add);
+        cache.Add((1, 0), "one", 10);
+        cache.Add((2, 0), "two", 20);
+        cache.Add((1, 1), "one again", 30);
+
+        cache.RemoveWhere(key => key.Document == 1);
+
+        Assert.Equal(["one", "one again"], evicted.Order());
+        Assert.False(cache.TryGet((1, 0), out _));
+        Assert.True(cache.TryGet((2, 0), out _));
+        Assert.Equal(20, cache.TotalCost);
+    }
+
+    [Fact]
     public void ClearReleasesEverything()
     {
         var evicted = new List<string>();
