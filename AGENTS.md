@@ -27,7 +27,7 @@ Check which OS you're on first, then read that platform's doc before changing it
    - Each platform doc whose architecture, layout, commands or pitfalls changed.
    - `README.md`, if users will notice the change.
 
-Each app only builds on its own OS. Build and test the app for this machine's OS as its definition of done says. For the others, still write the code, then say plainly that it wasn't built or tested here. CI compiles and tests all three on every push (see below), so offer to push a branch to check them. Never report unbuilt code as verified.
+Each app only builds on its own OS. Build and test the app for this machine's OS as its definition of done says. For the others, still write the code, then say plainly that it wasn't built or tested here. CI compiles and tests every app a push changes (see below), so offer to push a branch to check them. Never report unbuilt code as verified.
 
 ## Tracking unfinished work (`TODO.md`)
 
@@ -39,7 +39,7 @@ Each app only builds on its own OS. Build and test the app for this machine's OS
 
 ## CI and releases
 
-Every push builds all three apps and runs their tests on GitHub Actions (`.github/workflows/ci.yml`). All apps share one version, bumped only when cutting a release. **[docs/releasing.md](docs/releasing.md) is the reference for the current version, when to bump which number, the changelog and the release steps.** Read it before touching versions or releasing, and only release when the user asks.
+Every push builds the apps it affects and runs their tests on GitHub Actions (`.github/workflows/ci.yml`). Releases always test all three. All apps share one version, bumped only when cutting a release. **[docs/releasing.md](docs/releasing.md) is the reference for the current version, when to bump which number, the changelog and the release steps.** Read it before touching versions or releasing, and only release when the user asks.
 
 ## Rules for every platform
 
