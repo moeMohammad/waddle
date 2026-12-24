@@ -106,4 +106,6 @@ jobs:
             | python3 -c 'import json,sys; [print(f["testIdentifierString"], "\n   ", f["failureText"]) for f in json.load(sys.stdin).get("testFailures", [])]'
 
       - name: Build app
+        env:
+          WADDLE_ARCHS: arm64    # what release.yml ships
         run: macos/scripts/build.sh
