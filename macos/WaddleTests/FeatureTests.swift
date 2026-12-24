@@ -77,6 +77,58 @@ final class FeatureTests: XCTestCase {
         XCTAssertEqual(matches.filter(SearchController.isWholeWord).count, 2, "also at the end of a line")
     }
 
+    @MainActor private func finish(_ search: SearchController) {
+        let deadline = Date(timeIntervalSinceNow: 30)
+        while !search.isFinished, Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
+        XCTAssertTrue(search.isFinished)
+    }
+
+    /// PDFKit freezes on thousands of highlights, so each page gets one that covers all its matches.
+    @MainActor func testSearchHighlightsAreMergedPerPage() throws {
+        // Separate letters, so it works whatever the Whole Word setting is.
+        let lines = Array(repeating: "e and e or e", count: 20)
+        let pdf = PDFDocument()
+        for i in 0..<5 { pdf.insert(try XCTUnwrap(TestPDF.withText(lines).page(at: 0)), at: i) }
+        let view = PDFView(frame: NSRect(x: 0, y: 0, width: 800, height: 700))
+        view.document = pdf
+        let search = SearchController(pdfView: view, field: NSSearchField())
+        search.pdf = pdf
+        search.search("e")
+        finish(search)
+
+        XCTAssertEqual(search.matchCount, 5 * 20 * 3)
+        let highlights = try XCTUnwrap(view.highlightedSelections)
+        XCTAssertEqual(highlights.count, 5)
+        for highlight in highlights {
+            XCTAssertEqual(highlight.string?.filter { $0 == "e" }.count, 20 * 3, "every match on the page is covered")
+            XCTAssertEqual(highlight.string?.contains("and"), false, "and nothing between them")
+            XCTAssertNotNil(highlight.color)
+        }
+    }
+
+    /// A match keeps its document alive, so a reload must not leave any behind.
+    @MainActor func testNewDocumentDropsOldMatches() throws {
+        let view = PDFView(frame: NSRect(x: 0, y: 0, width: 800, height: 700))
+        let search = SearchController(pdfView: view, field: NSSearchField())
+        let old = TestPDF.withText(["The cat sat", "on another cat"])
+        view.document = old
+        search.pdf = old
+        search.search("cat")
+        finish(search)
+        XCTAssertEqual(search.status, "Match 1 of 2")
+        XCTAssertEqual(view.highlightedSelections?.count, 1)
+
+        let new = TestPDF.withText(["A cat"])
+        view.document = new
+        search.pdf = new
+        XCTAssertFalse(search.hasMatches)
+        XCTAssertEqual(search.status, "")
+        XCTAssertTrue(view.highlightedSelections?.isEmpty ?? true)
+        search.search("cat")
+        finish(search)
+        XCTAssertEqual(search.status, "Match 1 of 1")
+    }
+
     // MARK: Annotation list and export
 
     @MainActor func testAnnotationListAndMarkdown() throws {

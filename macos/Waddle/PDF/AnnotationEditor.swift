@@ -9,18 +9,18 @@ final class AnnotationEditor {
 
     weak var pdfView: PDFView?
     let undoManager: UndoManager?
-    /// Called after every change, for the annotation list.
-    var onChange: (() -> Void)?
+    /// Called with the page after every change, undo and redo included.
+    var onChange: ((PDFPage) -> Void)?
 
     init(pdfView: PDFView?, undoManager: UndoManager?) {
         self.pdfView = pdfView
         self.undoManager = undoManager
     }
 
-    /// Redraws the page and tells the annotation list.
+    /// Redraws the page and tells the sidebar.
     func refresh(_ page: PDFPage) {
         pdfView?.annotationsChanged(on: page)
-        onChange?()
+        onChange?(page)
     }
 
     func add(_ a: PDFAnnotation, to page: PDFPage, name: String) {
@@ -32,7 +32,7 @@ final class AnnotationEditor {
         let item: Removed = ([a], page)
         undoManager?.registerUndo(withTarget: self) { $0.detachAll([item], name: name) }
         undoManager?.setActionName(name)
-        onChange?()
+        onChange?(page)
     }
 
     func remove(_ a: PDFAnnotation, from page: PDFPage, name: String) {

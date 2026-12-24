@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QSet>
 #include <QVector>
 #include <QWidget>
 
@@ -14,6 +15,7 @@ struct AnnotInfo;
 
 // The sidebar's list of every annotation in a document. Listing means loading
 // every page, so it happens on a worker thread, and only while the list is visible.
+// After an edit only the edited pages are read again.
 class AnnotationPane : public QWidget {
     Q_OBJECT
 public:
@@ -29,10 +31,10 @@ protected:
     void showEvent(QShowEvent* e) override;
 
 private:
-    void scheduleRefresh();
+    void scheduleRefresh(int page);   // -1: any page may have changed
     void refresh();
     void cancel();
-    void addPage(quint64 run, int page, const QVector<AnnotInfo>& annots);
+    void setPage(quint64 run, int page, const QVector<AnnotInfo>& annots);
     void finished(quint64 run);
     void showContextMenu(const QPoint& pos);
 
@@ -41,5 +43,7 @@ private:
     QTimer* m_timer;
     std::shared_ptr<std::atomic<bool>> m_cancel;
     quint64 m_run = 0;
-    bool m_stale = true;
+    bool m_scanning = false;
+    bool m_allStale = true;
+    QSet<int> m_stalePages;   // edited since the last scan, when not all are stale
 };

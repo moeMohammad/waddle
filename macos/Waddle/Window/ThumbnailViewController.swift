@@ -12,6 +12,7 @@ final class ThumbnailViewController: NSViewController, NSTableViewDataSource, NS
     private let tableView = NSTableView()
     private let cache = NSCache<NSNumber, NSImage>()
     private var syncingSelection = false
+    private var editedRows = IndexSet()
 
     init(pdfView: PDFView) {
         self.pdfView = pdfView
@@ -50,11 +51,6 @@ final class ThumbnailViewController: NSViewController, NSTableViewDataSource, NS
 
         NotificationCenter.default.addObserver(self, selector: #selector(pageChanged(_:)),
                                                name: .PDFViewPageChanged, object: pdfView)
-        for name in [NSNotification.Name.NSUndoManagerDidCloseUndoGroup, .NSUndoManagerDidUndoChange,
-                     .NSUndoManagerDidRedoChange] {
-            NotificationCenter.default.addObserver(self, selector: #selector(annotationsEdited(_:)),
-                                                   name: name, object: nil)
-        }
     }
 
     func reload() {
@@ -116,15 +112,21 @@ final class ThumbnailViewController: NSViewController, NSTableViewDataSource, NS
         syncingSelection = false
     }
 
-    /// Annotations changed: redraw the visible thumbnails (others re-render when scrolled to).
-    @objc private func annotationsEdited(_ note: Notification) {
-        guard let um = note.object as? UndoManager, um === (pdfView as? WaddlePDFView)?.undoManagerForEdits
-        else { return }
-        cache.removeAllObjects()
-        let visible = tableView.rows(in: tableView.visibleRect)
-        guard visible.length > 0 else { return }
-        tableView.reloadData(forRowIndexes: IndexSet(integersIn: visible.location..<NSMaxRange(visible)),
-                             columnIndexes: [0])
+    /// Draws the thumbnails of edited pages again, once per event: an eraser drag or a multi-line
+    /// highlight changes a page many times. A row that isn't visible renders when scrolled to.
+    func annotationsChanged(on page: PDFPage) {
+        guard let row = pdfView.document?.index(for: page), row != NSNotFound else { return }
+        if editedRows.isEmpty {
+            DispatchQueue.main.async { [weak self] in self?.redrawEditedRows() }
+        }
+        editedRows.insert(row)
+    }
+
+    private func redrawEditedRows() {
+        let rows = editedRows.filteredIndexSet { $0 < tableView.numberOfRows }
+        editedRows.removeAll()
+        for row in rows { cache.removeObject(forKey: row as NSNumber) }
+        tableView.reloadData(forRowIndexes: rows, columnIndexes: [0])
     }
 }
 
