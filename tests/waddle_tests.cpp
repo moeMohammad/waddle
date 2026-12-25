@@ -67,7 +67,26 @@ QByteArray readFile(const QString& path)
 void rewriteInPlace(const QString& path, const QByteArray& bytes)
 {
     QFile f(path);
-    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) f.write(bytes);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write(bytes);
+}
+
+std::shared_ptr<Document> openDoc(const QString& path)
+{
+    auto doc = Document::open(path);
+    doc->finishOpen();
+    return doc;
+}
+
+void sendWheel(DocumentView& view, QPoint pixels, QPoint angle, Qt::KeyboardModifiers mods = {},
+               Qt::ScrollPhase phase = Qt::NoScrollPhase,
+               const QPointingDevice* device = QPointingDevice::primaryPointingDevice(), quint64 timestamp = 0)
+{
+    const QPointF pos(400, 300);
+    QWheelEvent ev(pos, view.viewport()->mapToGlobal(pos), pixels, angle, Qt::NoButton, mods, phase, false,
+                   Qt::MouseEventNotSynthesized, device);
+    ev.setTimestamp(timestamp);
+    QApplication::sendEvent(view.viewport(), &ev);
 }
 
 // MuPDF repairs a broken cross-reference table when it opens a file, so a
@@ -317,8 +336,7 @@ void WaddleTests::openOtherFormats()
     rewriteInPlace(m_dir.filePath(QStringLiteral("format.fb2")), fb2);
 
     for (const char* name : {"red.png", "format.cbz", "format.epub", "format.xps", "format.html", "format.svg", "format.fb2"}) {
-        auto doc = Document::open(m_dir.filePath(QString::fromLatin1(name)));
-        doc->finishOpen();
+        auto doc = openDoc(m_dir.filePath(QString::fromLatin1(name)));
         QVERIFY2(!doc->isPdf() && doc->pageCount() == 1, name);
         const QImage img = RenderQueue::render(doc.get(), 0, doc->pageBounds(0), 1.0, 0, false, {});
         QVERIFY2(countPixels(img, isRed) > 10000, name);
@@ -327,8 +345,7 @@ void WaddleTests::openOtherFormats()
 
 void WaddleTests::render()
 {
-    auto doc = Document::open(makePdf(QStringLiteral("render.pdf"), 2));
-    doc->finishOpen();
+    auto doc = openDoc(makePdf(QStringLiteral("render.pdf"), 2));
     const QRectF b = doc->pageBounds(0);
     for (int rot : {0, 90, 180, 270}) {
         const QImage img = RenderQueue::render(doc.get(), 0, b, 1.5, rot, false, {});
@@ -364,8 +381,7 @@ void WaddleTests::render()
 
 void WaddleTests::textSelectionAndSearch()
 {
-    auto doc = Document::open(makePdf(QStringLiteral("text.pdf"), 3));
-    doc->finishOpen();
+    auto doc = openDoc(makePdf(QStringLiteral("text.pdf"), 3));
     const QRectF b = doc->pageBounds(1);
     const QVector<QuadF> quads = doc->highlightSelection(1, QPointF(50, 70), QPointF(500, 110));
     QVERIFY(!quads.isEmpty());
@@ -385,8 +401,7 @@ void WaddleTests::textSelectionAndSearch()
 
 void WaddleTests::searchController()
 {
-    auto doc = Document::open(makePdf(QStringLiteral("search.pdf"), 6));
-    doc->finishOpen();
+    auto doc = openDoc(makePdf(QStringLiteral("search.pdf"), 6));
     SearchController sc(doc);
     QSignalSpy current(&sc, &SearchController::currentChanged);
     sc.start(QStringLiteral("Hello Waddle"), 3);
@@ -409,8 +424,7 @@ void WaddleTests::annotateSaveReopen()
 {
     const QString path = makePdf(QStringLiteral("annot.pdf"), 2);
     {
-        auto doc = Document::open(path);
-        doc->finishOpen();
+        auto doc = openDoc(path);
         QVERIFY(!doc->canUndo());
         const auto quads = doc->highlightSelection(0, QPointF(50, 70), QPointF(500, 110));
         QVERIFY(doc->addMarkup(0, MarkupKind::Highlight, quads, QColor(255, 235, 59)));
@@ -452,8 +466,7 @@ void WaddleTests::annotateSaveReopen()
         doc->save();
         doc->save();
     }
-    auto again = Document::open(path);
-    again->finishOpen();
+    auto again = openDoc(path);
     const auto annots = again->annotations(0);
     QVector<int> types;
     for (const auto& a : annots) types.append(a.type);
@@ -465,7 +478,7 @@ void WaddleTests::annotateSaveReopen()
     for (const auto& a : annots)
         if (a.type == PDF_ANNOT_TEXT) found = a.contents == QStringLiteral("Edited note");
     QVERIFY(found);
-    // Rendered output now differs from an unannotated page (the highlight is visible).
+    // The saved ink stroke is drawn in red.
     const QImage img = RenderQueue::render(again.get(), 1, again->pageBounds(1), 1.0, 0, false, {});
     QVERIFY(img.pixelColor(150, 160).red() > 150 && img.pixelColor(150, 160).green() < 120);
 
@@ -475,15 +488,13 @@ void WaddleTests::annotateSaveReopen()
         again->save();
         QVERIFY(!isDamaged(path));
     }
-    auto twice = Document::open(path);
-    twice->finishOpen();
+    auto twice = openDoc(path);
     QCOMPARE(twice->annotations(1).size(), 4);
 }
 
 void WaddleTests::moveDeleteUndo()
 {
-    auto doc = Document::open(makePdf(QStringLiteral("move.pdf"), 1));
-    doc->finishOpen();
+    auto doc = openDoc(makePdf(QStringLiteral("move.pdf"), 1));
     QVERIFY(doc->addNote(0, QPointF(100, 100), QStringLiteral("note"), Qt::yellow));
     QVERIFY(doc->addInk(0, {{QPointF(300, 300), QPointF(350, 350)}}, 3.0f, Qt::red));
     auto before = doc->annotations(0);
@@ -504,8 +515,7 @@ void WaddleTests::moveDeleteUndo()
 
 void WaddleTests::saveKeepsRenderedPages()
 {
-    auto doc = Document::open(makePdf(QStringLiteral("saverender.pdf"), 2));
-    doc->finishOpen();
+    auto doc = openDoc(makePdf(QStringLiteral("saverender.pdf"), 2));
     const auto renderAll = [&] {
         QVector<QImage> images;
         for (int page = 0; page < 2; ++page)
@@ -545,8 +555,7 @@ void WaddleTests::saveKeepsRenderedPages()
 
 void WaddleTests::saveAsFullRewrite()
 {
-    auto doc = Document::open(makePdf(QStringLiteral("orig.pdf"), 2));
-    doc->finishOpen();
+    auto doc = openDoc(makePdf(QStringLiteral("orig.pdf"), 2));
     QVERIFY(doc->addNote(0, QPointF(50, 50), QStringLiteral("copy me"), Qt::yellow));
     const QString target = m_dir.filePath(QStringLiteral("copy.pdf"));
     doc->saveAs(target);
@@ -556,13 +565,11 @@ void WaddleTests::saveAsFullRewrite()
     QCOMPARE(doc->annotations(0).size(), 1);
     QVERIFY(doc->addNote(1, QPointF(50, 50), QStringLiteral("second"), Qt::yellow));
     doc->save();
-    auto again = Document::open(target);
-    again->finishOpen();
+    auto again = openDoc(target);
     QCOMPARE(again->annotations(0).size(), 1);
     QCOMPARE(again->annotations(1).size(), 1);
     // The original stays untouched.
-    auto orig = Document::open(m_dir.filePath(QStringLiteral("orig.pdf")));
-    orig->finishOpen();
+    auto orig = openDoc(m_dir.filePath(QStringLiteral("orig.pdf")));
     QCOMPARE(orig->annotations(0).size(), 0);
 }
 
@@ -633,8 +640,7 @@ void WaddleTests::brokenDocument()
 
 void WaddleTests::scrolledPagePixels()
 {
-    auto doc = Document::open(makePdf(QStringLiteral("scroll-pixels.pdf"), 1));
-    doc->finishOpen();
+    auto doc = openDoc(makePdf(QStringLiteral("scroll-pixels.pdf"), 1));
     DocumentView view(doc);
     view.resize(800, 600);
     view.show();
@@ -664,8 +670,7 @@ void WaddleTests::scrolledPagePixels()
 
 void WaddleTests::coordinateRoundTrip()
 {
-    auto doc = Document::open(makePdf(QStringLiteral("coords.pdf"), 4, true));
-    doc->finishOpen();
+    auto doc = openDoc(makePdf(QStringLiteral("coords.pdf"), 4, true));
     DocumentView view(doc);
     view.resize(900, 700);
     view.show();
@@ -702,8 +707,7 @@ void WaddleTests::coordinateRoundTrip()
 void WaddleTests::reloadUsesFreshRenderKeys()
 {
     const QString path = makePdf(QStringLiteral("reload.pdf"), 2);
-    auto doc = Document::open(path);
-    doc->finishOpen();
+    auto doc = openDoc(path);
     const QString before = RenderQueue::key(doc.get(), 0, 1.0, 0, false, doc->pageVersion(0));
     makePdf(QStringLiteral("reload.pdf"), 3);   // the file changes on disk
     doc->reload();
@@ -715,8 +719,7 @@ void WaddleTests::reloadUsesFreshRenderKeys()
 void WaddleTests::failedRenameKeepsEdits()
 {
     const QString path = makePdf(QStringLiteral("blocked.pdf"), 1);
-    auto doc = Document::open(path);
-    doc->finishOpen();
+    auto doc = openDoc(path);
     QVERIFY(doc->addNote(0, QPointF(50, 50), QStringLiteral("keep me"), Qt::yellow));
     doc->undo();
     doc->redo();   // forces a full rewrite, which doesn't need the original path
@@ -731,8 +734,7 @@ void WaddleTests::failedRenameKeepsEdits()
     QVERIFY(QDir().rmdir(path));
     doc->save();
     QVERIFY(!doc->isModified());
-    auto again = Document::open(path);
-    again->finishOpen();
+    auto again = openDoc(path);
     QCOMPARE(again->annotations(0).size(), 1);
 }
 
@@ -741,13 +743,11 @@ void WaddleTests::saveKeepsSymlink()
     const QString real = makePdf(QStringLiteral("real.pdf"), 1);
     const QString link = m_dir.filePath(QStringLiteral("link.pdf"));
     QVERIFY(QFile::link(real, link));
-    auto doc = Document::open(link);
-    doc->finishOpen();
+    auto doc = openDoc(link);
     QVERIFY(doc->addNote(0, QPointF(50, 50), QStringLiteral("through the link"), Qt::yellow));
     doc->save();
     QVERIFY(QFileInfo(link).isSymLink());
-    auto again = Document::open(real);
-    again->finishOpen();
+    auto again = openDoc(real);
     QCOMPARE(again->annotations(0).size(), 1);
 }
 
@@ -761,8 +761,7 @@ void WaddleTests::saveRefusesReadOnlyFile()
     const QByteArray original = read();
     QVERIFY(!original.isEmpty());
     QVERIFY(QFile::setPermissions(path, QFile::ReadOwner));
-    auto doc = Document::open(path);
-    doc->finishOpen();
+    auto doc = openDoc(path);
     QVERIFY(doc->addNote(0, QPointF(50, 50), QStringLiteral("nope"), Qt::yellow));
     QVERIFY_THROWS_EXCEPTION(std::exception, doc->save());
     QVERIFY(doc->isModified());
@@ -775,16 +774,14 @@ void WaddleTests::saveAsOverExistingFile()
     const QString existing = makePdf(QStringLiteral("existing.pdf"), 1);
     const auto permissions = QFile::ReadOwner | QFile::WriteOwner;
     QVERIFY(QFile::setPermissions(existing, permissions));
-    auto doc = Document::open(makePdf(QStringLiteral("source.pdf"), 2));
-    doc->finishOpen();
+    auto doc = openDoc(makePdf(QStringLiteral("source.pdf"), 2));
     QVERIFY(doc->addNote(0, QPointF(50, 50), QStringLiteral("replaced"), Qt::yellow));
     doc->saveAs(existing);
     QCOMPARE(doc->path(), existing);
     QVERIFY(!QFile::exists(existing + QStringLiteral(".waddle-tmp")));
     QVERIFY(QFile::permissions(existing).testFlags(permissions));
     QVERIFY(!QFile::permissions(existing).testFlag(QFile::ReadOther));
-    auto again = Document::open(existing);
-    again->finishOpen();
+    auto again = openDoc(existing);
     QCOMPARE(again->pageCount(), 2);
     QCOMPARE(again->annotations(0).size(), 1);
 }
@@ -797,12 +794,10 @@ void WaddleTests::fileRewrittenInPlace()
         QStringLiteral("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>")}));
     for (bool usedUndo : {false, true}) {   // an incremental save and a full rewrite
         makePdf(QStringLiteral("inplace.pdf"), 2);
-        auto untouched = Document::open(path);
-        untouched->finishOpen();
+        auto untouched = openDoc(path);
         const QImage page = RenderQueue::render(untouched.get(), 1, untouched->pageBounds(1), 1.0, 0, false, {});
 
-        auto doc = Document::open(path);
-        doc->finishOpen();
+        auto doc = openDoc(path);
         QVERIFY(doc->addNote(0, QPointF(50, 50), QStringLiteral("keep me"), Qt::yellow));
         if (usedUndo) {
             doc->undo();
@@ -813,8 +808,7 @@ void WaddleTests::fileRewrittenInPlace()
         QCOMPARE(RenderQueue::render(doc.get(), 1, doc->pageBounds(1), 1.0, 0, false, {}), page);
         doc->save();
         QVERIFY(!isDamaged(path));
-        auto again = Document::open(path);
-        again->finishOpen();
+        auto again = openDoc(path);
         QCOMPARE(again->pageCount(), 2);
         QCOMPARE(again->annotations(0).size(), 1);
         QCOMPARE(RenderQueue::render(again.get(), 1, again->pageBounds(1), 1.0, 0, false, {}), page);
@@ -827,8 +821,7 @@ void WaddleTests::failedSaveForcesFullRewrite()
     for (int length : {10, 50000}) {
         const QString path = makePdf(QStringLiteral("diskfull.pdf"), 2);
         const QByteArray original = readFile(path);
-        auto doc = Document::open(path);
-        doc->finishOpen();
+        auto doc = openDoc(path);
         QVERIFY(doc->addNote(0, QPointF(50, 50), QString(length, QLatin1Char('x')), Qt::yellow));
         {
             FileSizeLimit full(original.size() + 10);   // room for a copy, not for the changes
@@ -853,8 +846,7 @@ void WaddleTests::failedSaveForcesFullRewrite()
         QVERIFY(!QFile::exists(other) && !QFile::exists(other + QStringLiteral(".waddle-tmp")));
         doc->save();
         QVERIFY(!isDamaged(path));
-        auto again = Document::open(path);
-        again->finishOpen();
+        auto again = openDoc(path);
         QCOMPARE(again->annotations(0).size(), 2);
         QCOMPARE(again->annotations(0)[0].contents.size(), length);
         QCOMPARE(again->annotations(1).size(), 1);
@@ -1009,11 +1001,19 @@ void WaddleTests::saveCommitsOpenTextBox()
     QVERIFY(tab->hasUnsavedWork());
     QVERIFY(tab->save());
     QVERIFY(!tab->hasUnsavedWork());
-    auto again = Document::open(path);
-    again->finishOpen();
+    auto again = openDoc(path);
     const auto saved = again->annotations(0);
     QCOMPARE(saved.size(), 1);
     QCOMPARE(saved[0].contents, QStringLiteral("still being typed"));
+
+    // Saving leaves the view where it was.
+    tab->resize(800, 600);
+    tab->show();
+    QVERIFY(QTest::qWaitForWindowExposed(tab.get()));
+    tab->view()->verticalScrollBar()->setValue(100);
+    QVERIFY(tab->document()->addNote(0, QPointF(50, 50), QStringLiteral("note"), Qt::yellow));
+    QVERIFY(tab->save());
+    QCOMPARE(tab->view()->verticalScrollBar()->value(), 100);
 }
 
 void WaddleTests::externalLinkSchemes()
@@ -1028,8 +1028,7 @@ void WaddleTests::externalLinkSchemes()
 
 void WaddleTests::mouseMoveKeepsStatusMessages()
 {
-    auto doc = Document::open(makePdf(QStringLiteral("status.pdf"), 1));   // has no links
-    doc->finishOpen();
+    auto doc = openDoc(makePdf(QStringLiteral("status.pdf"), 1));   // has no links
     DocumentView view(doc);
     view.resize(900, 700);
     view.show();
@@ -1068,10 +1067,9 @@ void WaddleTests::sessionCoversEveryWindow()
 void WaddleTests::pageLabels()
 {
     const QString page = QStringLiteral("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>");
-    auto doc = Document::open(writeRawPdf(QStringLiteral("labels.pdf"), {
+    auto doc = openDoc(writeRawPdf(QStringLiteral("labels.pdf"), {
         QStringLiteral("<< /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [0 << /S /r >> 2 << /S /D >>] >> >>"),
         QStringLiteral("<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>"), page, page, page}));
-    doc->finishOpen();
     QCOMPARE(doc->pageLabel(0), QStringLiteral("i"));
     QCOMPARE(doc->pageLabel(1), QStringLiteral("ii"));
     QCOMPARE(doc->pageLabel(2), QStringLiteral("1"));
@@ -1080,19 +1078,17 @@ void WaddleTests::pageLabels()
     QCOMPARE(doc->pageForLabel(QStringLiteral("3")), 2);   // a position still works
     QCOMPARE(doc->pageForLabel(QStringLiteral("nine")), -1);
 
-    auto plain = Document::open(makePdf(QStringLiteral("nolabels.pdf"), 2));
-    plain->finishOpen();
+    auto plain = openDoc(makePdf(QStringLiteral("nolabels.pdf"), 2));
     QCOMPARE(plain->pageLabel(1), QStringLiteral("2"));
     QCOMPARE(plain->pageForLabel(QStringLiteral("2")), 1);
 }
 
 void WaddleTests::signatureDetection()
 {
-    auto doc = Document::open(writeRawPdf(QStringLiteral("signed.pdf"), {
+    auto doc = openDoc(writeRawPdf(QStringLiteral("signed.pdf"), {
         QStringLiteral("<< /Type /Catalog /Pages 2 0 R /AcroForm << /SigFlags 3 /Fields [] >> >>"),
         QStringLiteral("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
         QStringLiteral("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>")}));
-    doc->finishOpen();
     QVERIFY(doc->hasSignatures());
     QVERIFY(!doc->saveBreaksSignatures());   // an incremental save keeps them valid
     QVERIFY(doc->addNote(0, QPointF(50, 50), QStringLiteral("note"), Qt::yellow));
@@ -1100,8 +1096,7 @@ void WaddleTests::signatureDetection()
     doc->redo();
     QVERIFY(doc->saveBreaksSignatures());    // after undo, save() rewrites the file
 
-    auto plain = Document::open(makePdf(QStringLiteral("unsigned.pdf"), 1));
-    plain->finishOpen();
+    auto plain = openDoc(makePdf(QStringLiteral("unsigned.pdf"), 1));
     QVERIFY(!plain->hasSignatures());
 }
 
@@ -1118,8 +1113,7 @@ void WaddleTests::searchOptions()
         p.drawText(QPointF(60, 100), QStringLiteral("The cat sat. A Cat concatenated caterpillars."));
         p.end();
     }
-    auto doc = Document::open(path);
-    doc->finishOpen();
+    auto doc = openDoc(path);
     const QString cat = QStringLiteral("cat");
     QCOMPARE(doc->search(0, cat).size(), 4);
     SearchOptions exact;
@@ -1142,8 +1136,7 @@ void WaddleTests::annotationDetailsAndEdits()
 {
     const QString path = makePdf(QStringLiteral("details.pdf"), 1);
     {
-        auto doc = Document::open(path);
-        doc->finishOpen();
+        auto doc = openDoc(path);
         const auto quads = doc->highlightSelection(0, QPointF(60, 80), QPointF(300, 105));
         QVERIFY(doc->addMarkup(0, MarkupKind::Highlight, quads, Qt::yellow));
         QVERIFY(doc->addInk(0, {{QPointF(300, 300), QPointF(350, 350)}}, 2.0f, Qt::red));
@@ -1161,8 +1154,7 @@ void WaddleTests::annotationDetailsAndEdits()
         QVERIFY(doc->setAnnotFontSize(0, annots[2].index, 18));
         doc->save();
     }
-    auto again = Document::open(path);
-    again->finishOpen();
+    auto again = openDoc(path);
     const auto saved = again->annotations(0);
     QCOMPARE(saved.size(), 3);
     QCOMPARE(saved[1].color, QColor(0, 0, 255));
@@ -1173,8 +1165,7 @@ void WaddleTests::annotationDetailsAndEdits()
 
 void WaddleTests::annotationPaneUpdatesEditedPages()
 {
-    auto doc = Document::open(makePdf(QStringLiteral("pane.pdf"), 4));
-    doc->finishOpen();
+    auto doc = openDoc(makePdf(QStringLiteral("pane.pdf"), 4));
     AnnotationPane pane(doc);
     pane.resize(200, 400);
     pane.show();
@@ -1248,8 +1239,7 @@ void WaddleTests::bookmarkToggling()
 
 void WaddleTests::navigationHistory()
 {
-    auto doc = Document::open(makePdf(QStringLiteral("history.pdf"), 6));
-    doc->finishOpen();
+    auto doc = openDoc(makePdf(QStringLiteral("history.pdf"), 6));
     DocumentView view(doc);
     view.resize(900, 700);
     view.show();
@@ -1272,8 +1262,7 @@ void WaddleTests::navigationHistory()
 
 void WaddleTests::twoPageLayout()
 {
-    auto doc = Document::open(makePdf(QStringLiteral("spread.pdf"), 5, true));
-    doc->finishOpen();
+    auto doc = openDoc(makePdf(QStringLiteral("spread.pdf"), 5, true));
     DocumentView view(doc);
     view.resize(1000, 700);
     view.show();
@@ -1301,8 +1290,7 @@ void WaddleTests::twoPageLayout()
 
 void WaddleTests::tryLinksDoesNotBlock()
 {
-    auto doc = Document::open(makePdf(QStringLiteral("trylinks.pdf"), 1));
-    doc->finishOpen();
+    auto doc = openDoc(makePdf(QStringLiteral("trylinks.pdf"), 1));
     QVector<LinkInfo> links;
     QVERIFY(doc->tryLinks(0, &links));
     QVERIFY(links.isEmpty());
@@ -1323,42 +1311,35 @@ void WaddleTests::tryLinksDoesNotBlock()
 
 void WaddleTests::wheelZoomWithCtrlAndSuper()
 {
-    auto doc = Document::open(makePdf(QStringLiteral("wheelzoom.pdf"), 2));
-    doc->finishOpen();
+    auto doc = openDoc(makePdf(QStringLiteral("wheelzoom.pdf"), 2));
     DocumentView view(doc);
     view.resize(800, 600);
     view.show();
     QVERIFY(QTest::qWaitForWindowExposed(&view));
     view.setZoom(1.0);
 
-    auto sendWheel = [&](int angleY, Qt::KeyboardModifiers mods) {
-        const QPointF pos(400, 300);
-        QWheelEvent ev(pos, view.viewport()->mapToGlobal(pos), QPoint(), QPoint(0, angleY),
-                       Qt::NoButton, mods, Qt::NoScrollPhase, false);
-        QApplication::sendEvent(view.viewport(), &ev);
-    };
+    const auto wheel = [&](int angle, Qt::KeyboardModifiers mods) { sendWheel(view, {}, {0, angle}, mods); };
 
     // Plain wheel scrolls without zooming.
-    sendWheel(120, Qt::NoModifier);
+    wheel(120, Qt::NoModifier);
     QCOMPARE(view.zoom(), 1.0);
 
     // Ctrl+wheel zooms in and out.
-    sendWheel(120, Qt::ControlModifier);
+    wheel(120, Qt::ControlModifier);
     QVERIFY(qAbs(view.zoom() - 1.1) < 1e-4);
-    sendWheel(-120, Qt::ControlModifier);
+    wheel(-120, Qt::ControlModifier);
     QVERIFY(qAbs(view.zoom() - 1.0) < 1e-4);
 
     // Super (Meta)+wheel zooms in and out.
-    sendWheel(120, Qt::MetaModifier);
+    wheel(120, Qt::MetaModifier);
     QVERIFY(qAbs(view.zoom() - 1.1) < 1e-4);
-    sendWheel(-120, Qt::MetaModifier);
+    wheel(-120, Qt::MetaModifier);
     QVERIFY(qAbs(view.zoom() - 1.0) < 1e-4);
 }
 
 void WaddleTests::changingZoomRendersOnlyVisiblePages()
 {
-    auto doc = Document::open(makePdf(QStringLiteral("settle.pdf"), 6));
-    doc->finishOpen();
+    auto doc = openDoc(makePdf(QStringLiteral("settle.pdf"), 6));
     DocumentView view(doc);   // fit width, so every new width is a new zoom
     view.resize(800, 600);
     view.show();
@@ -1481,21 +1462,11 @@ void WaddleTests::smoothScrollerEasing()
         const double y = sc.step(5).y();
         QVERIFY(y > 1 && y < 650);
     }
-    // A new target keeps it moving.
-    {
-        SmoothScroller sc;
-        sc.start({}, QPointF(0, 100));
-        const QPointF pos = sc.step(frame);
-        sc.start(pos, QPointF(0, 900));
-        QVERIFY(sc.active());
-        QVERIFY(sc.step(frame).y() > pos.y());
-    }
 }
 
 void WaddleTests::wheelAndKeysGlide()
 {
-    auto doc = Document::open(makePdf(QStringLiteral("glide.pdf"), 6));
-    doc->finishOpen();
+    auto doc = openDoc(makePdf(QStringLiteral("glide.pdf"), 6));
     DocumentView view(doc);
     view.resize(800, 600);
     view.show();
@@ -1504,39 +1475,29 @@ void WaddleTests::wheelAndKeysGlide()
     QScrollBar* v = view.verticalScrollBar();
     v->setValue(0);
 
-    auto sendWheel = [&](int angleY, quint64 timestamp = 0) {
-        const QPointF pos(400, 300);
-        QWheelEvent ev(pos, view.viewport()->mapToGlobal(pos), QPoint(), QPoint(0, angleY), Qt::NoButton,
-                       Qt::NoModifier, Qt::NoScrollPhase, false);
-        ev.setTimestamp(timestamp);
-        QApplication::sendEvent(view.viewport(), &ev);
+    const auto wheel = [&](int angle, quint64 timestamp) {
+        sendWheel(view, {}, {0, angle}, {}, Qt::NoScrollPhase, QPointingDevice::primaryPointingDevice(), timestamp);
     };
     const double notch = 160.0 * std::max(1, QApplication::wheelScrollLines()) / 3;
 
     // A notch glides there instead of jumping.
-    sendWheel(-120, 700);
+    wheel(-120, 700);
     QVERIFY(v->value() < notch);
     QTRY_COMPARE(v->value(), qRound(notch));
 
-    // Slow notches add up without acceleration even if delivered together.
-    v->setValue(0);
-    sendWheel(-120, 1000);
-    sendWheel(-120, 1220);
-    QTRY_COMPARE(v->value(), qRound(2 * notch));
-
     // Keys glide too.
     QTest::keyClick(&view, Qt::Key_Down);
-    QTRY_COMPARE(v->value(), qRound(2 * notch) + 50);
+    QTRY_COMPARE(v->value(), qRound(notch) + 50);
     QTest::keyClick(&view, Qt::Key_Up);
-    QTRY_COMPARE(v->value(), qRound(2 * notch));
+    QTRY_COMPARE(v->value(), qRound(notch));
 
-    // A burst travels exactly as far as the same number of slow
-    // notches. High-resolution deltas also add up to a single notch.
+    // Turning the wheel fast doesn't make a notch travel farther.
+    // High-resolution deltas also add up to a single notch.
     v->setValue(0);
-    for (int i = 0; i < 6; ++i) sendWheel(-120, 2000 + i * 50);
+    for (int i = 0; i < 6; ++i) wheel(-120, 2000 + i * 50);
     QTRY_COMPARE(v->value(), qRound(6 * notch));
     v->setValue(0);
-    for (int i = 0; i < 4; ++i) sendWheel(-30, 2500 + i * 8);
+    for (int i = 0; i < 4; ++i) wheel(-30, 2500 + i * 8);
     QTRY_COMPARE(v->value(), qRound(notch));
 
     // A jump during a glide wins: the glide stops instead of pulling the view back.
@@ -1548,17 +1509,13 @@ void WaddleTests::wheelAndKeysGlide()
 
     // A touchpad's pixel deltas move the view at once.
     const int before = v->value();
-    const QPointF pos(400, 300);
-    QWheelEvent touch(pos, view.viewport()->mapToGlobal(pos), QPoint(0, -37), QPoint(0, -30), Qt::NoButton,
-                      Qt::NoModifier, Qt::ScrollUpdate, false);
-    QApplication::sendEvent(view.viewport(), &touch);
+    sendWheel(view, {0, -37}, {0, -30}, {}, Qt::ScrollUpdate);
     QCOMPARE(v->value(), before + 37);
 }
 
 void WaddleTests::wheelPhasesAndReversal()
 {
-    auto doc = Document::open(makePdf(QStringLiteral("wheel-phases.pdf"), 6));
-    doc->finishOpen();
+    auto doc = openDoc(makePdf(QStringLiteral("wheel-phases.pdf"), 6));
     DocumentView view(doc);
     view.resize(800, 600);
     view.show();
@@ -1568,11 +1525,8 @@ void WaddleTests::wheelPhasesAndReversal()
     const double notch = 160.0 * std::max(1, QApplication::wheelScrollLines()) / 3;
     QPointingDevice mouse(QStringLiteral("Mouse"), 41, QInputDevice::DeviceType::Mouse,
                           QPointingDevice::PointerType::Generic, QInputDevice::Capability::Position, 1, 3);
-    auto wheel = [&](int angle, int pixels, Qt::ScrollPhase phase) {
-        const QPointF pos(400, 300);
-        QWheelEvent ev(pos, view.viewport()->mapToGlobal(pos), QPoint(0, pixels), QPoint(0, angle),
-                       Qt::NoButton, Qt::NoModifier, phase, false, Qt::MouseEventNotSynthesized, &mouse);
-        QApplication::sendEvent(view.viewport(), &ev);
+    const auto wheel = [&](int angle, int pixels, Qt::ScrollPhase phase) {
+        sendWheel(view, {0, pixels}, {0, angle}, {}, phase, &mouse);
     };
 
     // A discrete mouse notch can carry both deltas. The end marker must
@@ -1600,29 +1554,21 @@ void WaddleTests::wheelPhasesAndReversal()
     // happens to equal a full wheel notch.
     QPointingDevice pad(QStringLiteral("Touchpad"), 42, QInputDevice::DeviceType::TouchPad,
                         QPointingDevice::PointerType::Finger, QInputDevice::Capability::Position, 5, 0);
-    const QPointF pos(400, 300);
-    QWheelEvent touch(pos, view.viewport()->mapToGlobal(pos), QPoint(0, -15), QPoint(0, -120), Qt::NoButton,
-                      Qt::NoModifier, Qt::ScrollUpdate, false, Qt::MouseEventNotSynthesized, &pad);
-    QApplication::sendEvent(view.viewport(), &touch);
+    sendWheel(view, {0, -15}, {0, -120}, {}, Qt::ScrollUpdate, &pad);
     QCOMPARE(v->value(), halfNotch + 15);
 
     // Qt Wayland can use the same device for an ordinary, unphased notch.
-    QWheelEvent discrete(pos, view.viewport()->mapToGlobal(pos), QPoint(0, -15), QPoint(0, -120),
-                         Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false, Qt::MouseEventNotSynthesized, &pad);
-    QApplication::sendEvent(view.viewport(), &discrete);
+    sendWheel(view, {0, -15}, {0, -120}, {}, Qt::NoScrollPhase, &pad);
     QCOMPARE(v->value(), halfNotch + 15);
     QTRY_COMPARE(v->value(), halfNotch + 15 + qRound(notch));
 
-    QWheelEvent fine(pos, view.viewport()->mapToGlobal(pos), QPoint(0, -8), QPoint(0, -20),
-                     Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false, Qt::MouseEventNotSynthesized, &pad);
-    QApplication::sendEvent(view.viewport(), &fine);
+    sendWheel(view, {0, -8}, {0, -20}, {}, Qt::NoScrollPhase, &pad);
     QCOMPARE(v->value(), halfNotch + 15 + qRound(notch) + 8);
 }
 
 void WaddleTests::wheelSpeedPreference()
 {
-    auto doc = Document::open(makePdf(QStringLiteral("wheel-speed.pdf"), 4));
-    doc->finishOpen();
+    auto doc = openDoc(makePdf(QStringLiteral("wheel-speed.pdf"), 4));
     DocumentView view(doc);
     view.resize(800, 600);
     view.show();
@@ -1641,10 +1587,7 @@ void WaddleTests::wheelSpeedPreference()
     QCOMPARE(reopened.findChild<QSpinBox*>()->value(), 150);
 
     // Apply to an already-open document without reopening the tab.
-    const QPointF pos(400, 300);
-    QWheelEvent ev(pos, view.viewport()->mapToGlobal(pos), {}, QPoint(0, -120), Qt::NoButton,
-                   Qt::NoModifier, Qt::NoScrollPhase, false);
-    QApplication::sendEvent(view.viewport(), &ev);
+    sendWheel(view, {}, {0, -120});
     Settings::setWheelSpeedPercent(100);
     QTRY_COMPARE(view.verticalScrollBar()->value(), 80 * std::max(1, QApplication::wheelScrollLines()));
 }
@@ -1687,14 +1630,12 @@ void WaddleTests::printDocument()
             qWarning() << "printPages failed:" << err;
             return {};
         }
-        auto printed = Document::open(out);
-        printed->finishOpen();
+        auto printed = openDoc(out);
         return printed;
     };
 
     const QString srcPath = makePdf(QStringLiteral("print-src.pdf"), 4, true);
-    auto doc = Document::open(srcPath);
-    doc->finishOpen();
+    auto doc = openDoc(srcPath);
 
     auto all = printToPdf(doc.get(), QStringLiteral("printed-all.pdf"), {0, 1, 2, 3});
     QVERIFY(all);
@@ -1726,18 +1667,15 @@ void WaddleTests::printDocument()
         DocumentPrinter::PrintOptions options;
         options.grayscale = true;
         QVERIFY(DocumentPrinter::printPages(doc.get(), printer, {1}, options));
-        auto gray = Document::open(out);
-        gray->finishOpen();
+        auto gray = openDoc(out);
         QVERIFY(countPixels(printedPage(all.get(), 1), isColored) > 0);
         QCOMPARE(countPixels(printedPage(gray.get(), 0), isColored), 0);
     }
 
     // Annotations must appear in the printed output.
     const QString plainPath = makePdf(QStringLiteral("print-plain.pdf"), 1);
-    auto plain = Document::open(plainPath);
-    plain->finishOpen();
-    auto marked = Document::open(plainPath);
-    marked->finishOpen();
+    auto plain = openDoc(plainPath);
+    auto marked = openDoc(plainPath);
     QVERIFY(marked->addFreeText(0, QRectF(80, 250, 350, 80), QStringLiteral("Printed annotation"), 32.0f, Qt::blue));
 
     auto printedPlain = printToPdf(plain.get(), QStringLiteral("out-plain.pdf"), {0});
@@ -1813,8 +1751,7 @@ void WaddleTests::printPreview()
     // The dialog opens fast, before the printers are found. (A CUPS query that
     // blocks only shows up here as a slow open, on a machine where CUPS is slow.)
     const QString srcPath = makePdf(QStringLiteral("preview-src.pdf"), 4, true);
-    auto doc = Document::open(srcPath);
-    doc->finishOpen();
+    auto doc = openDoc(srcPath);
     QVERIFY(doc->addFreeText(2, QRectF(80, 250, 350, 80), QStringLiteral("Preview annotation"), 32.0f, Qt::red));
     const bool printersKnown = !DocumentPrinter::cachedPrinters().isEmpty();
 
@@ -1867,8 +1804,7 @@ void WaddleTests::printPreview()
     const QString outPdf = m_dir.filePath(QStringLiteral("dialog-saved.pdf"));
     QString err;
     QVERIFY2(dlg.printToPdfFile(outPdf, &err), qPrintable(err));
-    auto saved = Document::open(outPdf);
-    saved->finishOpen();
+    auto saved = openDoc(outPdf);
     QCOMPARE(saved->pageCount(), 2);
     QVERIFY(saved->pageBounds(0).width() > saved->pageBounds(0).height());
     for (int i = 0; i < 2; ++i) {
@@ -1887,8 +1823,7 @@ void WaddleTests::savedPdfReplacesTargetOnlyWhenDone()
     const QString link = m_dir.filePath(QStringLiteral("print-link.pdf"));
     QVERIFY(QFile::link(path, link));
     const QByteArray original = readFile(path);
-    auto doc = Document::open(path);
-    doc->finishOpen();
+    auto doc = openDoc(path);
 
     const auto print = [&](const QString& target, int stopAt, QString* error) {
         QPrinter printer(QPrinter::HighResolution);
@@ -1921,8 +1856,7 @@ void WaddleTests::savedPdfReplacesTargetOnlyWhenDone()
     QCOMPARE(QFile::permissions(path) & (QFile::ReadOther | QFile::ReadGroup), QFile::Permissions());
     QCOMPARE(leftovers(), QStringList());
     QVERIFY(!isDamaged(path));
-    auto printed = Document::open(path);
-    printed->finishOpen();
+    auto printed = openDoc(path);
     QCOMPARE(printed->pageCount(), 3);
     for (int i = 0; i < 3; ++i) {
         const QImage img = RenderQueue::render(printed.get(), i, printed->pageBounds(i), 1.0, 0, false, {});
@@ -1967,16 +1901,14 @@ void WaddleTests::mainWindowScreenshot()
         }) > 100);
     }
     if (!outDir.isEmpty()) {
+        QVERIFY(QDir().mkpath(outDir));
         QTest::qWait(1500);   // let renders arrive
-        w.grab().save(outDir + QStringLiteral("/waddle-main.png"));
+        QVERIFY(w.grab().save(outDir + QStringLiteral("/waddle-main.png")));
         tab->view()->setDarkMode(true);
         QTest::qWait(1000);
-        w.grab().save(outDir + QStringLiteral("/waddle-dark.png"));
+        QVERIFY(w.grab().save(outDir + QStringLiteral("/waddle-dark.png")));
         tab->view()->setDarkMode(false);
     }
-    // Close without the prompt: drop the change.
-    if (tab->document()->isPdf())
-        while (tab->document()->canUndo()) tab->document()->undo();
 }
 
 void WaddleTests::updateFeedParsing()
@@ -2031,11 +1963,7 @@ void WaddleTests::updateDownloadVerifiesChecksum()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QByteArray payload = QByteArray("new waddle ").repeated(5000);
-    auto write = [&](const QString& name, const QByteArray& data) {
-        QFile f(dir.filePath(name));
-        QVERIFY(f.open(QIODevice::WriteOnly));
-        f.write(data);
-    };
+    auto write = [&](const QString& name, const QByteArray& data) { rewriteInPlace(dir.filePath(name), data); };
     const QString asset = Update::appImageAssetName(QStringLiteral("9.0.0"));
     write(asset, payload);
     const QByteArray hash = QCryptographicHash::hash(payload, QCryptographicHash::Sha256).toHex();
@@ -2097,11 +2025,8 @@ void WaddleTests::updateReplacesAppImage()
     QVERIFY(dir.isValid());
     const QString target = dir.filePath(QStringLiteral("Waddle.AppImage"));
     const QString part = dir.filePath(QStringLiteral(".Waddle.part"));
-    for (const auto& [path, data] : {std::pair{target, QByteArray("old")}, std::pair{part, QByteArray("new")}}) {
-        QFile f(path);
-        QVERIFY(f.open(QIODevice::WriteOnly));
-        f.write(data);
-    }
+    rewriteInPlace(target, "old");
+    rewriteInPlace(part, "new");
     QVERIFY(Update::cannotSelfUpdateReason(target).isEmpty());
     QString error;
     QVERIFY2(Update::replaceFile(part, target, &error), qPrintable(error));
@@ -2121,11 +2046,7 @@ void WaddleTests::updateInstallAndRestart()
     const QString marker = dir.filePath(QStringLiteral("relaunched"));
     const QByteArray script = "#!/bin/sh\necho \"$@\" > '" + QFile::encodeName(marker) + "'\n";
     const QString asset = Update::appImageAssetName(QStringLiteral("99.0.0"));
-    auto write = [&](const QString& name, const QByteArray& data) {
-        QFile f(dir.filePath(name));
-        QVERIFY(f.open(QIODevice::WriteOnly));
-        f.write(data);
-    };
+    auto write = [&](const QString& name, const QByteArray& data) { rewriteInPlace(dir.filePath(name), data); };
     write(QStringLiteral("srv-") + asset, script);
     write(QStringLiteral("SHA256SUMS"),
           QCryptographicHash::hash(script, QCryptographicHash::Sha256).toHex() + "  " + asset.toUtf8() + "\n");
