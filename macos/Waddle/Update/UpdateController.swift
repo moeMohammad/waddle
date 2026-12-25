@@ -264,13 +264,14 @@ final class UpdateController {
                                            bundleIdentifier: Bundle.main.bundleIdentifier ?? "",
                                            version: swap.version)
         } catch {
+            Preferences.updateFailedVersion = swap.version      // no alert can be shown while quitting
             try? FileManager.default.removeItem(at: swap.staged)
         }
     }
 
     // MARK: Messages
 
-    /// The swap script leaves a note when macOS wouldn't let it replace the app.
+    /// Quitting to update leaves a note when the app couldn't be replaced.
     private func reportFailedInstallIfNeeded() async {
         guard let version = Preferences.updateFailedVersion else { return }
         while interfaceIsBusy { try? await Task.sleep(for: .seconds(2)) }
