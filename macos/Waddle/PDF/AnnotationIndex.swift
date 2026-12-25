@@ -1,4 +1,3 @@
-import AppKit
 import PDFKit
 
 /// One annotation as shown in the sidebar and in the Markdown export.
