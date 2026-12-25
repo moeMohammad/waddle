@@ -2,6 +2,7 @@
 
 #include <QDir>
 #include <QLocalSocket>
+#include <QUrl>
 
 namespace {
 QString serverName()
@@ -21,7 +22,10 @@ bool SingleInstance::forwardToRunningInstance(const QStringList& files)
     sock.connectToServer(serverName());
     if (!sock.waitForConnected(300)) return false;   // nobody listening: we are the first instance
     // Line 1: XDG activation token (lets the running window raise itself on Wayland).
-    QByteArray msg = qgetenv("XDG_ACTIVATION_TOKEN") + '\n' + files.join('\n').toUtf8();
+    // Then one path per line. A path that contains a newline goes as a file:// URL.
+    QByteArray msg = qgetenv("XDG_ACTIVATION_TOKEN");
+    for (const QString& file : files)
+        msg += '\n' + (file.contains('\n') ? QUrl::fromLocalFile(file).toEncoded() : file.toUtf8());
     sock.write(msg);
     sock.flush();
     sock.waitForBytesWritten(1000);
@@ -46,7 +50,8 @@ void SingleInstance::listen()
                 const QByteArray token = lines.takeFirst();
                 QStringList files;
                 for (const QByteArray& l : lines)
-                    if (!l.isEmpty()) files << QString::fromUtf8(l);
+                    if (!l.isEmpty())
+                        files << (l.startsWith("file:") ? QUrl::fromEncoded(l).toLocalFile() : QString::fromUtf8(l));
                 emit filesReceived(files, token);
             });
         }

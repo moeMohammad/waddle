@@ -3,6 +3,7 @@
 
 #include "app/MainWindow.h"
 #include "app/PreferencesDialog.h"
+#include "app/SingleInstance.h"
 #include "app/Settings.h"
 #include "app/UpdateManager.h"
 #include "app/Updater.h"
@@ -211,6 +212,7 @@ private slots:
     void updateFeedParsing();
     void updateDownloadVerifiesChecksum();
     void updateReplacesAppImage();
+    void forwardedFileNames();
     void presentationKeepsToExistingPages();
     void presentationForgetsTypedNumber();
     void zoomShortcutsAndBox();
@@ -2502,6 +2504,21 @@ void WaddleTests::updateReplacesAppImage()
     QVERIFY(f.open(QIODevice::ReadOnly));
     QCOMPARE(f.readAll(), QByteArray("new"));
     QVERIFY(QFileInfo(target).isExecutable());
+}
+
+void WaddleTests::forwardedFileNames()
+{
+    const QByteArray runtime = qgetenv("XDG_RUNTIME_DIR");
+    QTemporaryDir dir;
+    qputenv("XDG_RUNTIME_DIR", QFile::encodeName(dir.path()));
+    SingleInstance instance;
+    instance.listen();
+    QSignalSpy received(&instance, &SingleInstance::filesReceived);
+    const QStringList files{QStringLiteral("/a dir/50% ü.pdf"), QStringLiteral("/a dir/50%\n#ü.pdf")};
+    QVERIFY(SingleInstance::forwardToRunningInstance(files));
+    QVERIFY(received.count() == 1 || received.wait(5000));
+    QCOMPARE(received.first().at(0).toStringList(), files);
+    qputenv("XDG_RUNTIME_DIR", runtime);
 }
 
 void WaddleTests::presentationKeepsToExistingPages()
