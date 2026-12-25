@@ -16,6 +16,8 @@
 #include <memory>
 #include <mutex>
 
+#include <sys/stat.h>
+
 // A quadrilateral in PDF page space (points), as MuPDF reports text runs.
 struct QuadF {
     QPointF ul, ur, ll, lr;
@@ -140,6 +142,8 @@ private:
     void openLocked(fz_context* ctx);
     void closeLocked(fz_context* ctx);
     void dropCachesLocked(fz_context* ctx);
+    void writeLocked(fz_context* ctx, const QString& path, bool incremental);
+    void afterSave();
     void measurePages();
     fz_stext_page* textPageLocked(fz_context* ctx, int page);
     QVector<LinkInfo> linksLocked(fz_context* ctx, int page);
@@ -152,11 +156,13 @@ private:
     quint64 m_uid = 0;
     QByteArray m_password;
     bool m_ready = false;   // finishOpen() done
-    bool m_usedUndo = false;   // undo/redo since (re)open: forces a full save
+    bool m_needsFullSave = false;   // undo, redo or a failed save since (re)open: no incremental save
 
     std::mutex m_mutex;
     fz_document* m_doc = nullptr;
     pdf_document* m_pdf = nullptr;
+    fz_buffer* m_file = nullptr;   // the bytes m_doc was opened from
+    struct stat m_fileId = {};     // what they were read from
 
     // caches (guarded by m_mutex), small LRUs keyed by page
     QHash<int, fz_display_list*> m_lists;

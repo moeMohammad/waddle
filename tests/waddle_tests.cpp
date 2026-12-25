@@ -21,6 +21,7 @@
 #include "view/SmoothScroller.h"
 
 #include <QApplication>
+#include <QBuffer>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
@@ -43,12 +44,81 @@
 #include <QWheelEvent>
 #include <QtTest>
 
+#include <csignal>
+#include <functional>
+#include <sys/resource.h>
+
+namespace {
+
+QByteArray readFile(const QString& path)
+{
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+}
+
+// Keeps the inode, like `cp new.pdf old.pdf` or a LaTeX engine.
+void rewriteInPlace(const QString& path, const QByteArray& bytes)
+{
+    QFile f(path);
+    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) f.write(bytes);
+}
+
+// MuPDF repairs a broken cross-reference table when it opens a file, so a
+// damaged save can still show every page and annotation.
+bool isDamaged(const QString& path)
+{
+    fz_context* ctx = MuContext::get();
+    pdf_document* volatile pdf = nullptr;
+    volatile bool damaged = true;
+    fz_try(ctx)
+    {
+        pdf = pdf_open_document(ctx, QFile::encodeName(path).constData());
+        for (int i = 0; i < pdf_count_pages(ctx, pdf); ++i) fz_drop_page(ctx, fz_load_page(ctx, &pdf->super, i));
+        damaged = pdf_was_repaired(ctx, pdf) || pdf_count_pages(ctx, pdf) == 0;
+    }
+    fz_always(ctx) { pdf_drop_document(ctx, pdf); }
+    fz_catch(ctx) { fz_report_error(ctx); }
+    return damaged;
+}
+
+int countPixels(const QImage& img, const std::function<bool(QColor)>& matches)
+{
+    int n = 0;
+    for (int y = 0; y < img.height(); ++y)
+        for (int x = 0; x < img.width(); ++x) n += matches(img.pixelColor(x, y));
+    return n;
+}
+
+// Makes writes past `bytes` in any file fail, like a full disk.
+class FileSizeLimit {
+public:
+    explicit FileSizeLimit(qint64 bytes)
+    {
+        m_oldHandler = std::signal(SIGXFSZ, SIG_IGN);   // fail with EFBIG instead of killing the process
+        getrlimit(RLIMIT_FSIZE, &m_old);
+        const rlimit limit{rlim_t(bytes), m_old.rlim_max};
+        setrlimit(RLIMIT_FSIZE, &limit);
+    }
+    ~FileSizeLimit()
+    {
+        setrlimit(RLIMIT_FSIZE, &m_old);
+        std::signal(SIGXFSZ, m_oldHandler);
+    }
+
+private:
+    rlimit m_old;
+    void (*m_oldHandler)(int);
+};
+
+} // namespace
+
 class WaddleTests : public QObject {
     Q_OBJECT
 
 private slots:
     void initTestCase();
     void openAndMeasure();
+    void openOtherFormats();
     void render();
     void textSelectionAndSearch();
     void searchController();
@@ -65,6 +135,8 @@ private slots:
     void saveKeepsSymlink();
     void saveRefusesReadOnlyFile();
     void saveAsOverExistingFile();
+    void fileRewrittenInPlace();
+    void failedSaveForcesFullRewrite();
     void fallbackCacheIsBounded();
     void fileWatchSurvivesSlowRebuild();
     void saveCommitsOpenTextBox();
@@ -173,6 +245,72 @@ void WaddleTests::openAndMeasure()
     QVERIFY(qAbs(a4.width() - 595) < 2 && qAbs(a4.height() - 842) < 2);
     const QRectF letter = doc->pageBounds(1);
     QVERIFY(qAbs(letter.width() - 612) < 2 && qAbs(letter.height() - 792) < 2);
+}
+
+void WaddleTests::openOtherFormats()
+{
+    QImage red(200, 200, QImage::Format_RGB32);
+    red.fill(Qt::red);
+    QByteArray png;
+    QBuffer buffer(&png);
+    QVERIFY(buffer.open(QIODevice::WriteOnly) && red.save(&buffer, "PNG"));
+    const QByteArray page = "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head>"
+                            "<body><p><img src=\"red.png\"/></p></body></html>";
+    const QByteArray svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"300\" height=\"300\">"
+                           "<rect width=\"200\" height=\"200\" fill=\"#ff0000\"/></svg>";
+    const QByteArray fb2 = "<?xml version=\"1.0\"?><FictionBook xmlns=\"http://www.gribuser.ru/xml/fictionbook/2.0\" "
+                           "xmlns:l=\"http://www.w3.org/1999/xlink\"><body><section><p><image l:href=\"#red\"/></p>"
+                           "</section></body><binary id=\"red\" content-type=\"image/png\">" + png.toBase64() +
+                           "</binary></FictionBook>";
+
+    using Entries = QVector<QPair<const char*, QByteArray>>;
+    const auto writeZip = [&](const QString& name, const Entries& entries) {
+        fz_context* ctx = MuContext::get();
+        fz_zip_writer* zip = fz_new_zip_writer(ctx, QFile::encodeName(m_dir.filePath(name)).constData());
+        for (const auto& [entry, data] : entries) {
+            fz_buffer* b = fz_new_buffer_from_copied_data(
+                ctx, reinterpret_cast<const unsigned char*>(data.constData()), size_t(data.size()));
+            fz_write_zip_entry(ctx, zip, entry, b, 0);
+            fz_drop_buffer(ctx, b);
+        }
+        fz_close_zip_writer(ctx, zip);
+        fz_drop_zip_writer(ctx, zip);
+    };
+    writeZip(QStringLiteral("format.cbz"), {{"1.png", png}});
+    writeZip(QStringLiteral("format.epub"), {
+        {"mimetype", "application/epub+zip"},
+        {"META-INF/container.xml", "<container version=\"1.0\" xmlns=\"urn:oasis:names:tc:opendocument:xmlns:container\">"
+                                   "<rootfiles><rootfile full-path=\"book.opf\" "
+                                   "media-type=\"application/oebps-package+xml\"/></rootfiles></container>"},
+        {"book.opf", "<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\"><manifest>"
+                     "<item id=\"a\" href=\"a.xhtml\" media-type=\"application/xhtml+xml\"/></manifest>"
+                     "<spine><itemref idref=\"a\"/></spine></package>"},
+        {"a.xhtml", page},
+        {"red.png", png}});
+    writeZip(QStringLiteral("format.xps"), {
+        {"_rels/.rels", "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+                        "<Relationship Id=\"r\" Type=\"http://schemas.microsoft.com/xps/2005/06/fixedrepresentation\" "
+                        "Target=\"/seq.fdseq\"/></Relationships>"},
+        {"seq.fdseq", "<FixedDocumentSequence xmlns=\"http://schemas.microsoft.com/xps/2005/06\">"
+                      "<DocumentReference Source=\"/doc.fdoc\"/></FixedDocumentSequence>"},
+        {"doc.fdoc", "<FixedDocument xmlns=\"http://schemas.microsoft.com/xps/2005/06\">"
+                     "<PageContent Source=\"/1.fpage\" Width=\"300\" Height=\"300\"/></FixedDocument>"},
+        {"1.fpage", "<FixedPage xmlns=\"http://schemas.microsoft.com/xps/2005/06\" Width=\"300\" Height=\"300\">"
+                    "<Path Fill=\"#FFFF0000\" Data=\"M 0,0 L 200,0 200,200 0,200 Z\"/></FixedPage>"}});
+    // The image is a file of its own here.
+    rewriteInPlace(m_dir.filePath(QStringLiteral("format.html")), page);
+    rewriteInPlace(m_dir.filePath(QStringLiteral("red.png")), png);
+    rewriteInPlace(m_dir.filePath(QStringLiteral("format.svg")), svg);
+    rewriteInPlace(m_dir.filePath(QStringLiteral("format.fb2")), fb2);
+
+    for (const char* name : {"red.png", "format.cbz", "format.epub", "format.xps", "format.html", "format.svg", "format.fb2"}) {
+        auto doc = Document::open(m_dir.filePath(QString::fromLatin1(name)));
+        doc->finishOpen();
+        QVERIFY2(!doc->isPdf() && doc->pageCount() == 1, name);
+        const QImage img = RenderQueue::render(doc.get(), 0, doc->pageBounds(0), 1.0, 0, false, {});
+        const int pixels = countPixels(img, [](QColor c) { return c.red() > 200 && c.green() < 50 && c.blue() < 50; });
+        QVERIFY2(pixels > 10000, name);
+    }
 }
 
 void WaddleTests::render()
@@ -600,6 +738,78 @@ void WaddleTests::saveAsOverExistingFile()
     again->finishOpen();
     QCOMPARE(again->pageCount(), 2);
     QCOMPARE(again->annotations(0).size(), 1);
+}
+
+void WaddleTests::fileRewrittenInPlace()
+{
+    const QString path = makePdf(QStringLiteral("inplace.pdf"), 2);
+    const QByteArray newer = readFile(writeRawPdf(QStringLiteral("inplace-newer.pdf"), {
+        QStringLiteral("<< /Type /Catalog /Pages 2 0 R >>"), QStringLiteral("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+        QStringLiteral("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>")}));
+    for (bool usedUndo : {false, true}) {   // an incremental save and a full rewrite
+        makePdf(QStringLiteral("inplace.pdf"), 2);
+        auto untouched = Document::open(path);
+        untouched->finishOpen();
+        const QImage page = RenderQueue::render(untouched.get(), 1, untouched->pageBounds(1), 1.0, 0, false, {});
+
+        auto doc = Document::open(path);
+        doc->finishOpen();
+        QVERIFY(doc->addNote(0, QPointF(50, 50), QStringLiteral("keep me"), Qt::yellow));
+        if (usedUndo) {
+            doc->undo();
+            doc->redo();
+        }
+        rewriteInPlace(path, newer);
+        // Page 2 is read for the first time here, after the file changed.
+        QCOMPARE(RenderQueue::render(doc.get(), 1, doc->pageBounds(1), 1.0, 0, false, {}), page);
+        doc->save();
+        QVERIFY(!isDamaged(path));
+        auto again = Document::open(path);
+        again->finishOpen();
+        QCOMPARE(again->pageCount(), 2);
+        QCOMPARE(again->annotations(0).size(), 1);
+        QCOMPARE(RenderQueue::render(again.get(), 1, again->pageBounds(1), 1.0, 0, false, {}), page);
+    }
+}
+
+void WaddleTests::failedSaveForcesFullRewrite()
+{
+    // The changes fail to be written only when the file is closed, or on the way.
+    for (int length : {10, 50000}) {
+        const QString path = makePdf(QStringLiteral("diskfull.pdf"), 2);
+        const QByteArray original = readFile(path);
+        auto doc = Document::open(path);
+        doc->finishOpen();
+        QVERIFY(doc->addNote(0, QPointF(50, 50), QString(length, QLatin1Char('x')), Qt::yellow));
+        {
+            FileSizeLimit full(original.size() + 10);   // room for a copy, not for the changes
+            QVERIFY_THROWS_EXCEPTION(std::exception, doc->save());
+        }
+        QVERIFY(doc->isModified());
+        QCOMPARE(readFile(path), original);
+        QVERIFY(!QFile::exists(path + QStringLiteral(".waddle-tmp")));
+        QVERIFY(doc->addNote(0, QPointF(90, 50), QStringLiteral("after the failure"), Qt::yellow));
+        doc->save();
+        QVERIFY(!doc->isModified());
+        QVERIFY(!isDamaged(path));
+
+        // The document survives a failed Save As as well.
+        QVERIFY(doc->addNote(1, QPointF(50, 50), QStringLiteral("second page"), Qt::yellow));
+        const QString other = m_dir.filePath(QStringLiteral("diskfull-copy.pdf"));
+        {
+            FileSizeLimit full(1000);
+            QVERIFY_THROWS_EXCEPTION(std::exception, doc->saveAs(other));
+        }
+        QCOMPARE(doc->path(), path);
+        QVERIFY(!QFile::exists(other) && !QFile::exists(other + QStringLiteral(".waddle-tmp")));
+        doc->save();
+        QVERIFY(!isDamaged(path));
+        auto again = Document::open(path);
+        again->finishOpen();
+        QCOMPARE(again->annotations(0).size(), 2);
+        QCOMPARE(again->annotations(0)[0].contents.size(), length);
+        QCOMPARE(again->annotations(1).size(), 1);
+    }
 }
 
 void WaddleTests::fallbackCacheIsBounded()

@@ -2,6 +2,7 @@
 
 #include "MuContext.h"
 #include "MuError.h"
+#include "ReplacementFile.h"
 
 #include <QCoreApplication>
 #include <QFile>
@@ -14,8 +15,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <climits>
 #include <cmath>
-#include <cstdio>
 #include <vector>
 
 namespace {
@@ -191,25 +192,30 @@ bool annotHit(fz_context* ctx, pdf_annot* a, fz_point pt, float tol)
     return fz_is_point_inside_rect(pt, r);
 }
 
-// The file to replace when saving to `path`. A symlink stays a symlink: its
-// target gets the new contents, not the link.
-QString writeTarget(const QString& path)
+// `path` only tells MuPDF the type and where an HTML page's images are.
+fz_document* openFromMemory(fz_context* ctx, const char* path, fz_buffer* file)
 {
-    const QString canonical = QFileInfo(path).canonicalFilePath();
-    return canonical.isEmpty() ? path : canonical;
-}
-
-// Saving renames over the file, which only needs a writable folder, so a
-// read-only file has to be refused here.
-void requireWritable(const QString& path)
-{
-    const QFileInfo info(path);
-    if (info.exists() && !info.isWritable()) throw MuError("The file is read-only");
-}
-
-void copyPermissions(const QString& from, const QString& to)
-{
-    if (QFile::exists(from)) QFile::setPermissions(to, QFile::permissions(from));
+    fz_stream* volatile stream = nullptr;
+    fz_archive* volatile folder = nullptr;
+    fz_document* volatile doc = nullptr;
+    fz_try(ctx)
+    {
+        stream = fz_open_buffer(ctx, file);
+        const fz_document_handler* handler = fz_recognize_document_stream_content(ctx, stream, path);
+        if (handler && handler->wants_dir) {
+            char name[PATH_MAX];
+            fz_dirname(name, path, sizeof name);
+            folder = fz_open_directory(ctx, name);
+        }
+        doc = fz_open_document_with_stream_and_dir(ctx, path, stream, folder);
+    }
+    fz_always(ctx)
+    {
+        fz_drop_archive(ctx, folder);
+        fz_drop_stream(ctx, stream);
+    }
+    fz_catch(ctx) { throw MuError(fz_caught_message(ctx)); }
+    return doc;
 }
 
 } // namespace
@@ -236,23 +242,29 @@ std::shared_ptr<Document> Document::open(const QString& path)
 
 void Document::openLocked(fz_context* ctx)
 {
-    const QByteArray p = QFile::encodeName(m_path);
-    fz_document* volatile doc = nullptr;
-    MU_TRY(ctx, doc = fz_open_document(ctx, p.constData()));
-    m_doc = doc;
+    // MuPDF reads pages when they're needed, so give it a copy that another
+    // program can't change underneath it. The identity is taken before reading:
+    // a file that changes meanwhile then counts as changed.
+    QFile f(m_path);
+    if (!f.open(QIODevice::ReadOnly) || fstat(f.handle(), &m_fileId) != 0)
+        throw MuError(f.errorString().toStdString());
+    MU_TRY(ctx, m_file = fz_new_buffer(ctx, size_t(m_fileId.st_size)));
+    const qint64 n = f.read(reinterpret_cast<char*>(m_file->data), m_fileId.st_size);
+    if (n < 0) throw MuError(f.errorString().toStdString());
+    m_file->len = size_t(n);
+    m_doc = openFromMemory(ctx, QFile::encodeName(m_path).constData(), m_file);
     if (m_ready) {
         // Reopening (after a full save or a reload): unlock again with the
         // password the user gave the first time.
         volatile int ok = 1;
         MU_TRY(ctx, if (fz_needs_password(ctx, m_doc)) ok = fz_authenticate_password(ctx, m_doc, m_password.constData()));
         if (!ok) {
-            fz_drop_document(ctx, m_doc);
-            m_doc = nullptr;
+            closeLocked(ctx);
             throw MuError("The password for this document is no longer valid");
         }
     }
     m_pdf = pdf_specifics(ctx, m_doc);   // nullptr for EPUB, XPS, CBZ, images…
-    m_usedUndo = false;
+    m_needsFullSave = false;
     if (m_pdf && m_ready) MU_TRY(ctx, pdf_enable_journal(ctx, m_pdf));
 }
 
@@ -260,8 +272,10 @@ void Document::closeLocked(fz_context* ctx)
 {
     dropCachesLocked(ctx);
     if (m_doc) fz_drop_document(ctx, m_doc);
+    fz_drop_buffer(ctx, m_file);
     m_doc = nullptr;
     m_pdf = nullptr;
+    m_file = nullptr;
 }
 
 void Document::dropCachesLocked(fz_context* ctx)
@@ -721,7 +735,7 @@ void Document::undo()
     fz_context* ctx = MuContext::get();
     {
         std::lock_guard lk(m_mutex);
-        m_usedUndo = true;
+        m_needsFullSave = true;
         fz_try(ctx) { pdf_undo(ctx, m_pdf); }
         fz_catch(ctx) { qWarning("Undo failed: %s", fz_caught_message(ctx)); }
         dropCachesLocked(ctx);   // we don't know which page changed
@@ -738,7 +752,7 @@ void Document::redo()
     fz_context* ctx = MuContext::get();
     {
         std::lock_guard lk(m_mutex);
-        m_usedUndo = true;
+        m_needsFullSave = true;
         fz_try(ctx) { pdf_redo(ctx, m_pdf); }
         fz_catch(ctx) { qWarning("Redo failed: %s", fz_caught_message(ctx)); }
         dropCachesLocked(ctx);
@@ -1059,11 +1073,37 @@ bool Document::saveBreaksSignatures()
     if (!hasSignatures()) return false;
     fz_context* ctx = MuContext::get();
     std::lock_guard lk(m_mutex);
-    if (m_usedUndo) return true;
+    if (m_needsFullSave) return true;
     volatile int incremental = 0;
     fz_try(ctx) { incremental = pdf_can_be_saved_incrementally(ctx, m_pdf); }
     fz_catch(ctx) { incremental = 0; }
     return !incremental;
+}
+
+// Writes the document over `path` and reopens it from there.
+void Document::writeLocked(fz_context* ctx, const QString& path, bool incremental)
+{
+    ReplacementFile out(path);
+    const QByteArray temp = QFile::encodeName(out.path());
+    pdf_write_options o = pdf_default_write_options;
+    if (incremental) {
+        // MuPDF writes the bytes it was opened from, then appends the changes.
+        // Fast, and keeps signatures valid.
+        o.do_incremental = 1;
+    } else {
+        o.do_garbage = 1;
+        o.do_compress = 1;
+    }
+    // Saving changes MuPDF's own state, so a second incremental save from the
+    // same open document writes a broken file. Hence the reopening below, and
+    // a full rewrite next time if this save fails.
+    m_needsFullSave = true;
+    MU_TRY(ctx, pdf_save_document(ctx, m_pdf, temp.constData(), &o));
+    // Before closing: if this fails, the open document still holds the edits.
+    out.commit();
+    closeLocked(ctx);
+    m_path = path;
+    openLocked(ctx);
 }
 
 void Document::save()
@@ -1072,87 +1112,30 @@ void Document::save()
     fz_context* ctx = MuContext::get();
     {
         std::lock_guard lk(m_mutex);
-        const QString target = writeTarget(m_path);
-        requireWritable(target);
-        const QByteArray target8 = QFile::encodeName(target);
-        const QString tmp = target + QStringLiteral(".waddle-tmp");
-        const QByteArray tmp8 = QFile::encodeName(tmp);
         volatile int incremental = 0;
         MU_TRY(ctx, incremental = pdf_can_be_saved_incrementally(ctx, m_pdf));
         // MuPDF 1.26 can drop redone changes from an incremental save, so
-        // after any undo/redo we rewrite the whole file instead.
-        if (m_usedUndo) incremental = 0;
-        pdf_write_options o = pdf_default_write_options;
-        // Never write over the file MuPDF is reading from. Write a temp file
-        // next to it, atomically rename it over the original, then reopen.
-        // (MuPDF's in-memory state doesn't follow its own appends, so a second
-        // incremental save into the same open file would corrupt it.)
-        QFile::remove(tmp);
-        if (incremental) {
-            // Incremental: append the changes to a copy. Fast, keeps signatures valid.
-            if (!QFile::copy(target, tmp)) throw MuError("Cannot write next to the original file");
-            o.do_incremental = 1;
-        } else {
-            o.do_garbage = 1;
-            o.do_compress = 1;
-        }
-        fz_try(ctx) { pdf_save_document(ctx, m_pdf, tmp8.constData(), &o); }
-        fz_catch(ctx)
-        {
-            QFile::remove(tmp);
-            throw MuError(fz_caught_message(ctx));
-        }
-        copyPermissions(target, tmp);
-        // Rename before closing: the open document keeps reading the old file
-        // through its handle, and it still holds the edits if the rename fails.
-        if (std::rename(tmp8.constData(), target8.constData()) != 0) {
-            QFile::remove(tmp);
-            m_usedUndo = true;   // MuPDF has seen this save, so the next one must be a full rewrite
-            throw MuError("Cannot replace the original file");
-        }
-        closeLocked(ctx);
-        openLocked(ctx);
+        // after any undo/redo the whole file is rewritten instead.
+        writeLocked(ctx, m_path, incremental && !m_needsFullSave);
     }
-    // The page versions stay: the pages look the same as before the save, so
-    // the images already rendered are still right.
-    setModified(false);
-    emit pageChanged(-1);
-    emit undoStateChanged();
+    afterSave();
 }
 
 void Document::saveAs(const QString& newPath)
 {
     const QString abs = QFileInfo(newPath).absoluteFilePath();
-    const QString target = writeTarget(abs);
-    if (target == writeTarget(m_path)) return save();
+    if (ReplacementFile::resolve(abs) == ReplacementFile::resolve(m_path)) return save();
     if (!m_pdf) throw MuError("Only PDF documents can be saved");
-    requireWritable(target);
     fz_context* ctx = MuContext::get();
     {
         std::lock_guard lk(m_mutex);
-        const QByteArray target8 = QFile::encodeName(target);
-        const QString tmp = target + QStringLiteral(".waddle-tmp");
-        const QByteArray tmp8 = QFile::encodeName(tmp);
-        pdf_write_options o = pdf_default_write_options;
-        o.do_garbage = 1;
-        o.do_compress = 1;
-        QFile::remove(tmp);
-        // A temp file here too: a failed save must not damage a file being replaced.
-        fz_try(ctx) { pdf_save_document(ctx, m_pdf, tmp8.constData(), &o); }
-        fz_catch(ctx)
-        {
-            QFile::remove(tmp);
-            throw MuError(fz_caught_message(ctx));
-        }
-        copyPermissions(target, tmp);
-        if (std::rename(tmp8.constData(), target8.constData()) != 0) {
-            QFile::remove(tmp);
-            throw MuError("Cannot write the new file");
-        }
-        closeLocked(ctx);
-        m_path = abs;
-        openLocked(ctx);
+        writeLocked(ctx, abs, false);
     }
+    afterSave();
+}
+
+void Document::afterSave()
+{
     // The page versions stay: the pages look the same as before the save, so
     // the images already rendered are still right.
     setModified(false);

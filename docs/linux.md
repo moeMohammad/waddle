@@ -100,6 +100,7 @@ src/
     MuError.h             MuError exception + MU_TRY macro
     Document.*            THE MuPDF wrapper: open/auth, page bounds, display-list/stext/link caches,
                           selection, search, outline, links, annotations, undo/redo, save/saveAs/reload
+    ReplacementFile.*     temp file next to the target, renamed over it once complete
   render/
     RenderQueue.*         QThreadPool render jobs, priorities, generation-based cancellation, render() helper
     PageCache.*           global LRU (300 MB) of QImages + per-page "fallback" (last image at any scale, own 128 MB LRU)
@@ -157,15 +158,19 @@ To add a source file, list it in `add_library(waddle_core …)` in `CMakeLists.t
 `DocumentView::pageTransform(page)` maps PDF page space (points, *including the CropBox origin*) to viewport pixels. It accounts for zoom, rotation, centering, scrolling and DPR snapping. Use `pageToView`, `viewToPageOn`, `viewToPage` and `pageRectToView`. Never hand-roll this math, because the tests check the round trips.
 
 ### Saving (non-obvious, don't "simplify")
-`Document::save()` always writes `<file>.waddle-tmp`, renames it over the original, and **reopens** the document. Two MuPDF 1.26 bugs, both reproduced and covered by `annotateSaveReopen`, force this:
-1. A second incremental save into the same open file corrupts the xref.
-2. Incremental saves after undo/redo drop the redone objects. So `m_usedUndo` forces a full rewrite after any undo/redo.
+MuPDF reads pages when they're needed, so `Document` reads the whole file into memory and opens that copy (`m_file`, freed with the document). Another program can then rewrite the file in place without breaking the open document, and an incremental save starts from the bytes that were opened, not from whatever is on disk now. The cost is one file's size of memory per tab.
+
+`Document::save()` always writes `<file>.waddle-tmp`, renames it over the original, and **reopens** the document. Two MuPDF 1.26 bugs, both reproduced, force this:
+1. A second incremental save from the same open document corrupts the xref, even if the first one failed (`annotateSaveReopen`, `failedSaveForcesFullRewrite`).
+2. Incremental saves after undo/redo drop the redone objects.
+
+So `m_needsFullSave` forces a full rewrite after any undo, redo or failed save.
 
 Side effect: undo history resets after every save. `saveAs` does a full save, then reopens from the new path. Passwords are remembered so reopening can re-authenticate.
 
 `save()` warns first when it would invalidate signatures, which only a full rewrite does.
 
-Rename **before** closing the document: if the rename fails, the open document is the only copy of the user's edits. Both saves also write through symlinks (`writeTarget`) and go through a temp file, and `save()` refuses read-only files, because a rename over them would succeed.
+Rename **before** closing the document: if the rename fails, the open document is the only copy of the user's edits. `ReplacementFile` does the temp file and the rename. It writes through symlinks, keeps the old file's permissions, and refuses read-only files, because a rename over them would succeed.
 
 ### Updates
 Behaviour shared with the other apps is in [shared-spec.md](shared-spec.md#updates). On Linux:
@@ -197,7 +202,7 @@ Behaviour shared with the other apps is in [shared-spec.md](shared-spec.md#updat
 ## Testing
 
 - CI (`.github/workflows/ci.yml`) builds and runs `ctest` on Ubuntu 24.04 with Qt 6.8 on every push that affects it. It keeps compiled objects in a ccache between runs. It's a second check for portability, not a replacement for the local definition of done.
-- `build/waddle_tests` (via `ctest`, offscreen) covers: open/measure, render (all rotations, tiles, dark), selection/snap/copy, search plus the controller, every annotation type, save→reopen, repeated saves with undo/redo, save-as, encrypted PDFs, broken files, coordinate round-trips, wheel phases and reversals, pixel alignment after scrolling, printing to PDF, print preview, and a MainWindow smoke test.
+- `build/waddle_tests` (via `ctest`, offscreen) covers: open/measure, the other formats, render (all rotations, tiles, dark), selection/snap/copy, search plus the controller, every annotation type, save→reopen, repeated saves with undo/redo, save-as, failed saves, files changed by another program, encrypted PDFs, broken files, coordinate round-trips, wheel phases and reversals, pixel alignment after scrolling, printing to PDF, print preview, and a MainWindow smoke test.
 - **Add a test** when you change `Document`, rendering, coordinates or saving. Generate PDFs with `QPdfWriter` (see `makePdf`). Never write to the user's documents. System PDFs under `/usr/share/doc` are fine to *read*.
 - The update tests use `file://` URLs for the feed and downloads, and never touch the network. `updateInstallAndRestart` runs Help → Check for Updates… through Install and Restart with a fake `$APPIMAGE`. It quits every window, so it stays the last test.
 - To try the update prompt by hand, point `WADDLE_UPDATE_FEED` at a local JSON file shaped like GitHub's release API (see `updateInstallAndRestart`). Run the AppImage with an isolated `XDG_CONFIG_HOME`.
