@@ -63,11 +63,11 @@ Root: HKA; Subkey: "Software\Classes\Applications\Waddle.exe\SupportedTypes"; Va
 Root: HKA; Subkey: "Software\Classes\Applications\Waddle.exe\SupportedTypes"; ValueType: string; ValueName: ".cbz"; ValueData: ""
 Root: HKA; Subkey: "Software\Classes\Applications\Waddle.exe\SupportedTypes"; ValueType: string; ValueName: ".fb2"; ValueData: ""
 ; "Open with" only: a type's default is the value of its key, which this never sets.
-Root: HKA; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: none; ValueName: "Waddle.Document"; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Classes\.epub\OpenWithProgids"; ValueType: none; ValueName: "Waddle.Document"; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Classes\.xps\OpenWithProgids"; ValueType: none; ValueName: "Waddle.Document"; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Classes\.cbz\OpenWithProgids"; ValueType: none; ValueName: "Waddle.Document"; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Classes\.fb2\OpenWithProgids"; ValueType: none; ValueName: "Waddle.Document"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; ValueName: "Waddle.Document"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.epub\OpenWithProgids"; ValueType: string; ValueName: "Waddle.Document"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.xps\OpenWithProgids"; ValueType: string; ValueName: "Waddle.Document"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.cbz\OpenWithProgids"; ValueType: string; ValueName: "Waddle.Document"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.fb2\OpenWithProgids"; ValueType: string; ValueName: "Waddle.Document"; ValueData: ""; Flags: uninsdeletevalue
 
 [Run]
 ; Keep skipifsilent: after a silent install the updater's helper relaunches Waddle itself,
