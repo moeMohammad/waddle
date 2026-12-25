@@ -422,14 +422,4 @@ final class WaddlePDFView: PDFView {
         textBoxEditor?.commit()
         noteEditor.commit()
     }
-
-    // PDFView implements printDocument: and print:, which would otherwise swallow responder-chain
-    // print actions before they reach WaddleDocument.
-    @objc func printDocument(_ sender: Any?) {
-        (window?.windowController?.document as? NSDocument)?.printDocument(sender)
-    }
-
-    override func printView(_ sender: Any?) {
-        (window?.windowController?.document as? NSDocument)?.printDocument(sender)
-    }
 }
