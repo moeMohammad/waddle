@@ -93,13 +93,13 @@ public sealed partial class DocumentTab : UserControl, IDisposable
 
     public void FindNext()
     {
-        if (Find.Visibility == Visibility.Visible) View.Search.Next();
+        if (Find.Visibility == Visibility.Visible) Find.Next();
         else ShowSearch();
     }
 
     public void FindPrevious()
     {
-        if (Find.Visibility == Visibility.Visible) View.Search.Previous();
+        if (Find.Visibility == Visibility.Visible) Find.Previous();
         else ShowSearch();
     }
 

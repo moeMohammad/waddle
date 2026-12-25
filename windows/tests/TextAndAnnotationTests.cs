@@ -71,6 +71,17 @@ public class TextTests : IDisposable
         Assert.Equal(2, document.Search(0, "apple", new SearchOptions(WholeWord: true)).Count);
     }
 
+    [Theory]
+    [InlineData("apple ", 1)]
+    [InlineData(" pie", 1)]
+    [InlineData(" pi", 0)]
+    [InlineData("ple ", 0)]
+    public void WholeWordAllowsSpacesAroundTheWord(string needle, int matches)
+    {
+        using var document = Open(["apple pie"]);
+        Assert.Equal(matches, document.Search(0, needle, new SearchOptions(WholeWord: true)).Count);
+    }
+
     [Fact]
     public void ExactSearchMatchesAcrossALineBreak()
     {
@@ -1323,6 +1334,22 @@ public class DocumentSearchTests : IDisposable
     }
 
     [Fact]
+    public void PreviousStartsAtTheLastMatchWhenNoneIsCurrentYet()
+    {
+        using var document = Open(["apple apple apple"], ["apple"]);
+        var posted = new System.Collections.Concurrent.BlockingCollection<Action>();
+        using var search = new DocumentSearch(document, () => 2, posted.Add);
+        search.Start("apple", 1, default);
+        Assert.True(posted.TryTake(out var firstPage, s_timeout));
+        firstPage();
+        Assert.Equal(-1, search.CurrentIndex);
+
+        search.Previous();
+
+        Assert.Equal(2, search.CurrentIndex);
+    }
+
+    [Fact]
     public async Task ANewSearchReplacesTheOld()
     {
         using var document = Open(["apple apple pear"]);
@@ -1345,9 +1372,11 @@ public class DocumentSearchTests : IDisposable
         lock (_ui) search.Start("apple", 0, default);
         await Finish(search);
         Assert.Single(search.Matches);
+        Assert.Equal("apple", search.Needle);
 
         lock (_ui) search.Start("   ", 0, default);
         Assert.Empty(search.Matches);
+        Assert.Equal("", search.Needle);
         Assert.False(search.Running);
     }
 }

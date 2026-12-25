@@ -30,11 +30,12 @@ public static class TextSearch
         var haystack = text.ToString();
         var comparison = options.MatchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
         bool InWord(int i) => i >= 0 && i < haystack.Length && char.IsLetterOrDigit(haystack[i]);
+        bool SplitsWord(int i) => InWord(i - 1) && InWord(i);
 
         for (var position = haystack.IndexOf(needle, comparison); position >= 0;
              position = haystack.IndexOf(needle, position + 1, comparison)) {
             var end = position + needle.Length;
-            if (options.WholeWord && (InWord(position - 1) || InWord(end))) continue;
+            if (options.WholeWord && (SplitsWord(position) || SplitsWord(end))) continue;
             var quads = QuadsFor(units, position, end);
             if (quads.Length > 0) matches.Add(quads);
         }
