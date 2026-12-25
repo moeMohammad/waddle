@@ -48,16 +48,16 @@ public sealed partial class SearchBar : UserControl
         Closed?.Invoke();
     }
 
-    /// <summary>The document was reloaded, so the matches are for pages that may have changed or gone.</summary>
+    /// <summary>The document was reloaded, so the matches are for pages that may have changed or gone. The view stays where it is.</summary>
     public void Repeat()
     {
-        if (Visibility == Visibility.Visible) StartSearch();
+        if (Visibility == Visibility.Visible) StartSearch(showFirst: false);
     }
 
-    private void StartSearch()
+    private void StartSearch(bool showFirst = true)
     {
         var options = new SearchOptions(MatchCase.IsChecked == true, WholeWord.IsChecked == true);
-        _view.Search.Start(Input.Text, _view.CurrentPage, options);
+        _view.Search.Start(Input.Text, _view.CurrentPage, options, showFirst);
     }
 
     private void UpdateCount()

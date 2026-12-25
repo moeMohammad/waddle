@@ -1284,6 +1284,27 @@ public class DocumentSearchTests : IDisposable
         Assert.Equal(0, search.Current?.Page);
     }
 
+    [Theory]
+    [InlineData(0)]   // a match follows
+    [InlineData(2)]   // it wraps around
+    public async Task ARepeatedSearchLeavesTheViewWhereItIs(int fromPage)
+    {
+        using var document = Open(["none"], ["apple"], ["none"]);
+        using var search = new DocumentSearch(document, () => 3, Post);
+        var shown = 0;
+        search.CurrentChanged += () => ++shown;
+
+        lock (_ui) search.Start("apple", fromPage, default, showFirst: false);
+        await Finish(search);
+
+        lock (_ui) {
+            Assert.Equal(1, search.Current?.Page);
+            Assert.Equal(0, shown);
+            search.Next();
+            Assert.Equal(1, shown);
+        }
+    }
+
     [Fact]
     public async Task NextAndPreviousWrap()
     {

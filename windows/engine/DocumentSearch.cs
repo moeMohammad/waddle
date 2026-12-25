@@ -13,6 +13,7 @@ public sealed class DocumentSearch(PdfDocument document, Func<int> pageCount, Ac
     private readonly Dictionary<int, List<int>> _byPage = [];
     private CancellationTokenSource? _cancel;
     private int _fromPage;
+    private bool _showFirst;
 
     /// <summary>The matches or the running state changed.</summary>
     public event Action? ResultsChanged;
@@ -27,12 +28,14 @@ public sealed class DocumentSearch(PdfDocument document, Func<int> pageCount, Ac
 
     public IEnumerable<int> MatchesOnPage(int page) => _byPage.TryGetValue(page, out var list) ? list : [];
 
-    public void Start(string needle, int fromPage, SearchOptions options)
+    /// <param name="showFirst">False picks the first match without raising <see cref="CurrentChanged"/>, so the view stays put.</param>
+    public void Start(string needle, int fromPage, SearchOptions options, bool showFirst = true)
     {
         Clear();
         if (string.IsNullOrWhiteSpace(needle)) return;
 
         _fromPage = fromPage;
+        _showFirst = showFirst;
         Running = true;
         var cancel = new CancellationTokenSource();
         _cancel = cancel;
@@ -72,7 +75,7 @@ public sealed class DocumentSearch(PdfDocument document, Func<int> pageCount, Ac
         _byPage[page] = indexes;
         ResultsChanged?.Invoke();
         // Jump to the first match at or after the page the user was on.
-        if (CurrentIndex < 0 && page >= _fromPage) SetCurrent(indexes[0]);
+        if (CurrentIndex < 0 && page >= _fromPage) SetCurrent(indexes[0], _showFirst);
     }
 
     private void Finished(CancellationToken token)
@@ -80,15 +83,15 @@ public sealed class DocumentSearch(PdfDocument document, Func<int> pageCount, Ac
         if (token.IsCancellationRequested) return;
         Running = false;
         _cancel = null;
-        if (CurrentIndex < 0 && _matches.Count > 0) SetCurrent(0);   // wrap around
+        if (CurrentIndex < 0 && _matches.Count > 0) SetCurrent(0, _showFirst);   // wrap around
         ResultsChanged?.Invoke();
     }
 
-    private void SetCurrent(int index)
+    private void SetCurrent(int index, bool show = true)
     {
         CurrentIndex = index;
         ResultsChanged?.Invoke();
-        CurrentChanged?.Invoke();
+        if (show) CurrentChanged?.Invoke();
     }
 
     public void Next()
