@@ -8,8 +8,8 @@ options:
 settings:
   base:
     # packaging/set-version.sh sets both versions for a release (see docs/releasing.md).
-    MARKETING_VERSION: "0.2.1"        # user-facing version
-    CURRENT_PROJECT_VERSION: "3"      # build number
+    MARKETING_VERSION: "0.2.2"        # user-facing version
+    CURRENT_PROJECT_VERSION: "4"      # build number
     SWIFT_VERSION: "6.0"
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: "-"          # ad-hoc = "Sign to Run Locally"

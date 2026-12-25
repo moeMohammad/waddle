@@ -4,6 +4,8 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-26
+
 ### Fixed
 
 - macOS: searching for something very common, such as a single letter, no longer freezes the window.
