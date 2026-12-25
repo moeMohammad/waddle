@@ -77,11 +77,6 @@ Stamp stamp(const std::string& path)
             uint64_t(info.ftLastWriteTime.dwHighDateTime) << 32 | info.ftLastWriteTime.dwLowDateTime};
 }
 
-bool same(const std::string& a, const std::string& b)
-{
-    return CompareStringOrdinal(widen(a).c_str(), -1, widen(b).c_str(), -1, TRUE) == CSTR_EQUAL;
-}
-
 void requireWritable(const std::string& path)
 {
     const DWORD attributes = GetFileAttributesW(widen(path).c_str());

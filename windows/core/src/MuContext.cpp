@@ -19,10 +19,7 @@ constexpr size_t kStoreSize = 256u << 20;   // MuPDF's resource store: 256 MB
 
 struct ThreadContext {
     fz_context* ctx = nullptr;
-    ~ThreadContext()
-    {
-        if (ctx) fz_drop_context(ctx);
-    }
+    ~ThreadContext() { fz_drop_context(ctx); }
 };
 thread_local ThreadContext t_context;
 

@@ -21,7 +21,6 @@ struct Stamp {
 };
 Stamp stamp(const std::string& path);
 
-bool same(const std::string& a, const std::string& b);
 void requireWritable(const std::string& path);
 void copy(const std::string& from, const std::string& to);
 void remove(const std::string& path);   // never fails

@@ -222,7 +222,7 @@ void appendOutline(fz_context* ctx, fz_document* doc, fz_outline* item, std::str
     for (bool first = true; item; item = item->next, first = false) {
         if (!first) out += ',';
         out += "{\"title\":";
-        appendString(out, item->title ? item->title : "");
+        appendString(out, item->title);
         out += ",\"page\":" + std::to_string(pageNumberOf(ctx, doc, item->page));
         out += ",\"x\":";
         appendNumber(out, item->x);
@@ -245,7 +245,7 @@ fz_matrix pageMatrix(const wdl_rect& b, double scale, int rotation, fz_irect* fu
     const fz_irect box = fz_round_rect(fz_transform_rect(fz_make_rect(b.x0, b.y0, b.x1, b.y1), ctm));
     // Move the (possibly rotated) page so its pixel box starts at 0,0.
     ctm = fz_concat(ctm, fz_translate(float(-box.x0), float(-box.y0)));
-    if (full) *full = fz_make_irect(0, 0, box.x1 - box.x0, box.y1 - box.y0);
+    *full = fz_make_irect(0, 0, box.x1 - box.x0, box.y1 - box.y0);
     return ctm;
 }
 
@@ -361,7 +361,7 @@ wdl_rect Document::pageBounds(int page)
     }
     fz_always(ctx) { fz_drop_page(ctx, p); }
     fz_catch(ctx) { r = fz_empty_rect; }
-    if (fz_is_empty_rect(r) || r.x1 - r.x0 < 1 || r.y1 - r.y0 < 1)
+    if (r.x1 - r.x0 < 1 || r.y1 - r.y0 < 1)
         r = fz_make_rect(0, 0, kFallbackWidth, kFallbackHeight);
     return {r.x0, r.y0, r.x1, r.y1};
 }
@@ -650,7 +650,7 @@ std::string Document::annotationsJson(int page, bool withText)
             out += ",\"quoted\":";
             if (withText && isTextMarkup(type)) {
                 char* quoted = markupText(ctx, text, a);
-                appendString(out, quoted ? quoted : "");
+                appendString(out, quoted);
                 fz_free(ctx, quoted);
             } else {
                 out += "\"\"";
@@ -961,12 +961,11 @@ void Document::writeAndReplace(fz_context* ctx, const std::string& target, bool 
     // From here on MuPDF counts this save as done, even if it fails. Until the document is
     // reopened, another incremental save would point at changes the file doesn't have.
     m_needsFullSave = true;
-    char failure[512] = "";
     fz_try(ctx) { pdf_save_document(ctx, m_pdf, temp.c_str(), &options); }
-    fz_catch(ctx) { std::snprintf(failure, sizeof failure, "%s", fz_caught_message(ctx)); }
-    if (failure[0]) {
+    fz_catch(ctx)
+    {
         files::remove(temp);
-        throw MuError(failure);
+        throw MuError(fz_caught_message(ctx));
     }
     try {
         files::replace(temp, target);

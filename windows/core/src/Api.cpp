@@ -1,7 +1,6 @@
 // The C API: argument checks and error conversion around Document. Nothing here may let an
 // exception escape, because the caller is managed code.
 #include "Document.h"
-#include "MuContext.h"
 #include "Print.h"
 
 #include <cstdlib>
@@ -85,7 +84,7 @@ wdl_status wdl_open(const char* path, wdl_document** out)
 
 void wdl_close(wdl_document* doc)
 {
-    guarded([&] { delete doc; });
+    delete doc;
 }
 
 wdl_status wdl_needs_password(wdl_document* doc, int32_t* needs)
