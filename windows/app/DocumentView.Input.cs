@@ -173,7 +173,6 @@ public sealed partial class DocumentView
         _pressed = true;
         _dragged = false;
         _pressPosition = position;
-        CountClick(position);
 
         if (_tool == ToolMode.Hand || pan) {
             _panStart = position;
@@ -181,6 +180,7 @@ public sealed partial class DocumentView
             return;
         }
 
+        CountClick(position);
         CommitTextBox();
         var hit = PageAt(position);
         if (_tool == ToolMode.Pen) {
@@ -283,6 +283,15 @@ public sealed partial class DocumentView
     {
         PageCanvas.ReleasePointerCapture(e.Pointer);
         Release(e.GetCurrentPoint(PageCanvas).Position);
+    }
+
+    // A finger's press only starts panning, so the tool acts once it turns out to be a tap.
+    private void OnTapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (e.PointerDeviceType != PointerDeviceType.Touch || _tool == ToolMode.Pen) return;
+        var position = e.GetPosition(PageCanvas);
+        Press(position, pan: false, pressure: 0);
+        Release(position);
     }
 
     internal void Release(Point position)

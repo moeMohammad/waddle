@@ -13,6 +13,7 @@
             x:Name="PageCanvas"
             CreateResources="OnCreateResources"
             Draw="OnDraw"
+            IsDoubleTapEnabled="False"
             PointerCanceled="OnPointerReleased"
             PointerCaptureLost="OnPointerReleased"
             PointerExited="OnPointerExited"
@@ -20,7 +21,8 @@
             PointerPressed="OnPointerPressed"
             PointerReleased="OnPointerReleased"
             RightTapped="OnRightTapped"
-            SizeChanged="OnCanvasSizeChanged" />
+            SizeChanged="OnCanvasSizeChanged"
+            Tapped="OnTapped" />
         <Canvas x:Name="Overlay" />
         <primitives:ScrollBar
             x:Name="VerticalBar"
