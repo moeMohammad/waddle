@@ -12,12 +12,22 @@ function Set-RegistryDefault([string]$Path, [string]$Value) {
 }
 
 # Windows won't replace a running .exe, unlike Linux. Never kill it: it may hold unsaved work.
-$running = Get-Process -Name 'Waddle' -ErrorAction SilentlyContinue |
-    Where-Object { $_.Path -and $_.Path.StartsWith($target, [StringComparison]::OrdinalIgnoreCase) }
-if ($running) { throw 'Waddle is running. Quit it (Ctrl+Q) and run this again.' }
+function Assert-NotRunning {
+    $running = Get-Process -Name 'Waddle' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -and $_.Path.StartsWith($target, [StringComparison]::OrdinalIgnoreCase) }
+    if ($running) { throw 'Waddle is running. Quit it (Ctrl+Q) and run this again.' }
+}
 
+Assert-NotRunning
 & "$PSScriptRoot\build.ps1"
+Assert-NotRunning   # it may have been opened during the build
 
+# Left by the setup program. Without it, Waddle's entry in Settings > Apps would no longer work.
+$uninstaller = Join-Path $target 'unins000.exe'
+if (Test-Path $uninstaller) {
+    Start-Process $uninstaller '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
+    if (Test-Path $uninstaller) { throw 'Could not uninstall the copy from the setup program. Uninstall it in Settings > Apps and run this again.' }
+}
 if (Test-Path $target) { Remove-Item -Recurse -Force $target }
 New-Item -ItemType Directory -Force $target | Out-Null
 Copy-Item -Recurse (Join-Path $WindowsRoot 'build\app\*') $target
@@ -39,11 +49,12 @@ Set-RegistryDefault "$classes\$progId\shell\open\command" "`"$exe`" `"%1`""
 $application = "$classes\Applications\Waddle.exe"
 Set-RegistryDefault "$application\shell\open\command" "`"$exe`" `"%1`""
 Set-ItemProperty -Path $application -Name 'FriendlyAppName' -Value 'Waddle'
+New-Item -Path "$application\SupportedTypes" -Force | Out-Null
 foreach ($type in $fileTypes) {
     $openWith = "$classes\$type\OpenWithProgids"
-    New-Item -Path $openWith -Force | Out-Null
+    # -Force empties a key that exists, and this one holds other apps' entries too.
+    if (-not (Test-Path $openWith)) { New-Item -Path $openWith -Force | Out-Null }
     Set-ItemProperty -Path $openWith -Name $progId -Value ([byte[]]@()) -Type None
-    New-Item -Path "$application\SupportedTypes" -Force | Out-Null
     Set-ItemProperty -Path "$application\SupportedTypes" -Name $type -Value ''
 }
 
