@@ -7,7 +7,7 @@ using Windows.Foundation;
 namespace Waddle;
 
 /// <summary>
-/// Lets a test script feed pointer input to the current tab, without taking over the real mouse.
+/// Lets a test script feed pointer input to the newest window's current tab, without taking over the real mouse.
 /// It exists only in Debug builds and only runs when WADDLE_TEST_PIPE is set, so it isn't in the
 /// Release build that gets installed. Each line sent to the pipe is one command, with positions as
 /// fractions of a page:
@@ -31,15 +31,15 @@ internal static class TestDriver
     [DllImport("user32.dll")] private static extern bool GetKeyboardState(byte[] keys);
     [DllImport("user32.dll")] private static extern bool SetKeyboardState(byte[] keys);
 
-    public static void Start(MainWindow window)
+    public static void Start(App app)
     {
         var name = Environment.GetEnvironmentVariable("WADDLE_TEST_PIPE");
         if (string.IsNullOrEmpty(name)) return;
-        var thread = new Thread(() => Serve(name, window)) { IsBackground = true };
+        var thread = new Thread(() => Serve(name, app)) { IsBackground = true };
         thread.Start();
     }
 
-    private static void Serve(string name, MainWindow window)
+    private static void Serve(string name, App app)
     {
         while (true) {
             try {
@@ -49,9 +49,9 @@ internal static class TestDriver
                 var writer = new StreamWriter(pipe) { AutoFlush = true };
                 while (reader.ReadLine() is { } line) {
                     var done = new TaskCompletionSource<string>();
-                    window.DispatcherQueue.TryEnqueue(() => {
+                    app.Dispatcher.TryEnqueue(() => {
                         try {
-                            done.SetResult(Run(window, line));
+                            done.SetResult(Run(app.NewestWindow!, line));
                         } catch (Exception e) {
                             done.SetResult("error: " + e.Message);
                         }

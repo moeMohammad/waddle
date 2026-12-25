@@ -61,9 +61,6 @@ public sealed partial class MainWindow : Window
         BuildMenus();
         BuildToolbar();
         AppWindow.Closing += OnClosing;
-#if DEBUG
-        TestDriver.Start(this);
-#endif
         Closed += (_, _) => DisposeTabs();
         UpdateState();
     }

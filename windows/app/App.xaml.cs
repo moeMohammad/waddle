@@ -8,7 +8,6 @@ public partial class App : Application
 {
     private readonly string[] _files;
     private readonly List<MainWindow> _windows = [];
-    private readonly DispatcherQueue _dispatcher = DispatcherQueue.GetForCurrentThread();
 
     public App(string[] files)
     {
@@ -16,6 +15,7 @@ public partial class App : Application
         InitializeComponent();
     }
 
+    public DispatcherQueue Dispatcher { get; } = DispatcherQueue.GetForCurrentThread();
     public static new App? Current { get; private set; }
     public static AppSettings Settings { get; } = AppSettings.Load(AppSettings.DefaultPath);
 
@@ -35,6 +35,9 @@ public partial class App : Application
     {
         Current = this;
         OpenWindow(_files);
+#if DEBUG
+        TestDriver.Start(this);
+#endif
         // By then the window can show a dialog, and its own files are ahead in the queue.
         ((FrameworkElement)_windows[0].Content).Loaded += (_, _) => Program.Ready.TrySetResult(this);
         // --new-window runs are for trying builds, so they only check when asked.
@@ -91,7 +94,7 @@ public partial class App : Application
 
     /// <summary>Runs on a thread-pool thread, because the launch comes from another process.</summary>
     public void OnFilesFromAnotherLaunch(string[] files) =>
-        _dispatcher.TryEnqueue(() => {
+        Dispatcher.TryEnqueue(() => {
             if (NewestWindow is not { } window) return;   // the last one has just closed
             if (files.Length > 0 && Settings.OpenInNewWindow) OpenWindow(files);
             else window.ReceiveFiles(files);
