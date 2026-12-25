@@ -439,8 +439,7 @@ void MainWindow::createToolBar()
     m_widthBox->setDecimals(1);
     m_widthBox->setSuffix(tr(" pt"));
     connect(m_widthBox, &QDoubleSpinBox::valueChanged, this, [this](double v) {
-        auto* checked = m_toolGroup->checkedAction();
-        const ToolMode tool = checked ? ToolMode(checked->data().toInt()) : ToolMode::Select;
+        const ToolMode tool = currentTool();
         if (tool == ToolMode::FreeText) ToolOptions::instance().fontSize = v;
         else ToolOptions::instance().penWidth = v;
         Settings::saveToolOptions();
@@ -499,8 +498,7 @@ bool MainWindow::openFile(const QString& path, const Settings::FileState& state)
     if (!tab) return false;
     DocumentView* v = tab->view();
     v->setDarkMode(m_dark->isChecked());
-    auto* checked = m_toolGroup->checkedAction();
-    v->setTool(checked ? ToolMode(checked->data().toInt()) : ToolMode::Select);
+    v->setTool(currentTool());
 
     const int idx = m_tabs->addTab(tab, tab->displayName());
     updateTabTitle(tab);
@@ -580,8 +578,7 @@ void MainWindow::onCurrentTabChanged()
     if (auto* t = currentTab()) {
         updateTabTitle(t);
         m_sidebar->setChecked(t->sidebarVisible());
-        auto* checked = m_toolGroup->checkedAction();
-        t->view()->setTool(checked ? ToolMode(checked->data().toInt()) : ToolMode::Select);
+        t->view()->setTool(currentTool());
         t->view()->setFocus();
     } else {
         setWindowTitle(QStringLiteral("Waddle"));
@@ -669,6 +666,11 @@ void MainWindow::updateRecentMenu()
 
 // ---------------------------------------------------------------- tools
 
+ToolMode MainWindow::currentTool() const
+{
+    return ToolMode(m_toolGroup->checkedAction()->data().toInt());
+}
+
 void MainWindow::setTool(ToolMode tool)
 {
     if (QAction* a = m_toolActions.value(int(tool))) a->setChecked(true);
@@ -678,8 +680,7 @@ void MainWindow::setTool(ToolMode tool)
 
 void MainWindow::updateColorButton()
 {
-    auto* checked = m_toolGroup->checkedAction();
-    const ToolMode tool = checked ? ToolMode(checked->data().toInt()) : ToolMode::Select;
+    const ToolMode tool = currentTool();
     const bool hasColor = toolHasColor(tool);
     m_colorButton->setEnabled(hasColor);
     QPixmap pm(QSize(20, 20) * devicePixelRatioF());
@@ -708,8 +709,7 @@ void MainWindow::updateColorButton()
 
 void MainWindow::chooseToolColor()
 {
-    auto* checked = m_toolGroup->checkedAction();
-    ToolMode tool = checked ? ToolMode(checked->data().toInt()) : ToolMode::Select;
+    ToolMode tool = currentTool();
     if (!toolHasColor(tool)) tool = ToolMode::Highlight;
     const QColor c = QColorDialog::getColor(ToolOptions::instance().color(tool), this, tr("Annotation Color"));
     if (!c.isValid()) return;

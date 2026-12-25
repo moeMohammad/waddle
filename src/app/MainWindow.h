@@ -61,6 +61,7 @@ private:
     void updatePageWidgets();
     void updateZoomWidgets();
     void updateRecentMenu();
+    ToolMode currentTool() const;
     void setTool(ToolMode tool);
     void chooseToolColor();
     void updateColorButton();
