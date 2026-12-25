@@ -112,7 +112,12 @@ public sealed partial class Sidebar : UserControl
         if (Showing(NotesSection)) _ = LoadAnnotationsAsync();
     }
 
-    private void OnSectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args) => ShowSection();
+    private void OnSectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        ShowSection();
+        // The page may have changed while the list was hidden.
+        if (Showing(PagesSection) && Thumbnails.SelectedItem is { } item) Thumbnails.ScrollIntoView(item);
+    }
 
     private void ShowSection()
     {
