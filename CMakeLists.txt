@@ -120,6 +120,8 @@ install(TARGETS waddle RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES ${CMAKE_BINARY_DIR}/${WADDLE_APP_ID}.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES data/${WADDLE_APP_ID}.metainfo.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
 install(DIRECTORY data/icons/hicolor DESTINATION ${CMAKE_INSTALL_DATADIR}/icons)
+# License files, only in packages (packaging/build-packages.sh writes them).
+install(DIRECTORY ${CMAKE_BINARY_DIR}/notices/ DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/waddle OPTIONAL)
 
 # --- Packaging ---------------------------------------------------------
 set(CPACK_PACKAGE_VENDOR "moeMohammad")

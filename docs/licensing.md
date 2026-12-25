@@ -9,6 +9,7 @@ Every download carries `LICENSE.txt`, [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_
 | Download | License files | Written by |
 |---|---|---|
 | Linux AppImage | `usr/share/doc/waddle/` inside the AppImage: the above, MuPDF and its libraries' notices, GPL-3.0 and LGPL-3.0 (for Qt), and the copyright file of each bundled system package | `packaging/write-notices.sh`, `packaging/build-appimage.sh` |
+| Linux `.rpm` and `.deb` (built locally, not released) | `/usr/share/doc/waddle/`: the above, MuPDF and its libraries' notices, GPL-3.0 and LGPL-3.0. Qt comes from the distribution | `packaging/write-notices.sh`, `packaging/build-packages.sh` |
 | Windows zip and installer | Next to `Waddle.exe`: the above, MuPDF notices, and Microsoft's license and notice files from the NuGet packages | `windows/scripts/package.ps1` |
 | macOS disk image | Next to `Waddle.app`: the above. The app has no third-party code | `packaging/write-notices.sh`, `macos/scripts/make-dmg.sh` |
 
