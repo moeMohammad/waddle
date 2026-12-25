@@ -1,6 +1,7 @@
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.Windows.Storage.Pickers;
 using Waddle.Engine;
 
@@ -24,6 +25,7 @@ public sealed partial class DocumentTab : UserControl, IDisposable
     private long _lastSaveTicks;
     private bool _signatureWarningShown;
     private bool _saving;
+    private bool _reloading;
     private int _edits;                  // counts annotation changes, to spot those made during a save
     private static bool s_asking;        // a close prompt is open in some window
 
@@ -336,25 +338,39 @@ public sealed partial class DocumentTab : UserControl, IDisposable
             StatusMessage?.Invoke("The file changed on disk. It wasn't reloaded because you have unsaved annotations.");
             return;
         }
+        // Whatever the user is in the middle of is about the pages as they are now, so it comes first.
+        if (_reloading || View.IsBusy || Dialogs.IsOpen || IsMenuOpen) {
+            _reloadTimer.Start();
+            return;
+        }
 
         var document = View.Document;
-        var page = View.CurrentPage;
+        // An annotation added or deleted while the file is read would be lost, or land on the wrong page.
+        _reloading = true;
+        View.ClearSelections();
+        IsHitTestVisible = false;
         try {
-            var pages = await Task.Run(() => {
+            var (pages, labels) = await Task.Run(() => {
                 document.Reload();
-                return MainWindow.Measure(document, document.PageCount);
+                var count = document.PageCount;
+                return (MainWindow.Measure(document, count), MainWindow.ReadLabels(document, count));
             });
-            View.UpdatePageSizes(pages);
-            View.GoToPage(page);
+            View.DocumentReloaded(pages);
             Find.Repeat();
-            SidePanel.ReloadPages();
+            SetLabels(labels);   // also reloads the sidebar
             StatusMessage?.Invoke($"Reloaded {DisplayName}");
         } catch (EngineException error) {
             StatusMessage?.Invoke($"Could not reload: {error.Message}");
         } catch (ObjectDisposedException) {
             // The tab closed while it was reloading.
+        } finally {
+            IsHitTestVisible = true;
+            _reloading = false;
         }
     }
+
+    private bool IsMenuOpen =>
+        XamlRoot != null && VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Any(popup => popup.Child is MenuFlyoutPresenter);
 
     public void Dispose()
     {

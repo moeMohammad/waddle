@@ -151,7 +151,7 @@ public sealed class PageLayout
 
     /// <summary>
     /// The scroll position that keeps the same spot of the same page under <paramref name="anchor"/>
-    /// after the zoom or the viewport changes. Without an anchor that is the middle of the viewport,
+    /// after the zoom, the viewport or the pages change. Without an anchor that is the middle of the viewport,
     /// which is measured in each viewport separately because they can differ a lot.
     /// </summary>
     public (double X, double Y) KeepPosition(PageLayout before, Size viewportBefore, (double X, double Y) scroll,
@@ -166,7 +166,7 @@ public sealed class PageLayout
         var fractionX = (contentX - rectBefore.X) / rectBefore.Width;
         var fractionY = (contentY - rectBefore.Y) / rectBefore.Height;
 
-        var rect = this[page];
+        var rect = this[Math.Min(page, PageCount - 1)];   // a reloaded file can have fewer pages
         var offset = ContentOffset(viewport);
         var target = anchor ?? (viewport.Width / 2, viewport.Height / 2);
         return ClampScroll((rect.X + fractionX * rect.Width - target.X + offset.X,

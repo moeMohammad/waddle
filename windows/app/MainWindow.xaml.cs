@@ -534,6 +534,13 @@ public sealed partial class MainWindow : Window
         return pages;
     }
 
+    public static string[]? ReadLabels(PdfDocument document, int count)
+    {
+        var labels = new string[count];
+        for (var i = 0; i < count; ++i) labels[i] = document.GetPageLabel(i);
+        return PageLabels.Useful(labels);
+    }
+
     private static async Task MeasureInBackgroundAsync(DocumentTab tab, bool sizes)
     {
         var document = tab.View.Document;
@@ -541,9 +548,7 @@ public sealed partial class MainWindow : Window
         try {
             var (pages, labels) = await Task.Run(() => {
                 var bounds = sizes ? Measure(document, count) : null;
-                var names = new string[count];
-                for (var i = 0; i < count; ++i) names[i] = document.GetPageLabel(i);
-                return (bounds, PageLabels.Useful(names));
+                return (bounds, ReadLabels(document, count));
             });
             if (pages != null) tab.View.UpdatePageSizes(pages);
             tab.SetLabels(labels);

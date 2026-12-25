@@ -44,6 +44,9 @@ public sealed partial class DocumentView
 
     public bool HasTextSelection => _selectionQuads.Length > 0;
 
+    /// <summary>A drag or a text box is unfinished, so the pages can't be replaced now.</summary>
+    public bool IsBusy => _pressed || _editor != null;
+
     public ToolMode Tool
     {
         get => _tool;

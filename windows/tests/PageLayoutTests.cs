@@ -138,6 +138,20 @@ public class PageLayoutTests
         Assert.Equal(0, scroll.Y);
     }
 
+    [Theory]
+    [InlineData(20, 5)]   // pages were added
+    [InlineData(3, 2)]    // the page is gone
+    public void ChangingTheNumberOfPagesKeepsTheSpot(int count, int page)
+    {
+        var viewport = new Size(1000, 800);
+        var before = PageLayout.Compute(Letters(10), 1, 0, twoPage: false);
+        var after = PageLayout.Compute(Letters(count), 1, 0, twoPage: false);
+
+        var scroll = after.KeepPosition(before, viewport, (0, before[5].Y + 100), viewport);
+
+        Assert.Equal(after[page].Y + 100, scroll.Y, 6);
+    }
+
     [Fact]
     public void ZoomingAtTheCursorKeepsTheSpotUnderIt()
     {

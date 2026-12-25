@@ -222,8 +222,20 @@ public sealed partial class DocumentView : UserControl, IDisposable
         _pages = pages;
         CurrentPage = Math.Clamp(CurrentPage, 0, pages.Length - 1);
         AllPagesChanged();
-        if (_layout != null && _layout.PageCount != pages.Length) _layout = null;
         ViewOptionsChanged();
+    }
+
+    /// <summary>The file was read again. The view stays where it is, but nothing selected may point into the old pages.</summary>
+    public void DocumentReloaded(PageBounds[] pages)
+    {
+        ClearSelections();
+        UpdatePageSizes(pages);
+    }
+
+    public void ClearSelections()
+    {
+        ClearSelection();
+        ClearAnnotationSelection();
     }
 
     /// <summary>Everything on the pages may have changed, as after undo, saving or a reload.</summary>
