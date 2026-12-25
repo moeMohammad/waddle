@@ -161,13 +161,15 @@ The rules in `core/src/MuContext.h` are the same as on Linux: never `return` out
 `KeepPosition` holds a spot steady across a zoom or resize. It measures the anchor in the old viewport and places it in the new one, and mixing those up scrolls a new tab to the wrong page.
 
 ### Saving (non-obvious, don't "simplify")
-Read "Saving" in `docs/linux.md` first: both MuPDF bugs there apply here, and `Document::save()` has the same answers (write a temp file, swap it in, reopen; force a full rewrite after undo or redo).
+Read "Saving" in `docs/linux.md` first: both MuPDF bugs there apply here, and `Document::save()` has the same answers (write a temp file, swap it in, reopen; force a full rewrite after undo or redo). A failed save forces a full rewrite too, because MuPDF already counts its changes as saved.
 
 Windows adds a problem: it won't rename over a file that's open. So:
 - **`openFile` reads the whole file into memory and closes it.** MuPDF never holds a handle, so saves can swap the file, and other programs can replace it while it's open. The cost is memory on huge PDFs. The Mac app does the same.
-- `files::replace` uses `ReplaceFileW`, which keeps the target's permissions, and retries briefly because virus scanners often hold a new file for a moment. Another program holding the file open is reported as a failed save.
-- `adopt` opens the new file **before** dropping the old document. A failed reload or reopen leaves the open document usable.
-- If a save fails, the file on disk and the open document are both unchanged, and no `.waddle-tmp` file stays behind. `AFailedSaveLeavesTheFileAndTheEditsAlone` covers this.
+- `files::replace` uses `ReplaceFileW`, which keeps the target's permissions, and retries briefly because virus scanners often hold a new file for a moment. Another program holding the file open is reported as a failed save. It always passes a backup name (`.waddle-old`, deleted afterwards): without one, `ReplaceFileW` can delete the original and then fail to move the new file in.
+- `adopt` opens the new file **before** dropping the old document, and refuses one without pages, which is what MuPDF makes of a half-written PDF. A failed reload or reopen leaves the open document usable.
+- If a save fails, the file on disk and the open document are both unchanged, and no `.waddle-tmp` file stays behind. `AFailedSaveLeavesTheFileAndTheEditsAlone` covers this. There are two exceptions: if only the reopening failed, the file is already the new one, and if the swap ended half-way with nothing under the file's own name, the `.waddle-tmp` and `.waddle-old` copies are kept.
+- The core remembers the file's size and write time from the last open, reload or save. If they differ, `ChangedOnDisk` is true and `DocumentTab.SaveAsync` asks whether to overwrite, save as a new file or cancel. A deleted file doesn't count as changed.
+- The user can keep annotating while a save runs. `DocumentTab` counts edits, so one made meanwhile leaves the tab marked as unsaved.
 - Saves keep encrypted files encrypted, with the remembered password reopening them.
 
 ### Updates
@@ -181,11 +183,12 @@ The shared behaviour is in [shared-spec.md](shared-spec.md). Pure logic is in `e
 
 ### UI conventions
 - Every command is a menu item in `BuildMenus`, so its shortcut works everywhere. Tool letters (S H U K N T P E) are handled in `DocumentView.OnKeyDown`, not as accelerators, so they can't swallow typing in the find bar. Keys typed into the page's text box bubble up to that handler too, so it does nothing while `_editor` is open.
-- The tab title prefix `• ` means unsaved changes. Closing a tab or window prompts Save/Discard/Cancel (`DocumentTab.MaybeSaveAsync`), which commits a text box still being typed first.
+- The tab title prefix `• ` means unsaved changes. Closing a tab or window and quitting prompt Save/Discard/Cancel (`DocumentTab.MaybeSaveAsync`), which commits a text box still being typed first. It asks one question at a time: closing something else unsaved while the prompt is open does nothing.
+- `Window.Close()` skips `AppWindow.Closing`, so it closes without a prompt and without saving the session. File → Quit goes through `App.QuitAsync`, which prompts in every window first, like the updater.
 - Show dialogs through `Dialogs`, because WinUI throws on a second `ContentDialog` while one is open.
 - `JumpToPage` and `JumpToLocation` are for jumps the user may want to come back from. `GoToPage` and `GoToLocation` don't touch the history.
 - Annotation tools are disabled for non-PDF formats, which open read-only.
-- Only the last window to close saves the session, and `--new-window` instances never do.
+- Only the last window to close saves the session, or quitting, with every window's tabs. `--new-window` instances never do.
 
 ### WinUI pitfalls
 Each of these has already cost time here:
@@ -213,7 +216,7 @@ Each of these has already cost time here:
   - UI Automation drives menus, buttons and dialogs without taking over the keyboard or mouse.
   - A **Debug** build with `WADDLE_TEST_PIPE` set accepts pointer input over a named pipe. See `TestDriver.cs`. It isn't in Release builds.
   - Capture **the app's window only**, with `PrintWindow` and the `PW_RENDERFULLCONTENT` flag. Never use `CopyFromScreen`: it captures whatever is on the user's screen.
-- **Tests must only print to `Microsoft Print to PDF`,** with an output path, so nothing reaches a real printer. To check the print dialog, open it and only ever close it. On Windows 11 it runs in its own `ApplicationFrameWindow` titled `<file name> - Print` (hosted by `PrintDialog.exe`), so looking for it inside Waddle finds nothing. Check the print queue is empty afterwards.
+- **Tests must only print to `Microsoft Print to PDF`,** with an output path, so nothing reaches a real printer. Without that printer they are skipped. To check the print dialog, open it and only ever close it. On Windows 11 it runs in its own `ApplicationFrameWindow` titled `<file name> - Print` (hosted by `PrintDialog.exe`), so looking for it inside Waddle finds nothing. Check the print queue is empty afterwards.
 - **To test typing,** post `WM_KEYDOWN` and `WM_KEYUP` to the `InputSiteWindowClass` child window. Windows makes the character, so don't post `WM_CHAR` too. The driver's `ctrl` command holds Ctrl for that thread, and `state` reports the focus, tool, typed text and annotations.
 - The driver can also measure scrolling: `glide` starts one, and `frames` gives the longest frame. A display refresh is about 7 to 17 ms, so frames should stay near that.
 - Check these by hand when relevant, because the driver skips the real pointer events: a real mouse and keyboard, focus after a real click, Ctrl/Win+wheel zoom, touch and stylus pressure, drag and drop, the file pickers, opening from Explorer, presentation keys, and moving the window between monitors with different scales.
