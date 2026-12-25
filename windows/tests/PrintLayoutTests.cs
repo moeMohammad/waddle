@@ -59,7 +59,7 @@ public class PrintLayoutTests
                                             printerDpi: 600, maxDpi: PrintLayout.MaxPrintDpi);
 
         var renderedLongSide = Math.Max(bounds.Width, bounds.Height) * placement.RenderScale;
-        Assert.True(renderedLongSide <= PrintLayout.MaxRenderSide + 1);
+        Assert.Equal(PrintLayout.MaxRenderSide, renderedLongSide, Tolerance);
     }
 
     [Fact]
