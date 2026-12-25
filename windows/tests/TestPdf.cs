@@ -6,7 +6,7 @@ namespace Waddle.Tests;
 
 /// <summary>
 /// Writes small PDFs by hand, so the tests need no fixtures and never touch the user's documents.
-/// Every page has a red square at <see cref="SquareX"/>, <see cref="SquareY"/> (from the bottom left).
+/// Pages from <see cref="Create"/> have a red square at <see cref="SquareX"/>, <see cref="SquareY"/> (from the bottom left).
 /// </summary>
 internal static class TestPdf
 {

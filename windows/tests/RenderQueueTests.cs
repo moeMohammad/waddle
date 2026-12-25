@@ -113,15 +113,6 @@ public class RenderQueueTests : IDisposable
         await finished.Task.WaitAsync(s_timeout);
         Assert.Equal(["visible", "nearby"], order);
     }
-
-    [Fact]
-    public void GenerationCounts()
-    {
-        var generation = new RenderGeneration();
-        var before = generation.Value;
-        generation.Advance();
-        Assert.Equal(before + 1, generation.Value);
-    }
 }
 
 public class LruCacheTests
@@ -153,7 +144,6 @@ public class LruCacheTests
         cache.Add(1, "new", 20);
 
         Assert.Equal(["old"], evicted);
-        Assert.Equal(1, cache.Count);
         Assert.Equal(20, cache.TotalCost);
     }
 

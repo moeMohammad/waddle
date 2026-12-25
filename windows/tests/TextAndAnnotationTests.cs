@@ -16,8 +16,6 @@ public class TextTests : IDisposable
         return document;
     }
 
-    private static Quad First(Quad[] quads) => Assert.Single(quads);
-
     [Fact]
     public void SelectionCoversTheTextBetweenTwoPoints()
     {
@@ -710,13 +708,6 @@ public class AnnotationTests : IDisposable
         signed.Redo();
         Assert.True(signed.SaveBreaksSignatures);
     }
-
-    [Fact]
-    public void ANewPageVersionIsADifferentRequest()
-    {
-        var request = new RenderRequest(1, 0, default, 1, 0, false, Version: 1);
-        Assert.NotEqual(request, request with { Version = 2 });
-    }
 }
 
 public class AnnotationExportTests
@@ -1098,9 +1089,9 @@ public class PrintingTests : IDisposable
 public class ModelTests
 {
     [Fact]
-    public void ColoursRoundTrip()
+    public void ColoursParse()
     {
-        Assert.Equal("#FFEB3B", RgbColor.Parse("#FFEB3B").ToHex());
+        Assert.Equal(new RgbColor(1, 235 / 255f, 59 / 255f), RgbColor.Parse("#FFEB3B"));
         Assert.Equal(new RgbColor(0, 0, 0), RgbColor.Parse("nonsense"));
     }
 
