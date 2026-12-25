@@ -64,6 +64,8 @@ public sealed partial class DocumentTab : UserControl, IDisposable
 
     public event Action<string>? StatusMessage;
 
+    public event Action? RecentFilesChanged;
+
     public DocumentView View { get; }
     internal PageBounds[] Pages => View.Pages;
     public string FilePath => View.Document.Path;
@@ -198,10 +200,14 @@ public sealed partial class DocumentTab : UserControl, IDisposable
         if (result == null) return false;
 
         var target = result.Path;
+        var bookmarks = Bookmarks;
         var saved = await WriteAsync(() => View.Document.SaveAs(target), "The document could not be saved.");
         if (saved) {
             Watch();
+            App.Settings.FileStateFor(FilePath).Bookmarks = [.. bookmarks];   // the sidebar still shows them
             App.Settings.AddRecentFile(FilePath);
+            App.SaveSettings();
+            RecentFilesChanged?.Invoke();
         }
         return saved;
     }

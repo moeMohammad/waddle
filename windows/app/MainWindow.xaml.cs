@@ -585,6 +585,7 @@ public sealed partial class MainWindow : Window
             if (content == CurrentTab) UpdateState();
         };
         content.StatusMessage += ShowMessage;
+        content.RecentFilesChanged += UpdateRecentMenu;
         content.View.ToolRequested += SetTool;
         content.View.FileRequested += (path, place) => _ = OpenLinkedFileAsync(path, place);
         content.View.Tool = _tool;
