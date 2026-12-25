@@ -14,7 +14,7 @@ macos/scripts/test.sh      # unit tests
 macos/scripts/install.sh   # builds, then installs into /Applications
 ```
 
-`macos/scripts/make-dmg.sh` builds a disk image in `macos/dist/`. Builds are universal unless `WADDLE_ARCHS` is set. `install.sh` builds only for this Mac's processor, and CI and the release workflow use `WADDLE_ARCHS=arm64` (see [releasing.md](releasing.md)), so run `build.sh` on its own to check that the Intel half still compiles. `macos/scripts/make-icons.sh` regenerates the app icon from `macos/shared/waddle.svg`.
+`macos/scripts/make-dmg.sh` builds a disk image in `macos/dist/`. Builds are universal unless `WADDLE_ARCHS` is set. `install.sh` builds only for this Mac's processor, and CI and the release workflow use `WADDLE_ARCHS=arm64` (see [releasing.md](releasing.md)), so run `build.sh` on its own to check that the Intel half still compiles. `macos/scripts/make-icons.sh` regenerates the app icon from `logo.svg`.
 
 Tools: Xcode, plus `brew install xcodegen librsvg`. `mutool` (`brew install mupdf-tools`) is handy for checking saved files the way the Linux app sees them.
 
@@ -51,7 +51,6 @@ Style: one main type per file, and keep files under roughly 400 lines.
 macos/
   project.yml             XcodeGen project definition, including the version numbers
   scripts/                build, test, install, make-dmg, make-icons
-  shared/waddle.svg       copy of the master logo
   Waddle/
     App/
       main.swift, AppDelegate.swift   launch, Settings, reopen closed tab, settings migration and update hooks
