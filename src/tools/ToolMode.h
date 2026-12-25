@@ -25,6 +25,11 @@ inline bool toolHasColor(ToolMode m)
     return m != ToolMode::Browse && m != ToolMode::Select && m != ToolMode::Eraser;
 }
 
+inline bool toolMarksText(ToolMode m)
+{
+    return m == ToolMode::Highlight || m == ToolMode::Underline || m == ToolMode::StrikeOut;
+}
+
 // Options shared by every view (one set per application).
 struct ToolOptions {
     QHash<int, QColor> colors{

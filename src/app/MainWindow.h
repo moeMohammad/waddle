@@ -17,7 +17,6 @@ class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
 class QMenu;
-class QScreen;
 class QTabWidget;
 class QToolButton;
 

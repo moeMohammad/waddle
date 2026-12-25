@@ -6,7 +6,6 @@
 #include <atomic>
 #include <memory>
 
-class AnnotationPane;
 class Document;
 class QListView;
 class QListWidget;
@@ -21,17 +20,13 @@ public:
     ~ThumbnailModel() override;
     int rowCount(const QModelIndex& parent = {}) const override;
     QVariant data(const QModelIndex& index, int role) const override;
-    void setDarkMode(bool on);
     void reset();
 
     static constexpr int kWidth = 120;   // logical px
 
 private:
-    double scaleFor(int page) const;
-
     std::shared_ptr<Document> m_doc;
     QWidget* m_view;
-    bool m_dark = false;
     std::shared_ptr<std::atomic<int>> m_generation;
 };
 
@@ -41,7 +36,6 @@ public:
     Sidebar(std::shared_ptr<Document> doc, QWidget* parent = nullptr);
 
     void setCurrentPage(int page);
-    void setDarkMode(bool on);
     void reloadOutline();
     void reloadBookmarks();
 
@@ -59,6 +53,4 @@ private:
     QTreeView* m_outline;
     QStandardItemModel* m_outlineModel;
     QListWidget* m_bookmarks;
-    AnnotationPane* m_annotations = nullptr;
-    bool m_updatingSelection = false;
 };

@@ -38,7 +38,7 @@ void reportFailure(QWidget* parent, Document* doc)
 
 void AnnotationController::addMarkup(ToolMode tool, int page, const QVector<QuadF>& quads)
 {
-    if (page < 0 || quads.isEmpty() || !m_doc->isPdf()) return;
+    if (quads.isEmpty() || !m_doc->isPdf()) return;
     const MarkupKind kind = tool == ToolMode::Highlight ? MarkupKind::Highlight
                           : tool == ToolMode::Underline ? MarkupKind::Underline
                                                         : MarkupKind::StrikeOut;
@@ -66,7 +66,7 @@ bool AnnotationController::editTextDialog(const QString& title, QString* text, b
     layout->addWidget(edit);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dlg);
     QPushButton* delButton = nullptr;
-    if (deleteRequested && !text->isEmpty()) delButton = buttons->addButton(tr("Delete"), QDialogButtonBox::DestructiveRole);
+    if (!text->isEmpty()) delButton = buttons->addButton(tr("Delete"), QDialogButtonBox::DestructiveRole);
     layout->addWidget(buttons);
     *deleteRequested = false;
     connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
@@ -91,7 +91,7 @@ void AnnotationController::editSelectedNote()
     if (!editTextDialog(title, &text, &del)) return;
     if (del) return deleteSelected();
     if (text == m_selInfo.contents) return;
-    const int page = m_selPage, index = m_selIndex;
+    const int page = m_selPage, index = m_selInfo.index;
     if (!m_doc->setAnnotContents(page, index, text)) reportFailure(m_view, m_doc.get());
     selectAnnotation(page, index);   // refresh bounds/contents
 }
@@ -109,14 +109,12 @@ void AnnotationController::beginTextBox(int page, QPointF pt)
 
 void AnnotationController::updateTextBox(QPointF pt)
 {
-    if (!m_boxDragging) return;
     m_boxEnd = pt;
     emit changed();
 }
 
 void AnnotationController::endTextBox()
 {
-    if (!m_boxDragging) return;
     m_boxDragging = false;
     QRectF r = QRectF(m_boxStart, m_boxEnd).normalized();
     const double fs = ToolOptions::instance().fontSize;
@@ -161,27 +159,20 @@ void AnnotationController::positionEditor()
 void AnnotationController::commitTextBox()
 {
     if (!m_editor) return;
-    QTextEdit* ed = m_editor;
-    m_editor.clear();   // guard against re-entry via focus-out
-    const QString text = ed->toPlainText();
-    ed->removeEventFilter(this);
-    ed->hide();
-    ed->deleteLater();
+    const QString text = m_editor->toPlainText();
+    cancelTextBox();   // closes the editor
     if (!text.trimmed().isEmpty()) {
         if (!m_doc->addFreeText(m_boxPage, m_boxRect, text, float(ToolOptions::instance().fontSize),
                                 ToolOptions::instance().color(ToolMode::FreeText)))
             reportFailure(m_view, m_doc.get());
     }
-    m_view->setFocus();
-    emit changed();
-    emit textBoxEditingChanged();
 }
 
 void AnnotationController::cancelTextBox()
 {
     if (!m_editor) return;
     QTextEdit* ed = m_editor;
-    m_editor.clear();
+    m_editor.clear();   // guard against re-entry via focus-out
     ed->removeEventFilter(this);
     ed->hide();
     ed->deleteLater();
@@ -218,7 +209,6 @@ void AnnotationController::beginStroke(int page, QPointF pt, double pressure)
     m_strokePage = page;
     m_stroke = {pt};
     m_pressureSum = pressure;
-    m_pressureCount = 1;
     emit changed();
 }
 
@@ -231,14 +221,21 @@ void AnnotationController::extendStroke(QPointF pt, double pressure)
     if (QLineF(pt, m_stroke.last()).length() < 0.5) return;   // drop near-duplicate points
     m_stroke.append(pt);
     m_pressureSum += pressure;
-    ++m_pressureCount;
     emit changed();
+}
+
+// PDF ink has one width per annotation: use the average pressure.
+double AnnotationController::strokeWidth() const
+{
+    const double avg = m_pressureSum / m_stroke.size();
+    return ToolOptions::instance().penWidth * std::clamp(avg * 2, 0.3, 2.0);
 }
 
 void AnnotationController::endStroke()
 {
     if (m_strokePage < 0) return;
     const int page = m_strokePage;
+    const double width = strokeWidth();
     QVector<QPointF> pts = m_stroke;
     m_strokePage = -1;
     m_stroke.clear();
@@ -249,9 +246,6 @@ void AnnotationController::endStroke()
         pts = s;
     }
     if (pts.size() == 1) pts.append(pts.first() + QPointF(0.1, 0.1));   // a dot
-    // PDF ink has one width per annotation: use the average pressure.
-    const double avg = m_pressureCount ? m_pressureSum / m_pressureCount : 0.5;
-    const double width = ToolOptions::instance().penWidth * std::clamp(avg * 2, 0.3, 2.0);
     if (!m_doc->addInk(page, {pts}, float(width), ToolOptions::instance().color(ToolMode::Pen)))
         reportFailure(m_view, m_doc.get());
     emit changed();
@@ -269,11 +263,12 @@ void AnnotationController::cancelStroke()
 
 void AnnotationController::eraseAt(int page, QPointF pt, double tolerance)
 {
-    if (!m_doc->isPdf()) return;
     const int hit = m_doc->annotationAt(page, pt, float(tolerance));
     if (hit < 0) return;
     if (m_selPage == page) clearSelection();
-    m_doc->deleteAnnot(page, hit);
+    // No message box: this runs on every mouse move of a drag.
+    if (!m_doc->deleteAnnot(page, hit))
+        emit m_view->statusMessage(tr("The annotation could not be deleted: %1").arg(m_doc->lastError()));
 }
 
 // ---------------------------------------------------------------- selection / move / delete
@@ -281,14 +276,12 @@ void AnnotationController::eraseAt(int page, QPointF pt, double tolerance)
 void AnnotationController::selectAnnotation(int page, int index)
 {
     m_selPage = -1;
-    m_selIndex = -1;
     m_selInfo = {};
     m_moving = false;
     if (page >= 0 && index >= 0) {
         for (const AnnotInfo& a : m_doc->annotations(page)) {
             if (a.index != index) continue;
             m_selPage = page;
-            m_selIndex = index;
             m_selInfo = a;
         }
     }
@@ -297,14 +290,14 @@ void AnnotationController::selectAnnotation(int page, int index)
 
 void AnnotationController::clearSelection()
 {
-    if (m_selIndex < 0 && !m_moving) return;
+    if (!hasSelection()) return;
     selectAnnotation(-1, -1);
 }
 
 void AnnotationController::deleteSelected()
 {
     if (!hasSelection()) return;
-    const int page = m_selPage, index = m_selIndex;
+    const int page = m_selPage, index = m_selInfo.index;
     clearSelection();
     if (!m_doc->deleteAnnot(page, index)) reportFailure(m_view, m_doc.get());
 }
@@ -312,7 +305,7 @@ void AnnotationController::deleteSelected()
 void AnnotationController::changeSelectedColor()
 {
     if (!hasSelection()) return;
-    const int page = m_selPage, index = m_selIndex;
+    const int page = m_selPage, index = m_selInfo.index;
     const QColor c = QColorDialog::getColor(m_selInfo.color, m_view, tr("Annotation Color"));
     if (!c.isValid()) return;
     if (!m_doc->setAnnotColor(page, index, c)) reportFailure(m_view, m_doc.get());
@@ -322,7 +315,7 @@ void AnnotationController::changeSelectedColor()
 void AnnotationController::changeSelectedLineWidth()
 {
     if (!hasSelection()) return;
-    const int page = m_selPage, index = m_selIndex;
+    const int page = m_selPage, index = m_selInfo.index;
     bool ok = false;
     const double w = QInputDialog::getDouble(m_view, tr("Line Width"), tr("Width in points:"), m_selInfo.lineWidth,
                                              0.25, 48, 2, &ok);
@@ -334,7 +327,7 @@ void AnnotationController::changeSelectedLineWidth()
 void AnnotationController::changeSelectedFontSize()
 {
     if (!hasSelection()) return;
-    const int page = m_selPage, index = m_selIndex;
+    const int page = m_selPage, index = m_selInfo.index;
     bool ok = false;
     const double s = QInputDialog::getDouble(m_view, tr("Font Size"), tr("Size in points:"), m_selInfo.fontSize,
                                              4, 96, 1, &ok);
@@ -368,7 +361,7 @@ void AnnotationController::endMove()
         emit changed();
         return;
     }
-    const int page = m_selPage, index = m_selIndex;
+    const int page = m_selPage, index = m_selInfo.index;
     if (!m_doc->moveAnnot(page, index, d)) reportFailure(m_view, m_doc.get());
     selectAnnotation(page, index);
 }
@@ -397,12 +390,11 @@ void AnnotationController::paintOverlay(QPainter& p, int page)
 
 void AnnotationController::paintLive(QPainter& p)
 {
-    if (m_strokePage < 0 || m_stroke.isEmpty()) return;
+    if (m_strokePage < 0) return;
     const QTransform t = m_view->pageTransform(m_strokePage);
     QPainterPath path(t.map(m_stroke.first()));
     for (int i = 1; i < m_stroke.size(); ++i) path.lineTo(t.map(m_stroke[i]));
-    const double avg = m_pressureCount ? m_pressureSum / m_pressureCount : 0.5;
-    const double w = ToolOptions::instance().penWidth * std::clamp(avg * 2, 0.3, 2.0) * m_view->logicalScale();
+    const double w = strokeWidth() * m_view->logicalScale();
     p.save();
     p.setRenderHint(QPainter::Antialiasing);
     p.setPen(QPen(ToolOptions::instance().color(ToolMode::Pen), std::max(1.0, w), Qt::SolidLine, Qt::RoundCap,

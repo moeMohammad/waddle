@@ -17,7 +17,7 @@ void warningCb(void*, const char* message) { qDebug("mupdf: %s", message); }
 struct ThreadCtx {
     fz_context* ctx = nullptr;
     ~ThreadCtx() {
-        if (ctx && ctx != g_base) fz_drop_context(ctx);
+        if (ctx != g_base) fz_drop_context(ctx);
     }
 };
 thread_local ThreadCtx t_ctx;

@@ -30,8 +30,6 @@ public:
     ~DocumentView() override;
 
     Document* document() const { return m_doc.get(); }
-    const std::shared_ptr<Document>& sharedDocument() const { return m_doc; }
-    SelectionController* selection() const { return m_selection; }
     SearchController* search() const { return m_search; }
     AnnotationController* annotations() const { return m_annots; }
 
@@ -46,7 +44,6 @@ public:
     void setRotation(int degrees);
     void rotateBy(int delta) { setRotation(m_rotation + delta); }
 
-    bool darkMode() const { return m_dark; }
     void setDarkMode(bool on);
 
     ToolMode tool() const { return m_tool; }
@@ -79,7 +76,6 @@ public:
     int pageAt(QPointF viewPos) const;                           // -1 if between pages
     QRectF pageViewRect(int page) const;
 
-    bool hasSelection() const;
     void copySelection();
     void selectAll();
 
@@ -87,7 +83,6 @@ signals:
     void currentPageChanged(int page);
     void zoomChanged();
     void statusMessage(const QString& message);
-    void toolChanged(ToolMode tool);
     void historyChanged();
 
 protected:
@@ -116,12 +111,13 @@ private:
     void restorePosition(const Position& pos);
     void rememberPosition();
 
-    void relayout(bool keepPosition = true);
+    void relayout(bool keepPosition);
     void updateScrollBars();
     double fitZoom(ZoomMode mode) const;
     QSizeF rotatedSizePt(int page) const;
     QPointF contentOffset() const;
     void visibleRange(int* first, int* last) const;
+    QVector<QRect> visibleTiles(int page) const;
     void updateCurrentPage();
     void onDprChanged();
     void applyZoom(double zoom);
@@ -132,7 +128,6 @@ private:
     bool followLinkAt(QPointF pos);
     void openExternalLink(const QString& uri);
     void handleTablet(QTabletEvent* e);
-    void setZoomInternal(double zoom, QPointF anchor);
     // Wheel and key scrolling glide; everything else (jumps, dragging, the
     // scroll bars) sets the scroll bars directly, which ends a glide.
     void glideBy(QPointF delta, SmoothScroller::Input input = SmoothScroller::Input::Key);
@@ -161,7 +156,6 @@ private:
     std::shared_ptr<std::atomic<int>> m_generation;
     QTimer m_zoomSettle;   // running while the zoom is still changing
     int m_lastFirst = -1, m_lastLast = -1;
-    bool m_laidOut = false;
     int m_pendingPage = -1;
     int m_scrollDir = 1;   // last vertical scroll direction, for prefetching
 

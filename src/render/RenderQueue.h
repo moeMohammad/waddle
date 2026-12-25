@@ -47,13 +47,12 @@ public:
     // only if receiver still exists.
     void request(const Request& r, QObject* receiver, std::function<void()> onDone);
 
-    // Synchronous rendering helper (used by workers).
+    // Synchronous rendering helper (used by workers, and by printing on the UI thread).
     static QImage render(Document* doc, int page, const QRectF& boundsPt, double scale,
                          int rotation, bool dark, const QRect& tile);
 
 private:
     RenderQueue();
-    friend class RenderJob;
     void finished(const QString& inflightKey, QPointer<QObject> receiver, std::function<void()> onDone);
 
     QThreadPool m_pool;

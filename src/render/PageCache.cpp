@@ -39,7 +39,7 @@ void PageCache::insert(const QString& key, const QImage& img)
 
 void PageCache::evictLocked()
 {
-    while (m_bytes > m_budget && m_order.size() > 1) {
+    while (m_bytes > kBudget && m_order.size() > 1) {
         const QString k = m_order.takeFirst();
         m_bytes -= m_images.take(k).sizeInBytes();
     }

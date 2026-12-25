@@ -22,7 +22,6 @@
 #include <QTransform>
 
 #include <algorithm>
-#include <cmath>
 #include <mutex>
 
 namespace DocumentPrinter {

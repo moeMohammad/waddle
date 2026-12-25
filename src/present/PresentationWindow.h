@@ -16,8 +16,6 @@ public:
     PresentationWindow(std::shared_ptr<Document> doc, int startPage, QScreen* screen);
     ~PresentationWindow() override;
 
-    int currentPage() const { return m_page; }
-
 signals:
     void finished(int page);
 
@@ -39,7 +37,7 @@ private:
     void inhibitScreensaver(bool on);
 
     std::shared_ptr<Document> m_doc;
-    int m_page = 0;
+    int m_page;
     Blank m_blank = Blank::None;
     QString m_digits;
     bool m_showOverlay = false;

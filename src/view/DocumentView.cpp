@@ -20,7 +20,6 @@
 #include <QPainter>
 #include <QScreen>
 #include <QScrollBar>
-#include <QStyleHints>
 #include <QTabletEvent>
 #include <QUrl>
 #include <QWheelEvent>
@@ -78,7 +77,6 @@ DocumentView::DocumentView(std::shared_ptr<Document> doc, QWidget* parent)
             for (const QuadF& q : m->quads) r |= q.bounds();
             scrollToRect(m->page, r);
         }
-        viewport()->update();
     });
     connect(m_annots, &AnnotationController::changed, this, repaint);
     connect(m_doc.get(), &Document::pageChanged, this, [this](int page) {
@@ -89,11 +87,7 @@ DocumentView::DocumentView(std::shared_ptr<Document> doc, QWidget* parent)
         viewport()->update();
     });
     connect(m_doc.get(), &Document::pageSizesChanged, this, [this] { relayout(true); });
-    connect(m_doc.get(), &Document::reloaded, this, [this] {
-        m_annots->clearSelection();
-        m_selection->clear();
-        invalidateRenders();
-    });
+    connect(m_doc.get(), &Document::reloaded, this, &DocumentView::invalidateRenders);
 
     relayout(false);
 }
@@ -119,7 +113,6 @@ QSizeF DocumentView::rotatedSizePt(int page) const
 double DocumentView::fitZoom(ZoomMode mode) const
 {
     const int n = m_doc->pageCount();
-    if (n == 0) return 1.0;
     const int perRow = m_twoPage ? 2 : 1;
     // The size of the row starting at `page`, in points.
     const auto rowSize = [&](int page) {
@@ -130,18 +123,18 @@ double DocumentView::fitZoom(ZoomMode mode) const
         }
         return size;
     };
-    double maxW = 0;
-    for (int i = 0; i < n; i += perRow) maxW = std::max(maxW, rowSize(i).width());
     const double availW = std::max(50.0, viewport()->width() - 2 * kMargin - (perRow - 1) * kGap);
     const double pxPerPt = 96.0 / 72.0;
-    double z = availW / (maxW * pxPerPt);
     if (mode == ZoomMode::FitPage) {
         const int current = std::clamp(m_currentPage, 0, n - 1);
         const QSizeF cur = rowSize(current - current % perRow);
         const double availH = std::max(50.0, viewport()->height() - 2 * kMargin);
-        z = std::min(availW / (cur.width() * pxPerPt), availH / (cur.height() * pxPerPt));
+        return std::clamp(std::min(availW / (cur.width() * pxPerPt), availH / (cur.height() * pxPerPt)), kMinZoom,
+                          kMaxZoom);
     }
-    return std::clamp(z, kMinZoom, kMaxZoom);
+    double maxW = 0;
+    for (int i = 0; i < n; i += perRow) maxW = std::max(maxW, rowSize(i).width());
+    return std::clamp(availW / (maxW * pxPerPt), kMinZoom, kMaxZoom);
 }
 
 void DocumentView::relayout(bool keepPosition)
@@ -150,8 +143,7 @@ void DocumentView::relayout(bool keepPosition)
     // Remember which point of which page is at the top of the viewport.
     int anchorPage = -1;
     QPointF anchorPt;
-    if (keepPosition && m_laidOut && !m_pageRects.isEmpty())
-        anchorPt = viewToPage(QPointF(viewport()->width() / 2.0, 0), &anchorPage);
+    if (keepPosition) anchorPt = viewToPage(QPointF(viewport()->width() / 2.0, 0), &anchorPage);
 
     if (m_zoomMode != ZoomMode::Custom) applyZoom(fitZoom(m_zoomMode));
     const int n = m_doc->pageCount();
@@ -180,7 +172,6 @@ void DocumentView::relayout(bool keepPosition)
         for (int i = row; i < end; ++i) m_pageRects[i].translate(left, 0);
     }
     updateScrollBars();
-    m_laidOut = true;
 
     if (anchorPage >= 0 && !std::isnan(anchorPt.y())) {
         const QPointF v = pageToView(anchorPage, anchorPt);
@@ -229,9 +220,6 @@ QRectF DocumentView::pageViewRect(int page) const
 
 void DocumentView::visibleRange(int* first, int* last) const
 {
-    *first = 0;
-    *last = -1;
-    if (m_pageRects.isEmpty()) return;
     const double top = -contentOffset().y();
     const double bottom = top + viewport()->height();
     int i = int(std::lower_bound(m_rowBottoms.cbegin(), m_rowBottoms.cend(), top) - m_rowBottoms.cbegin());
@@ -241,9 +229,23 @@ void DocumentView::visibleRange(int* first, int* last) const
     *last = std::max(*first, i - 1);
 }
 
+// The tiles of a page bigger than kTileThreshold that are on screen, in physical pixels from the page's corner.
+QVector<QRect> DocumentView::visibleTiles(int page) const
+{
+    const QRectF r = pageViewRect(page);
+    const QRectF vis = r.intersected(QRectF(viewport()->rect()));
+    if (vis.isEmpty()) return {};
+    const qreal dpr = viewport()->devicePixelRatioF();
+    const QRect phys = QRectF((vis.topLeft() - r.topLeft()) * dpr, vis.size() * dpr).toAlignedRect();
+    QVector<QRect> tiles;
+    for (int ty = phys.top() / kTileSize; ty <= phys.bottom() / kTileSize; ++ty)
+        for (int tx = phys.left() / kTileSize; tx <= phys.right() / kTileSize; ++tx)
+            tiles.append(QRect(tx * kTileSize, ty * kTileSize, kTileSize, kTileSize));
+    return tiles;
+}
+
 void DocumentView::updateCurrentPage()
 {
-    if (m_pageRects.isEmpty()) return;
     const double y = verticalScrollBar()->value() + viewport()->height() * 0.3;
     auto it = std::lower_bound(m_rowBottoms.cbegin(), m_rowBottoms.cend(), y - kGap);
     const int page = std::clamp(int(it - m_rowBottoms.cbegin()), 0, int(m_rowBottoms.size()) - 1);
@@ -294,14 +296,12 @@ int DocumentView::pageAt(QPointF viewPos) const
 
 QPointF DocumentView::viewToPage(QPointF viewPos, int* pageOut) const
 {
-    *pageOut = -1;
-    if (m_pageRects.isEmpty()) return {};
     // Nearest page by vertical distance.
     const double y = viewPos.y() - contentOffset().y();
     auto it = std::lower_bound(m_rowBottoms.cbegin(), m_rowBottoms.cend(), y - kGap / 2);
     int page = std::clamp(int(it - m_rowBottoms.cbegin()), 0, int(m_rowBottoms.size()) - 1);
     // Two pages: the search finds the left one of the row.
-    if (m_twoPage && page + 1 < m_pageRects.size() && page % 2 == 0) {
+    if (m_twoPage && page + 1 < m_pageRects.size()) {
         const double x = viewPos.x() - contentOffset().x();
         if (x > (m_pageRects[page].right() + m_pageRects[page + 1].left()) / 2) ++page;
     }
@@ -314,32 +314,22 @@ QPointF DocumentView::viewToPage(QPointF viewPos, int* pageOut) const
 void DocumentView::setZoomMode(ZoomMode mode)
 {
     m_zoomMode = mode;
-    invalidateRenders();
     relayout(true);
 }
 
 void DocumentView::setZoom(double zoom, QPointF anchor)
 {
     m_zoomMode = ZoomMode::Custom;
-    setZoomInternal(zoom, anchor);
-}
-
-void DocumentView::setZoomInternal(double zoom, QPointF anchor)
-{
     zoom = std::clamp(zoom, kMinZoom, kMaxZoom);
     if (anchor.x() < 0) anchor = QPointF(viewport()->width() / 2.0, viewport()->height() / 2.0);
     // Keep the point under the cursor fixed.
-    int page = -1;
+    int page;
     const QPointF pt = viewToPage(anchor, &page);
     applyZoom(zoom);
     relayout(false);
-    if (page >= 0) {
-        const QPointF v = pageToView(page, pt);
-        horizontalScrollBar()->setValue(horizontalScrollBar()->value() + int(std::round(v.x() - anchor.x())));
-        verticalScrollBar()->setValue(verticalScrollBar()->value() + int(std::round(v.y() - anchor.y())));
-    }
-    viewport()->update();
-    emit zoomChanged();
+    const QPointF v = pageToView(page, pt);
+    horizontalScrollBar()->setValue(horizontalScrollBar()->value() + int(std::round(v.x() - anchor.x())));
+    verticalScrollBar()->setValue(verticalScrollBar()->value() + int(std::round(v.y() - anchor.y())));
 }
 
 void DocumentView::zoomIn()
@@ -380,15 +370,13 @@ void DocumentView::setTool(ToolMode tool)
     if (tool != ToolMode::Select) m_annots->clearSelection();
     m_tool = tool;
     updateCursor(viewport()->mapFromGlobal(QCursor::pos()));
-    emit toolChanged(tool);
 }
 
 void DocumentView::goToPage(int page)
 {
     stopGlide();
-    if (m_pageRects.isEmpty()) return;
     page = std::clamp(page, 0, int(m_pageRects.size()) - 1);
-    if (!m_laidOut || viewport()->height() <= 50) {
+    if (viewport()->height() <= 50) {
         m_pendingPage = page;   // applied once we have a real size
         return;
     }
@@ -418,7 +406,6 @@ void DocumentView::setTwoPage(bool on)
     if (on == m_twoPage) return;
     const int page = m_currentPage;
     m_twoPage = on;
-    invalidateRenders();
     relayout(false);
     goToPage(page);
 }
@@ -497,7 +484,6 @@ void DocumentView::scrollToRect(int page, const QRectF& rectPt)
         verticalScrollBar()->setValue(verticalScrollBar()->value() + int(v.center().y() - vp.height() / 2));
     if (v.left() < 0 || v.right() > vp.width())
         horizontalScrollBar()->setValue(horizontalScrollBar()->value() + int(v.center().x() - vp.width() / 2));
-    viewport()->update();
 }
 
 // ---------------------------------------------------------------- rendering
@@ -523,7 +509,6 @@ void DocumentView::onDprChanged()
 
 void DocumentView::requestPages(int first, int last)
 {
-    if (last < first) return;
     // Scrolled far away: what's queued is useless.
     if (m_lastLast >= 0 && (first > m_lastLast + kPrefetchAhead || last < m_lastFirst - kPrefetchAhead))
         invalidateRenders();
@@ -534,15 +519,8 @@ void DocumentView::requestPages(int first, int last)
     const double phys = logicalScale() * dpr;
     const int gen = m_generation->load();
     const int n = m_doc->pageCount();
-    QPointer<DocumentView> self(this);
-    // A prefetched page finishing off screen must not submit an extra
-    // frame midway between two scrolling frames.
-    auto done = [self](int page) {
-        if (self && page >= self->m_lastFirst && page <= self->m_lastLast)
-            self->viewport()->update();
-    };
 
-    auto requestWhole = [&](int page, double scale, int priority) {
+    auto request = [&](int page, double scale, int priority, const QRect& tile = {}) {
         RenderQueue::Request r;
         r.doc = m_doc;
         r.page = page;
@@ -551,10 +529,15 @@ void DocumentView::requestPages(int first, int last)
         r.rotation = m_rotation;
         r.dark = m_dark;
         r.version = m_doc->pageVersion(page);
+        r.tile = tile;
         r.priority = priority;
         r.generation = m_generation;
         r.requestGeneration = gen;
-        RenderQueue::instance().request(r, this, [done, page] { done(page); });
+        // A prefetched page finishing off screen must not submit an extra
+        // frame midway between two scrolling frames.
+        RenderQueue::instance().request(r, this, [this, page] {
+            if (page >= m_lastFirst && page <= m_lastLast) viewport()->update();
+        });
     };
 
     // While the zoom is still changing (a pinch, or resizing in a fit mode), pages off
@@ -564,37 +547,17 @@ void DocumentView::requestPages(int first, int last)
     const int after = settling ? 0 : m_scrollDir < 0 ? kPrefetchBehind : kPrefetchAhead;
     for (int page = std::max(0, first - before); page <= std::min(n - 1, last + after); ++page) {
         const bool visible = page >= first && page <= last;
-        const QRectF b = m_doc->pageBounds(page);
-        const QSize px = RenderQueue::pagePixelSize(b, phys, m_rotation);
+        const QSize px = RenderQueue::pagePixelSize(m_doc->pageBounds(page), phys, m_rotation);
         const bool tiled = px.width() > kTileThreshold || px.height() > kTileThreshold;
         if (!tiled) {
-            requestWhole(page, phys, visible ? RenderQueue::Visible : RenderQueue::Nearby);
+            request(page, phys, visible ? RenderQueue::Visible : RenderQueue::Nearby);
             continue;
         }
         // Low-resolution base image (also becomes the placeholder), then visible tiles.
         const double baseScale = phys * double(2048) / std::max(px.width(), px.height());
-        requestWhole(page, baseScale, visible ? RenderQueue::Visible + 1 : RenderQueue::Nearby);
+        request(page, baseScale, visible ? RenderQueue::Visible + 1 : RenderQueue::Nearby);
         if (!visible) continue;
-        const QRectF vr = pageViewRect(page);
-        const QRectF vis = vr.intersected(QRectF(viewport()->rect()));
-        if (vis.isEmpty()) continue;
-        const QRect physVis = QRectF((vis.topLeft() - vr.topLeft()) * dpr, vis.size() * dpr).toAlignedRect();
-        for (int ty = physVis.top() / kTileSize; ty <= physVis.bottom() / kTileSize; ++ty)
-            for (int tx = physVis.left() / kTileSize; tx <= physVis.right() / kTileSize; ++tx) {
-                RenderQueue::Request r;
-                r.doc = m_doc;
-                r.page = page;
-                r.boundsPt = b;
-                r.scale = phys;
-                r.rotation = m_rotation;
-                r.dark = m_dark;
-                r.version = m_doc->pageVersion(page);
-                r.tile = QRect(tx * kTileSize, ty * kTileSize, kTileSize, kTileSize);
-                r.priority = RenderQueue::Visible;
-                r.generation = m_generation;
-                r.requestGeneration = gen;
-                RenderQueue::instance().request(r, this, [done, page] { done(page); });
-            }
+        for (const QRect& tile : visibleTiles(page)) request(page, phys, RenderQueue::Visible, tile);
     }
 }
 
@@ -637,7 +600,7 @@ void DocumentView::paintPage(QPainter& p, int page, const QRect& clip)
     QImage img;
     if (!tiled) img = cache.get(RenderQueue::key(m_doc.get(), page, phys, m_rotation, m_dark, version));
     // The sharp image is opaque and covers the page: no need to paint under it.
-    if (img.isNull() || img.size() != px) p.fillRect(r, m_dark ? QColor(24, 24, 24) : Qt::white);
+    if (img.size() != px) p.fillRect(r, m_dark ? QColor(24, 24, 24) : Qt::white);
 
     auto drawFallback = [&] {
         const QImage fb = cache.fallback(RenderQueue::pageKey(m_doc.get(), page, m_rotation, m_dark));
@@ -661,16 +624,10 @@ void DocumentView::paintPage(QPainter& p, int page, const QRect& clip)
         }
     } else {
         drawFallback();
-        const QRectF vis = r.intersected(QRectF(viewport()->rect()));
-        if (!vis.isEmpty()) {
-            const QRect physVis = QRectF((vis.topLeft() - r.topLeft()) * dpr, vis.size() * dpr).toAlignedRect();
-            for (int ty = physVis.top() / kTileSize; ty <= physVis.bottom() / kTileSize; ++ty)
-                for (int tx = physVis.left() / kTileSize; tx <= physVis.right() / kTileSize; ++tx) {
-                    const QRect tile(tx * kTileSize, ty * kTileSize, kTileSize, kTileSize);
-                    QImage img = cache.get(RenderQueue::key(m_doc.get(), page, phys, m_rotation, m_dark, version, tile));
-                    if (img.isNull()) continue;
-                    drawSharp(r.topLeft() + QPointF(tile.topLeft()) / dpr, img);
-                }
+        for (const QRect& tile : visibleTiles(page)) {
+            QImage img = cache.get(RenderQueue::key(m_doc.get(), page, phys, m_rotation, m_dark, version, tile));
+            if (img.isNull()) continue;
+            drawSharp(r.topLeft() + QPointF(tile.topLeft()) / dpr, img);
         }
     }
 
@@ -688,8 +645,7 @@ void DocumentView::paintPage(QPainter& p, int page, const QRect& clip)
     }
     if (m_selection->page() == page && m_selection->hasSelection()) {
         QColor c = palette().color(QPalette::Highlight);
-        if (m_tool == ToolMode::Highlight || m_tool == ToolMode::Underline || m_tool == ToolMode::StrikeOut)
-            c = ToolOptions::instance().color(m_tool);
+        if (toolMarksText(m_tool)) c = ToolOptions::instance().color(m_tool);
         c.setAlpha(90);
         p.setBrush(c);
         for (const QuadF& q : m_selection->quads()) p.drawPolygon(t.map(q.polygon()));
@@ -742,11 +698,11 @@ void DocumentView::handleTablet(QTabletEvent* e)
 {
     const QPointF pos = e->position();
     const bool eraserTip = e->pointerType() == QPointingDevice::PointerType::Eraser;
-    int page = -1;
+    const int page = pageAt(pos);
     switch (e->type()) {
     case QEvent::TabletPress: {
-        const QPointF pt = viewToPage(pos, &page);
-        if (pageAt(pos) < 0) return;
+        if (page < 0) return;
+        const QPointF pt = viewToPageOn(page, pos);
         m_tabletDown = true;
         if (eraserTip) {
             m_annots->eraseAt(page, pt, 6 / logicalScale());
@@ -760,8 +716,7 @@ void DocumentView::handleTablet(QTabletEvent* e)
     case QEvent::TabletMove:
         if (!m_tabletDown) return;
         if (m_press == Press::Erase) {
-            const QPointF pt = viewToPage(pos, &page);
-            if (pageAt(pos) >= 0) m_annots->eraseAt(page, pt, 6 / logicalScale());
+            if (page >= 0) m_annots->eraseAt(page, viewToPageOn(page, pos), 6 / logicalScale());
         } else if (m_press == Press::Pen) {
             m_annots->extendStroke(viewToPageOn(m_annots->strokePage(), pos), e->pressure());
         }
@@ -874,8 +829,7 @@ void DocumentView::glideBy(QPointF delta, SmoothScroller::Input input)
 
 bool DocumentView::eventFilter(QObject* watched, QEvent* e)
 {
-    if (watched == m_glideWindow && e->type() == QEvent::UpdateRequest && m_glide.active())
-        glideFrame();
+    if (watched == m_glideWindow && e->type() == QEvent::UpdateRequest) glideFrame();
     return QAbstractScrollArea::eventFilter(watched, e);
 }
 
@@ -936,11 +890,10 @@ void DocumentView::mousePressEvent(QMouseEvent* e)
     }
     if (e->button() != Qt::LeftButton) return;
 
-    int page = -1;
+    int page;
     const QPointF pt = viewToPage(pos, &page);
     const bool onPage = pageAt(pos) >= 0;
     m_pressPage = page;
-    if (page < 0) return;
 
     switch (m_tool) {
     case ToolMode::Select:
@@ -951,14 +904,14 @@ void DocumentView::mousePressEvent(QMouseEvent* e)
         if (m_lastDoubleClick.isValid() && m_lastDoubleClick.elapsed() < QApplication::doubleClickInterval() &&
             QLineF(pos, m_lastDoubleClickPos).length() < 6) {
             m_lastDoubleClick.invalidate();
-            m_selection->selectLine(page, pt);
+            m_selection->selectAt(page, pt, FZ_SELECT_LINES);
             m_press = Press::WordSelected;
             return;
         }
         if (m_tool == ToolMode::Select && onPage && m_doc->isPdf()) {
             const int hit = m_doc->annotationAt(page, pt, 3 / logicalScale());
-            if (hit >= 0 && m_annots->hasSelection() && m_annots->selectedPage() == page &&
-                m_annots->selectedIndex() == hit && m_annots->selectedMovable()) {
+            if (hit >= 0 && m_annots->selectedPage() == page && m_annots->selectedIndex() == hit &&
+                m_annots->selectedMovable()) {
                 m_annots->beginMove(pt);
                 m_press = Press::MoveAnnot;
                 return;
@@ -1025,9 +978,8 @@ void DocumentView::mouseMoveEvent(QMouseEvent* e)
         m_annots->extendStroke(viewToPageOn(m_annots->strokePage(), pos), 0.5);
         break;
     case Press::Erase: {
-        int page = -1;
-        const QPointF pt = viewToPage(pos, &page);
-        if (pageAt(pos) >= 0) m_annots->eraseAt(page, pt, 4 / logicalScale());
+        const int page = pageAt(pos);
+        if (page >= 0) m_annots->eraseAt(page, viewToPageOn(page, pos), 4 / logicalScale());
         break;
     }
     default:
@@ -1048,20 +1000,20 @@ void DocumentView::mouseReleaseEvent(QMouseEvent* e)
     case Press::SelectText:
         if (!m_dragging) {
             m_selection->clear();
-            if (m_tool == ToolMode::Select || m_tool == ToolMode::Browse) {
+            if (m_tool == ToolMode::Select) {
                 if (followLinkAt(pos)) break;
                 if (m_pressAnnot >= 0) {
                     m_annots->selectAnnotation(m_pressPage, m_pressAnnot);
                     if (m_annots->selectedType() == PDF_ANNOT_TEXT) m_annots->editSelectedNote();
                 }
             }
-        } else if (m_tool == ToolMode::Highlight || m_tool == ToolMode::Underline || m_tool == ToolMode::StrikeOut) {
+        } else if (toolMarksText(m_tool)) {
             m_annots->addMarkup(m_tool, m_selection->page(), m_selection->quads());
             m_selection->clear();
         }
         break;
     case Press::WordSelected:
-        if (m_tool == ToolMode::Highlight || m_tool == ToolMode::Underline || m_tool == ToolMode::StrikeOut) {
+        if (toolMarksText(m_tool)) {
             m_annots->addMarkup(m_tool, m_selection->page(), m_selection->quads());
             m_selection->clear();
         }
@@ -1076,11 +1028,11 @@ void DocumentView::mouseReleaseEvent(QMouseEvent* e)
         m_annots->endStroke();
         break;
     case Press::Note:
-        if (!m_dragging && m_pressPage >= 0) {
+        if (!m_dragging) {
             const QPointF pt = viewToPageOn(m_pressPage, pos);
             const int hit = m_doc->annotationAt(m_pressPage, pt, 2 / logicalScale());
             m_annots->selectAnnotation(m_pressPage, hit);
-            if (hit >= 0 && m_annots->selectedType() == PDF_ANNOT_TEXT)
+            if (m_annots->selectedType() == PDF_ANNOT_TEXT)
                 m_annots->editSelectedNote();
             else
                 m_annots->createNote(m_pressPage, pt);
@@ -1094,15 +1046,13 @@ void DocumentView::mouseReleaseEvent(QMouseEvent* e)
 void DocumentView::mouseDoubleClickEvent(QMouseEvent* e)
 {
     if (e->button() != Qt::LeftButton) return;
-    if (m_tool != ToolMode::Select && m_tool != ToolMode::Highlight && m_tool != ToolMode::Underline &&
-        m_tool != ToolMode::StrikeOut) {
+    if (m_tool != ToolMode::Select && !toolMarksText(m_tool)) {
         mousePressEvent(e);
         return;
     }
-    int page = -1;
-    const QPointF pt = viewToPage(e->position(), &page);
-    if (page < 0 || pageAt(e->position()) < 0) return;
-    m_selection->selectWord(page, pt);
+    const int page = pageAt(e->position());
+    if (page < 0) return;
+    m_selection->selectAt(page, viewToPageOn(page, e->position()), FZ_SELECT_WORDS);
     m_lastDoubleClick.start();
     m_lastDoubleClickPos = e->position();
     m_press = Press::WordSelected;
@@ -1143,7 +1093,7 @@ void DocumentView::contextMenuEvent(QContextMenuEvent* e)
     QMenu menu(this);
     const QPointF pos = e->pos();
     const int page = pageAt(pos);
-    if (hasSelection()) menu.addAction(tr("Copy"), this, &DocumentView::copySelection);
+    if (m_selection->hasSelection()) menu.addAction(tr("Copy"), this, &DocumentView::copySelection);
     if (page >= 0 && m_doc->isPdf()) {
         const QPointF pt = viewToPageOn(page, pos);
         const int hit = m_doc->annotationAt(page, pt, 3 / logicalScale());
@@ -1228,11 +1178,6 @@ void DocumentView::openExternalLink(const QString& uri)
         if (box.exec() != QMessageBox::Open) return;
     }
     QDesktopServices::openUrl(QUrl(uri));
-}
-
-bool DocumentView::hasSelection() const
-{
-    return m_selection->hasSelection();
 }
 
 void DocumentView::copySelection()
