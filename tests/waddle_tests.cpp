@@ -217,6 +217,8 @@ private slots:
     void annotationMarkdown();
     void bookmarkToggling();
     void navigationHistory();
+    void jumpWithinCurrentPage();
+    void destinationsOnRotatedPages();
     void twoPageLayout();
     void tryLinksDoesNotBlock();
     void wheelZoomWithCtrlAndSuper();
@@ -2003,6 +2005,65 @@ void WaddleTests::navigationHistory()
     QCOMPARE(view.currentPage(), 4);
     view.jumpToPage(1);                // a new jump drops what was ahead
     QVERIFY(!view.canGoForward());
+}
+
+void WaddleTests::jumpWithinCurrentPage()
+{
+    DocumentView view(openDoc(makePdf(QStringLiteral("home.pdf"), 3)));
+    view.resize(900, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    QScrollBar* bar = view.verticalScrollBar();
+    const int top = bar->value();
+    bar->setValue(top + 200);
+    QCOMPARE(view.currentPage(), 0);
+    QTest::keyClick(&view, Qt::Key_Home);
+    const int home = bar->value();
+    QVERIFY(home <= 12);
+    QVERIFY(view.canGoBack());
+    view.goBack();
+    QVERIFY(qAbs(bar->value() - top - 200) <= 1);
+    view.jumpToPage(0);
+    while (view.canGoBack()) view.goBack();
+    bar->setValue(home);
+    view.jumpToPage(0);   // nothing moves, so there is nothing to go back to
+    QVERIFY(!view.canGoBack());
+}
+
+void WaddleTests::destinationsOnRotatedPages()
+{
+    const QString page = QStringLiteral("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>");
+    const auto entry = [](const char* dest, int next) {
+        return QStringLiteral("<< /Title (t) /Parent 3 0 R /Dest [8 0 R %1] %2 >>").arg(QString::fromLatin1(dest),
+            next ? QStringLiteral("/Next %1 0 R").arg(next) : QString());
+    };
+    auto doc = openDoc(writeRawPdf(QStringLiteral("destinations.pdf"), {
+        QStringLiteral("<< /Type /Catalog /Pages 2 0 R /Outlines 3 0 R >>"),
+        QStringLiteral("<< /Type /Pages /Kids [7 0 R 8 0 R 9 0 R] /Count 3 >>"),
+        QStringLiteral("<< /First 4 0 R /Last 6 0 R /Count 3 >>"),
+        entry("/FitH 300", 5), entry("/XYZ null 300 null", 6), entry("/XYZ 72 300 null", 0), page, page, page}));
+    QVERIFY(doc->addNote(1, QPointF(300, 700), QStringLiteral("note"), Qt::yellow));
+    DocumentView view(doc);
+    view.resize(900, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    const QVector<OutlineItem> outline = doc->outline();
+    QCOMPARE(outline.size(), 3);
+    const QRectF window = view.viewport()->rect();
+    for (int rotation : {0, 90, 180, 270}) {
+        view.setRotation(rotation);
+        for (const OutlineItem& item : outline) {
+            view.goToPage(0);
+            view.goToLocation(item.page, item.pos);
+            QCOMPARE(view.currentPage(), 1);
+            const QPointF pt = view.pageToView(1, QPointF(72, 492));   // 300 from the bottom
+            QVERIFY(window.contains(pt));
+            if (rotation == 0) QVERIFY(pt.y() < 20);
+        }
+        view.goToPage(0);
+        view.revealAnnotation(1, 0);
+        QVERIFY(window.contains(view.pageRectToView(1, doc->annotations(1)[0].rect)));
+    }
 }
 
 void WaddleTests::twoPageLayout()

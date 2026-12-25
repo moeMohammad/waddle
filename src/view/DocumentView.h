@@ -51,7 +51,7 @@ public:
 
     int currentPage() const { return m_currentPage; }
     void goToPage(int page);
-    void goToLocation(int page, QPointF pt);   // pt in page space; NaN y = top of page
+    void goToLocation(int page, QPointF pt);   // pt in page space; NaN y = top of page, NaN x = its edge
     // Like goToPage/goToLocation, for jumps the user may want to come back from.
     void jumpToPage(int page);
     void jumpToLocation(int page, QPointF pt);
@@ -111,7 +111,8 @@ private:
 
     Position currentPosition() const;
     void restorePosition(const Position& pos);
-    void rememberPosition();
+    void rememberPosition(const Position& from);
+    void scrollToTop(double viewY);
 
     void relayout(bool keepPosition);
     void updateScrollBars();

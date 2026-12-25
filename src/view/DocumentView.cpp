@@ -396,10 +396,19 @@ void DocumentView::goToPage(int page)
 void DocumentView::goToLocation(int page, QPointF pt)
 {
     if (page < 0 || page >= m_pageRects.size()) return;
-    if (std::isnan(pt.y()) || std::isnan(pt.x())) return goToPage(page);
     goToPage(page);
-    const QPointF v = pageToView(page, QPointF(m_doc->pageBounds(page).x(), pt.y()));
-    verticalScrollBar()->setValue(verticalScrollBar()->value() + int(v.y()) - int(kGap));
+    if (std::isnan(pt.y())) return;
+    // The edge that a rotated page has at the top.
+    const QRectF b = m_doc->pageBounds(page);
+    if (std::isnan(pt.x())) pt.setX(m_rotation == 270 ? b.right() : b.left());
+    // On a rotated page the text after the point isn't below it, so only bring the point into view.
+    if (m_rotation == 0) scrollToTop(pageToView(page, pt).y());
+    else scrollToRect(page, QRectF(pt, QSizeF()));
+}
+
+void DocumentView::scrollToTop(double viewY)
+{
+    verticalScrollBar()->setValue(verticalScrollBar()->value() + int(viewY) - int(kGap));
     updateCurrentPage();
 }
 
@@ -419,7 +428,9 @@ void DocumentView::revealAnnotation(int page, int index)
 {
     for (const AnnotInfo& a : m_doc->annotations(page)) {
         if (a.index != index) continue;
-        jumpToLocation(page, a.rect.topLeft());
+        rememberPosition(currentPosition());
+        goToPage(page);
+        scrollToTop(pageRectToView(page, a.rect).top());
         m_annots->selectAnnotation(page, index);
         setFocus();
         return;
@@ -443,9 +454,9 @@ void DocumentView::restorePosition(const Position& pos)
     updateCurrentPage();
 }
 
-void DocumentView::rememberPosition()
+void DocumentView::rememberPosition(const Position& from)
 {
-    m_back.append(currentPosition());
+    m_back.append(from);
     if (m_back.size() > kMaxHistory) m_back.removeFirst();
     m_forward.clear();
     emit historyChanged();
@@ -453,14 +464,15 @@ void DocumentView::rememberPosition()
 
 void DocumentView::jumpToPage(int page)
 {
-    if (page == m_currentPage) return;
-    rememberPosition();
+    const Position from = currentPosition();
+    const int before = verticalScrollBar()->value();
     goToPage(page);
+    if (verticalScrollBar()->value() != before) rememberPosition(from);
 }
 
 void DocumentView::jumpToLocation(int page, QPointF pt)
 {
-    rememberPosition();
+    rememberPosition(currentPosition());
     goToLocation(page, pt);
 }
 
