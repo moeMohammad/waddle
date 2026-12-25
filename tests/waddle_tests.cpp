@@ -204,6 +204,7 @@ private slots:
     void updateReplacesAppImage();
     void zoomShortcutsAndBox();
     void settingsReachEveryWindow();
+    void filesFromLauncher();
     void mainWindowScreenshot();
     void updateInstallAndRestart();   // last: it quits every window
 
@@ -2141,6 +2142,27 @@ void WaddleTests::settingsReachEveryWindow()
     QCOMPARE(widthB->value(), before + 5);
     widthB->setValue(before);
     QCOMPARE(widthA->value(), before);
+}
+
+void WaddleTests::filesFromLauncher()
+{
+    const QString a = makePdf(QStringLiteral("launched-a.pdf"), 1);
+    const QString b = makePdf(QStringLiteral("launched-b.pdf"), 1);
+    auto* first = new MainWindow;
+    first->show();
+    QVERIFY(first->openFile(a));
+    Settings::setOpenInNewWindow(true);
+    MainWindow::openFromLauncher({a}, {});   // already open: no empty window
+    QCOMPARE(MainWindow::windows().size(), 1);
+    MainWindow::openFromLauncher({b}, {});
+    QCOMPARE(MainWindow::windows().size(), 2);
+    Settings::setOpenInNewWindow(false);
+
+    // The window that has the file comes forward, not the last one.
+    QTRY_VERIFY(MainWindow::windows().last()->isActiveWindow());
+    MainWindow::openFromLauncher({a}, {});
+    QTRY_VERIFY(first->isActiveWindow());
+    for (MainWindow* w : MainWindow::windows()) delete w;
 }
 
 void WaddleTests::mainWindowScreenshot()

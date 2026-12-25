@@ -29,8 +29,10 @@ public:
     void openFiles(const QStringList& paths);
     bool openFile(const QString& path, const Settings::FileState& state = {});
     void restoreSession();
-    void activateWithToken(const QByteArray& token);
 
+    // Opens files a later launch forwarded, in a new window if the user wants that, and
+    // brings the window that shows them to the front.
+    static void openFromLauncher(const QStringList& paths, const QByteArray& token);
     static QList<MainWindow*> windows();
     // Writes the tabs of all open windows as one session.
     static void saveSession();
@@ -52,6 +54,8 @@ private:
     DocumentTab* currentTab() const;
     DocumentTab* tabAt(int index) const;
     int findTab(const QString& path) const;
+    static MainWindow* windowWithFile(const QString& path);
+    void activateWithToken(const QByteArray& token);
     void closeTab(int index);
     void reopenClosedTab();
     void onCurrentTabChanged();

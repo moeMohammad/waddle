@@ -481,6 +481,28 @@ void MainWindow::openFiles(const QStringList& paths)
     for (const QString& p : paths) openFile(p);
 }
 
+MainWindow* MainWindow::windowWithFile(const QString& path)
+{
+    for (MainWindow* w : g_windows)
+        if (w->findTab(path) >= 0) return w;
+    return nullptr;
+}
+
+void MainWindow::openFromLauncher(const QStringList& paths, const QByteArray& token)
+{
+    auto* target = qobject_cast<MainWindow*>(QApplication::activeWindow());
+    if (!target && !g_windows.isEmpty()) target = g_windows.last();
+    const bool anyNew = std::any_of(paths.cbegin(), paths.cend(), [](const QString& p) { return !windowWithFile(p); });
+    if (!target || (Settings::openInNewWindow() && anyNew)) {
+        target = new MainWindow;
+        target->show();
+    }
+    target->openFiles(paths);
+    // A file that was already open may be in another window.
+    if (MainWindow* w = paths.isEmpty() ? nullptr : windowWithFile(paths.last())) target = w;
+    target->activateWithToken(token);
+}
+
 bool MainWindow::openFile(const QString& path, const Settings::FileState& state)
 {
     if (!QFileInfo::exists(path)) {
