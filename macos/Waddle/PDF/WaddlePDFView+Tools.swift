@@ -9,7 +9,7 @@ extension WaddlePDFView {
     func editableAnnotation(at p: NSPoint) -> (annotation: PDFAnnotation, page: PDFPage)? {
         guard let page = page(for: p, nearest: false) else { return nil }
         let pp = convert(p, to: page)
-        let slop = 3 / max(scaleFactor, 0.01)
+        let slop = 3 / scaleFactor
         for a in page.annotations.reversed() where AnnotationFactory.isEditable(a) {
             guard a.bounds.insetBy(dx: -slop, dy: -slop).contains(pp) else { continue }
             if AnnotationFactory.subtype(a) == "Ink",
@@ -20,7 +20,7 @@ extension WaddlePDFView {
     }
 
     private func inkTolerance(_ a: PDFAnnotation) -> CGFloat {
-        max(6 / max(scaleFactor, 0.01), a.border?.lineWidth ?? 1)
+        max(6 / scaleFactor, a.border?.lineWidth ?? 1)
     }
 
     // MARK: Select tool: select, move, edit
