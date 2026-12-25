@@ -639,7 +639,7 @@ void MainWindow::updateActions()
     updatePageWidgets();
     updateZoomWidgets();
     m_permanentStatus->setText(has && !pdf ? tr("Read-only format") : QString());
-    if (has && !pdf && toolNeedsPdf(t->view()->tool())) setTool(ToolMode::Select);
+    if (has && !pdf && toolNeedsPdf(currentTool())) setTool(ToolMode::Select);
 }
 
 void MainWindow::updatePageWidgets()

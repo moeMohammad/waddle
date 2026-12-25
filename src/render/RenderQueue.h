@@ -43,8 +43,9 @@ public:
     static QString pageKey(const Document* doc, int page, int rotation, bool dark);
     static QSize pagePixelSize(const QRectF& boundsPt, double scale, int rotation);
 
-    // Renders unless already cached or in flight. onDone runs on the UI thread,
-    // only if receiver still exists.
+    // Renders unless already cached or in flight for the same owner. A failed
+    // render is cached as a null image. onDone runs on the UI thread, only if
+    // receiver still exists.
     void request(const Request& r, QObject* receiver, std::function<void()> onDone);
 
     // Synchronous rendering helper (used by workers, and by printing on the UI thread).

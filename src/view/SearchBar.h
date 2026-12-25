@@ -29,6 +29,7 @@ protected:
 
 private:
     void startSearch();
+    void closeBar();
     void updateLabel();
 
     SearchController* m_controller = nullptr;

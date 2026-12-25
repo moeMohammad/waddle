@@ -51,7 +51,7 @@ public:
 
     int currentPage() const { return m_currentPage; }
     void goToPage(int page);
-    void goToLocation(int page, QPointF pt);   // pt in page space; NaN y = top of page
+    void goToLocation(int page, QPointF pt);   // pt in page space; NaN y = top of page, NaN x = its edge
     // Like goToPage/goToLocation, for jumps the user may want to come back from.
     void jumpToPage(int page);
     void jumpToLocation(int page, QPointF pt);
@@ -75,6 +75,8 @@ public:
     QRectF pageRectToView(int page, const QRectF& r) const;
     int pageAt(QPointF viewPos) const;                           // -1 if between pages
     QRectF pageViewRect(int page) const;
+
+    bool isBusy() const;   // a mouse or pen drag is going on, or a text box is open
 
     void copySelection();
     void selectAll();
@@ -109,7 +111,8 @@ private:
 
     Position currentPosition() const;
     void restorePosition(const Position& pos);
-    void rememberPosition();
+    void rememberPosition(const Position& from);
+    void scrollToTop(double viewY);
 
     void relayout(bool keepPosition);
     void updateScrollBars();
@@ -170,6 +173,7 @@ private:
 
     // input state
     Press m_press = Press::None;
+    Qt::MouseButton m_pressButton = Qt::NoButton;   // the one that ends m_press
     QPointF m_pressPos;
     QPoint m_panLast;
     int m_pressPage = -1;
@@ -177,6 +181,9 @@ private:
     bool m_dragging = false;
     QElapsedTimer m_lastDoubleClick;
     QPointF m_lastDoubleClickPos;
+    int m_markedPage = -1;           // where a double click last marked a word,
+    quint64 m_markedVersion = 0;     // and the page's version after that
+    bool m_replaceMarkedWord = false;
     bool m_tabletDown = false;
     bool m_linkHintShown = false;   // the status bar shows the link under the cursor
 };

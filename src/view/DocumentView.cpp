@@ -87,7 +87,10 @@ DocumentView::DocumentView(std::shared_ptr<Document> doc, QWidget* parent)
         viewport()->update();
     });
     connect(m_doc.get(), &Document::pageSizesChanged, this, [this] { relayout(true); });
-    connect(m_doc.get(), &Document::reloaded, this, &DocumentView::invalidateRenders);
+    connect(m_doc.get(), &Document::reloaded, this, [this] {
+        invalidateRenders();
+        m_search->repeat(m_currentPage);
+    });
 
     relayout(false);
 }
@@ -173,7 +176,9 @@ void DocumentView::relayout(bool keepPosition)
     }
     updateScrollBars();
 
-    if (anchorPage >= 0 && !std::isnan(anchorPt.y())) {
+    if (anchorPage >= n) {   // the reloaded file is shorter
+        goToPage(n - 1);
+    } else if (anchorPage >= 0 && !std::isnan(anchorPt.y())) {
         const QPointF v = pageToView(anchorPage, anchorPt);
         verticalScrollBar()->setValue(verticalScrollBar()->value() + int(std::round(v.y())));
     }
@@ -391,10 +396,19 @@ void DocumentView::goToPage(int page)
 void DocumentView::goToLocation(int page, QPointF pt)
 {
     if (page < 0 || page >= m_pageRects.size()) return;
-    if (std::isnan(pt.y()) || std::isnan(pt.x())) return goToPage(page);
     goToPage(page);
-    const QPointF v = pageToView(page, QPointF(m_doc->pageBounds(page).x(), pt.y()));
-    verticalScrollBar()->setValue(verticalScrollBar()->value() + int(v.y()) - int(kGap));
+    if (std::isnan(pt.y())) return;
+    // The edge that a rotated page has at the top.
+    const QRectF b = m_doc->pageBounds(page);
+    if (std::isnan(pt.x())) pt.setX(m_rotation == 270 ? b.right() : b.left());
+    // On a rotated page the text after the point isn't below it, so only bring the point into view.
+    if (m_rotation == 0) scrollToTop(pageToView(page, pt).y());
+    else scrollToRect(page, QRectF(pt, QSizeF()));
+}
+
+void DocumentView::scrollToTop(double viewY)
+{
+    verticalScrollBar()->setValue(verticalScrollBar()->value() + int(viewY) - int(kGap));
     updateCurrentPage();
 }
 
@@ -414,7 +428,9 @@ void DocumentView::revealAnnotation(int page, int index)
 {
     for (const AnnotInfo& a : m_doc->annotations(page)) {
         if (a.index != index) continue;
-        jumpToLocation(page, a.rect.topLeft());
+        rememberPosition(currentPosition());
+        goToPage(page);
+        scrollToTop(pageRectToView(page, a.rect).top());
         m_annots->selectAnnotation(page, index);
         setFocus();
         return;
@@ -438,9 +454,9 @@ void DocumentView::restorePosition(const Position& pos)
     updateCurrentPage();
 }
 
-void DocumentView::rememberPosition()
+void DocumentView::rememberPosition(const Position& from)
 {
-    m_back.append(currentPosition());
+    m_back.append(from);
     if (m_back.size() > kMaxHistory) m_back.removeFirst();
     m_forward.clear();
     emit historyChanged();
@@ -448,14 +464,15 @@ void DocumentView::rememberPosition()
 
 void DocumentView::jumpToPage(int page)
 {
-    if (page == m_currentPage) return;
-    rememberPosition();
+    const Position from = currentPosition();
+    const int before = verticalScrollBar()->value();
     goToPage(page);
+    if (verticalScrollBar()->value() != before) rememberPosition(from);
 }
 
 void DocumentView::jumpToLocation(int page, QPointF pt)
 {
-    rememberPosition();
+    rememberPosition(currentPosition());
     goToLocation(page, pt);
 }
 
@@ -874,6 +891,7 @@ void DocumentView::stopGlide()
 
 void DocumentView::mousePressEvent(QMouseEvent* e)
 {
+    if (m_press != Press::None && e->buttons() != e->button()) return;   // a second button during a drag
     stopGlide();
     setFocus();
     const QPointF pos = e->position();
@@ -881,6 +899,7 @@ void DocumentView::mousePressEvent(QMouseEvent* e)
     m_dragging = false;
     m_pressAnnot = -1;
     m_press = Press::None;
+    m_pressButton = e->button();
 
     if (e->button() == Qt::MiddleButton || (e->button() == Qt::LeftButton && m_tool == ToolMode::Browse)) {
         m_press = Press::Pan;
@@ -905,6 +924,8 @@ void DocumentView::mousePressEvent(QMouseEvent* e)
             QLineF(pos, m_lastDoubleClickPos).length() < 6) {
             m_lastDoubleClick.invalidate();
             m_selection->selectAt(page, pt, FZ_SELECT_LINES);
+            // The double click has marked the word: the line takes its place.
+            m_replaceMarkedWord = page == m_markedPage && m_doc->pageVersion(page) == m_markedVersion;
             m_press = Press::WordSelected;
             return;
         }
@@ -989,12 +1010,14 @@ void DocumentView::mouseMoveEvent(QMouseEvent* e)
 
 void DocumentView::mouseReleaseEvent(QMouseEvent* e)
 {
+    if (e->button() != m_pressButton) return;
     const QPointF pos = e->position();
     const Press press = m_press;
     m_press = Press::None;
 
     switch (press) {
     case Press::Pan:
+        if (e->button() == Qt::LeftButton && !m_dragging) followLinkAt(pos);
         updateCursor(pos);
         break;
     case Press::SelectText:
@@ -1014,7 +1037,10 @@ void DocumentView::mouseReleaseEvent(QMouseEvent* e)
         break;
     case Press::WordSelected:
         if (toolMarksText(m_tool)) {
-            m_annots->addMarkup(m_tool, m_selection->page(), m_selection->quads());
+            const int page = m_selection->page();
+            const bool marked = m_annots->addMarkup(m_tool, page, m_selection->quads(), m_replaceMarkedWord);
+            m_markedPage = marked ? page : -1;
+            m_markedVersion = m_doc->pageVersion(page);
             m_selection->clear();
         }
         break;
@@ -1045,7 +1071,7 @@ void DocumentView::mouseReleaseEvent(QMouseEvent* e)
 
 void DocumentView::mouseDoubleClickEvent(QMouseEvent* e)
 {
-    if (e->button() != Qt::LeftButton) return;
+    if (e->buttons() != Qt::LeftButton) return;
     if (m_tool != ToolMode::Select && !toolMarksText(m_tool)) {
         mousePressEvent(e);
         return;
@@ -1056,6 +1082,8 @@ void DocumentView::mouseDoubleClickEvent(QMouseEvent* e)
     m_lastDoubleClick.start();
     m_lastDoubleClickPos = e->position();
     m_press = Press::WordSelected;
+    m_pressButton = Qt::LeftButton;
+    m_replaceMarkedWord = false;
 }
 
 void DocumentView::keyPressEvent(QKeyEvent* e)
@@ -1090,6 +1118,7 @@ void DocumentView::keyPressEvent(QKeyEvent* e)
 
 void DocumentView::contextMenuEvent(QContextMenuEvent* e)
 {
+    if (m_press != Press::None) return;   // it would swallow the end of the drag
     QMenu menu(this);
     const QPointF pos = e->pos();
     const int page = pageAt(pos);
@@ -1180,6 +1209,11 @@ void DocumentView::openExternalLink(const QString& uri)
     QDesktopServices::openUrl(QUrl(uri));
 }
 
+bool DocumentView::isBusy() const
+{
+    return m_press != Press::None || m_annots->isEditingTextBox();
+}
+
 void DocumentView::copySelection()
 {
     const QString text = m_selection->text();
@@ -1188,7 +1222,5 @@ void DocumentView::copySelection()
 
 void DocumentView::selectAll()
 {
-    const QRectF b = m_doc->pageBounds(m_currentPage);
-    m_selection->begin(m_currentPage, b.topLeft());
-    m_selection->update(b.bottomRight());
+    m_selection->selectPage(m_currentPage);
 }

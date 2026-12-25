@@ -87,6 +87,7 @@ public:
     // Text
     QVector<QuadF> highlightSelection(int page, QPointF a, QPointF b);
     QString copySelection(int page, QPointF a, QPointF b);
+    QString pageText(int page, QVector<QuadF>* quads);   // all of it, in reading order; one quad per line
     void snapSelection(int page, QPointF& a, QPointF& b, int mode);   // FZ_SELECT_*
     QVector<QVector<QuadF>> search(int page, const QString& needle, SearchOptions options = {});
 
@@ -108,7 +109,8 @@ public:
     void undo();
     void redo();
 
-    bool addMarkup(int page, MarkupKind kind, const QVector<QuadF>& quads, const QColor& color);
+    // replaceLast: instead of the annotation that was added to the page last
+    bool addMarkup(int page, MarkupKind kind, const QVector<QuadF>& quads, const QColor& color, bool replaceLast = false);
     bool addNote(int page, QPointF pos, const QString& text, const QColor& color);
     bool addFreeText(int page, const QRectF& rect, const QString& text, float fontSize, const QColor& color);
     bool addInk(int page, const QVector<QVector<QPointF>>& strokes, float width, const QColor& color);
@@ -130,7 +132,9 @@ public:
     bool changedOnDisk();
     void save();                          // throws MuError
     void saveAs(const QString& path);     // throws MuError
-    void reload();                        // throws MuError; re-reads the file from disk
+    // Reads the file from disk again. If that throws MuError, the open document
+    // stays. pageSizesChanged comes first and reloaded last.
+    void reload();
 
     QString lastError() const { return m_lastError; }
 
@@ -143,7 +147,7 @@ signals:
 
 private:
     Document() = default;
-    void openLocked(fz_context* ctx);
+    void openLocked(fz_context* ctx, const QString& path);   // throws MuError and keeps what was open
     void closeLocked(fz_context* ctx);
     void dropCachesLocked();
     void writeLocked(fz_context* ctx, const QString& path, bool incremental);

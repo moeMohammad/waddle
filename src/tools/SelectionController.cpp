@@ -30,6 +30,13 @@ void SelectionController::selectAt(int page, QPointF pt, int mode)
     recompute();
 }
 
+void SelectionController::selectPage(int page)
+{
+    m_page = page;
+    m_pageText = m_doc->pageText(page, &m_quads);
+    emit changed();
+}
+
 void SelectionController::clear()
 {
     m_page = -1;
@@ -42,11 +49,13 @@ void SelectionController::clear()
 QString SelectionController::text() const
 {
     if (m_quads.isEmpty()) return {};
+    if (!m_pageText.isEmpty()) return m_pageText;
     return m_doc->copySelection(m_page, m_a, m_b);
 }
 
 void SelectionController::recompute()
 {
+    m_pageText.clear();
     m_quads = m_doc->highlightSelection(m_page, m_a, m_b);
     emit changed();
 }

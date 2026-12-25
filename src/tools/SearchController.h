@@ -21,7 +21,9 @@ public:
     explicit SearchController(std::shared_ptr<Document> doc, QObject* parent = nullptr);
     ~SearchController() override;
 
-    void start(const QString& needle, int fromPage, SearchOptions options = {});
+    // Without showFirst, the first match is picked but currentChanged isn't emitted, so the view stays put.
+    void start(const QString& needle, int fromPage, SearchOptions options = {}, bool showFirst = true);
+    void repeat(int fromPage);     // the document was reloaded: its matches may have moved or gone
     void clear();
 
     void next();
@@ -42,12 +44,14 @@ signals:
 private:
     void addPage(int page, const QVector<QVector<QuadF>>& hits);
     void finished();
-    void setCurrent(int index);
+    void setCurrent(int index, bool show = true);
 
     std::shared_ptr<Document> m_doc;
     std::shared_ptr<std::atomic<bool>> m_cancel;
     QString m_needle;
+    SearchOptions m_options;
     int m_fromPage = 0;
+    bool m_showFirst = true;
     bool m_running = false;
     QVector<Match> m_matches;
     QHash<int, QVector<int>> m_byPage;

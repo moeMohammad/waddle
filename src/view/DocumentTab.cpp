@@ -11,13 +11,13 @@
 
 #include <QApplication>
 #include <QDir>
-#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QInputDialog>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QSplitter>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -92,11 +92,11 @@ DocumentTab::DocumentTab(std::shared_ptr<Document> doc, QWidget* parent)
     connect(m_view->annotations(), &AnnotationController::textBoxEditingChanged, this, &DocumentTab::titleChanged);
 
     m_watcher = new QFileSystemWatcher(this);
-    auto* reloadTimer = new QTimer(this);
-    reloadTimer->setSingleShot(true);
-    reloadTimer->setInterval(400);   // the writer may still be busy
-    connect(m_watcher, &QFileSystemWatcher::fileChanged, reloadTimer, qOverload<>(&QTimer::start));
-    connect(reloadTimer, &QTimer::timeout, this, &DocumentTab::onFileChanged);
+    m_reloadTimer = new QTimer(this);
+    m_reloadTimer->setSingleShot(true);
+    m_reloadTimer->setInterval(400);   // the writer may still be busy
+    connect(m_watcher, &QFileSystemWatcher::fileChanged, m_reloadTimer, qOverload<>(&QTimer::start));
+    connect(m_reloadTimer, &QTimer::timeout, this, &DocumentTab::onFileChanged);
     // The watcher forgets deleted files, and a rebuild can keep one away for
     // a long time (make clean && make), so poll until it is back.
     m_missingTimer = new QTimer(this);
@@ -140,21 +140,25 @@ void DocumentTab::watchFile()
 
 void DocumentTab::onFileChanged()
 {
+    // A reload replaces the pages and annotations, so wait until the user is
+    // done with a text box, a drag, a menu or a dialog that may be about them.
+    if (m_view->isBusy() || QApplication::activeModalWidget() || QApplication::activePopupWidget()) {
+        m_reloadTimer->start();
+        return;
+    }
     if (!QFileInfo::exists(m_doc->path())) {
         m_missingTimer->start();   // deleted, or being replaced
         return;
     }
     watchFile();
-    // Our own save also touches the file; ignore that.
-    if (m_lastSave.isValid() && m_lastSave.elapsed() < 2000) return;
+    if (!m_doc->changedOnDisk()) return;   // our own save, for one
     if (m_doc->isModified()) {
         emit statusMessage(tr("The file changed on disk; it was not reloaded because you have unsaved annotations."));
         return;
     }
-    const auto st = state();
+    // The view, the search and the sidebar follow the document's signals.
     try {
         m_doc->reload();
-        applyState(st);
         emit statusMessage(tr("Reloaded %1").arg(displayName()));
     } catch (const std::exception& e) {
         emit statusMessage(tr("Could not reload: %1").arg(QString::fromUtf8(e.what())));
@@ -189,7 +193,6 @@ bool DocumentTab::save()
                               tr("“%1” could not be saved.\n\n%2").arg(displayName(), QString::fromUtf8(e.what())));
         return false;
     }
-    m_lastSave.start();
     watchFile();
     emit titleChanged();
     emit statusMessage(tr("Saved %1").arg(displayName()));
@@ -213,9 +216,9 @@ bool DocumentTab::saveAs()
                               tr("The document could not be saved.\n\n%1").arg(QString::fromUtf8(e.what())));
         return false;
     }
-    m_lastSave.start();
     watchFile();
     emit titleChanged();
+    m_sidebar->reloadBookmarks();   // they belong to the path
     Settings::addRecentFile(m_doc->path());
     return true;
 }
@@ -250,9 +253,9 @@ void DocumentTab::exportAnnotations()
     for (int p = 0; p < m_doc->pageCount(); ++p)
         for (const AnnotInfo& a : m_doc->annotations(p, true)) items.append(ListedAnnot{p, m_doc->pageLabel(p), a});
     QApplication::restoreOverrideCursor();
-    QFile f(target);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
-        f.write(annotationsMarkdown(displayName(), items).toUtf8()) < 0 || !f.flush()) {
+    QSaveFile f(target);   // keeps the old file if this fails
+    f.setDirectWriteFallback(true);   // for a file in a folder that isn't writable
+    if (!f.open(QIODevice::WriteOnly) || f.write(annotationsMarkdown(displayName(), items).toUtf8()) < 0 || !f.commit()) {
         QMessageBox::critical(this, tr("Export Failed"), f.errorString());
         return;
     }

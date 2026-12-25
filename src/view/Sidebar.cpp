@@ -10,7 +10,11 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QStandardItemModel>
+#include <QStyledItemDelegate>
 #include <QTreeView>
+
+#include <algorithm>
+#include <cmath>
 
 namespace {
 enum { PageRole = Qt::UserRole + 1, PosRole };
@@ -22,11 +26,38 @@ void addOutline(QStandardItem* parent, const QVector<OutlineItem>& items)
         it->setEditable(false);
         it->setData(o.page, PageRole);
         it->setData(o.pos, PosRole);
-        it->setToolTip(o.page >= 0 ? QObject::tr("%1 (page %2)").arg(o.title).arg(o.page + 1) : o.title);
         addOutline(it, o.children);
         parent->appendRow(it);
     }
 }
+
+// Makes the tooltips when they're shown: a long document's page labels arrive late.
+class OutlineModel : public QStandardItemModel {
+public:
+    OutlineModel(std::shared_ptr<Document> doc, QObject* parent) : QStandardItemModel(parent), m_doc(std::move(doc)) {}
+    QVariant data(const QModelIndex& index, int role) const override
+    {
+        if (role != Qt::ToolTipRole) return QStandardItemModel::data(index, role);
+        const int page = index.data(PageRole).toInt();
+        const QString title = index.data().toString();
+        return page >= 0 ? Sidebar::tr("%1 (page %2)").arg(title, m_doc->pageLabel(page)) : title;
+    }
+
+private:
+    std::shared_ptr<Document> m_doc;
+};
+
+// The list asks for one size and uses it for every page, so it has to fit the biggest.
+class ThumbnailDelegate : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override
+    {
+        const QSize image = index.data(Qt::DecorationRole).value<QPixmap>().deviceIndependentSize().toSize();
+        const int tallest = static_cast<const ThumbnailModel*>(index.model())->tallest();
+        return QStyledItemDelegate::sizeHint(option, index) - image + QSize(ThumbnailModel::kWidth, tallest);
+    }
+};
 }
 
 // ---------------------------------------------------------------- ThumbnailModel
@@ -57,7 +88,7 @@ QVariant ThumbnailModel::data(const QModelIndex& index, int role) const
 
     const QRectF b = m_doc->pageBounds(page);
     const qreal dpr = m_view->devicePixelRatioF();
-    const double scale = kWidth * dpr / b.width();
+    const double scale = this->scale(page) * dpr;
     const QString key = RenderQueue::key(m_doc.get(), page, scale, 0, false, m_doc->pageVersion(page));
     QImage img = PageCache::instance().get(key);
     if (img.isNull()) {
@@ -86,6 +117,20 @@ QVariant ThumbnailModel::data(const QModelIndex& index, int role) const
     return pm;
 }
 
+double ThumbnailModel::scale(int page) const
+{
+    const QRectF b = m_doc->pageBounds(page);
+    return std::min(kWidth / b.width(), kMaxHeight / b.height());
+}
+
+int ThumbnailModel::tallest() const
+{
+    double height = 0;
+    for (int page = 0; page < m_doc->pageCount(); ++page)
+        height = std::max(height, m_doc->pageBounds(page).height() * scale(page));
+    return int(std::ceil(height)) + 1;   // images are rounded to whole pixels
+}
+
 void ThumbnailModel::reset()
 {
     beginResetModel();
@@ -109,6 +154,7 @@ Sidebar::Sidebar(std::shared_ptr<Document> doc, QWidget* parent)
     m_thumbs->setMovement(QListView::Static);
     m_thumbs->setResizeMode(QListView::Adjust);
     m_thumbs->setSpacing(6);
+    m_thumbs->setItemDelegate(new ThumbnailDelegate(m_thumbs));
     // Uniform sizes: the layout asks only the last item for its size, so we
     // don't trigger a thumbnail render for every page of a long document.
     m_thumbs->setUniformItemSizes(true);
@@ -118,7 +164,7 @@ Sidebar::Sidebar(std::shared_ptr<Document> doc, QWidget* parent)
     addTab(m_thumbs, tr("Pages"));
 
     m_outline = new QTreeView(this);
-    m_outlineModel = new QStandardItemModel(this);
+    m_outlineModel = new OutlineModel(m_doc, this);
     m_outline->setModel(m_outlineModel);
     m_outline->setHeaderHidden(true);
     m_outline->setFrameShape(QFrame::NoFrame);
@@ -155,7 +201,7 @@ Sidebar::Sidebar(std::shared_ptr<Document> doc, QWidget* parent)
         connect(annotations, &AnnotationPane::deleteRequested, this, &Sidebar::annotationDeleteRequested);
         connect(annotations, &AnnotationPane::exportRequested, this, &Sidebar::exportAnnotationsRequested);
     }
-    reloadOutline();
+    if (reloadOutline()) setCurrentIndex(1);
     reloadBookmarks();
 
     connect(m_thumbs, &QListView::clicked, this, [this](const QModelIndex& i) { emit pageActivated(i.row()); });
@@ -164,16 +210,16 @@ Sidebar::Sidebar(std::shared_ptr<Document> doc, QWidget* parent)
         if (page >= 0) emit locationActivated(page, i.data(PosRole).toPointF());
     });
     connect(m_doc.get(), &Document::pageChanged, this, [this](int page) {
-        if (page < 0) {
-            m_thumbModel->reset();
-        } else {
-            const QModelIndex i = m_thumbModel->index(page);
-            emit m_thumbModel->dataChanged(i, i, {Qt::DecorationRole});
-        }
+        const int first = std::max(page, 0), last = page < 0 ? m_doc->pageCount() - 1 : page;
+        emit m_thumbModel->dataChanged(m_thumbModel->index(first), m_thumbModel->index(last), {Qt::DecorationRole});
     });
-    connect(m_doc.get(), &Document::pageSizesChanged, m_thumbModel, &ThumbnailModel::reset);
+    connect(m_doc.get(), &Document::pageSizesChanged, this, [this] {
+        m_thumbModel->reset();
+        setCurrentPage(m_currentPage);   // a reset drops the selection
+    });
     connect(m_doc.get(), &Document::reloaded, this, &Sidebar::reloadOutline);
-    connect(m_doc.get(), &Document::reloaded, this, &Sidebar::reloadBookmarks);
+    // Also when a long document's labels arrive, which are in the bookmarks' names.
+    connect(m_doc.get(), &Document::pageSizesChanged, this, &Sidebar::reloadBookmarks);
 }
 
 void Sidebar::reloadBookmarks()
@@ -192,7 +238,7 @@ void Sidebar::reloadBookmarks()
     }
 }
 
-void Sidebar::reloadOutline()
+bool Sidebar::reloadOutline()
 {
     m_outlineModel->clear();
     const QVector<OutlineItem> items = m_doc->outline();
@@ -205,12 +251,12 @@ void Sidebar::reloadOutline()
     } else if (items.size() < 12) {
         m_outline->expandToDepth(0);
     }
-    // Show the outline first when the document has one, unless another list is open.
-    if (currentIndex() <= 1) setCurrentIndex(items.isEmpty() ? 0 : 1);
+    return !items.isEmpty();
 }
 
 void Sidebar::setCurrentPage(int page)
 {
+    m_currentPage = page;
     const QModelIndex i = m_thumbModel->index(page);
     m_thumbs->selectionModel()->setCurrentIndex(i, QItemSelectionModel::ClearAndSelect);
     m_thumbs->scrollTo(i);

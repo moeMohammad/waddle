@@ -2,7 +2,6 @@
 
 #include "app/Settings.h"
 
-#include <QElapsedTimer>
 #include <QWidget>
 
 #include <memory>
@@ -63,7 +62,7 @@ private:
     SearchBar* m_searchBar;
     DocumentView* m_view;
     QFileSystemWatcher* m_watcher;
+    QTimer* m_reloadTimer;
     QTimer* m_missingTimer;   // runs while the file is gone from disk
-    QElapsedTimer m_lastSave;
     bool m_signatureWarningShown = false;
 };
