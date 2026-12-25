@@ -17,7 +17,6 @@ class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
 class QMenu;
-class QScreen;
 class QTabWidget;
 class QToolButton;
 
@@ -30,8 +29,10 @@ public:
     void openFiles(const QStringList& paths);
     bool openFile(const QString& path, const Settings::FileState& state = {});
     void restoreSession();
-    void activateWithToken(const QByteArray& token);
 
+    // Opens files a later launch forwarded, in a new window if the user wants that, and
+    // brings the window that shows them to the front.
+    static void openFromLauncher(const QStringList& paths, const QByteArray& token);
     static QList<MainWindow*> windows();
     // Writes the tabs of all open windows as one session.
     static void saveSession();
@@ -40,6 +41,8 @@ public:
     // Quit: Save/Discard/Cancel for every window, save the session, close them all.
     // False if the user cancelled.
     static bool quitAll();
+    // After quitAll: the command line that starts Waddle with the same tabs.
+    static QStringList restartArguments();
 
 protected:
     void closeEvent(QCloseEvent* e) override;
@@ -53,7 +56,9 @@ private:
     DocumentTab* currentTab() const;
     DocumentTab* tabAt(int index) const;
     int findTab(const QString& path) const;
-    bool closeTab(int index);
+    static MainWindow* windowWithFile(const QString& path);
+    void activateWithToken(const QByteArray& token);
+    void closeTab(int index);
     void reopenClosedTab();
     void onCurrentTabChanged();
     void updateTabTitle(DocumentTab* tab);
@@ -61,6 +66,7 @@ private:
     void updatePageWidgets();
     void updateZoomWidgets();
     void updateRecentMenu();
+    ToolMode currentTool() const;
     void setTool(ToolMode tool);
     void chooseToolColor();
     void updateColorButton();

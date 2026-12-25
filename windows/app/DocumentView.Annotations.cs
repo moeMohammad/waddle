@@ -16,7 +16,6 @@ public sealed partial class DocumentView
     private const double MinBoxHeight = 6;
     private const double ClickBoxLines = 2.2;
     private const double ClickBoxCharacters = 16;
-    private const float MoveClickDistance = 0.5f;
 
     private AnnotationInfo? _selectedAnnotation;
     private int _selectedPage = -1;
@@ -35,7 +34,7 @@ public sealed partial class DocumentView
     private PageBounds _boxRect;
     private TextBox? _editor;
 
-    private double StrokePressure => _stroke.Count > 0 ? _pressureSum / _stroke.Count : 0.5;
+    private double StrokePressure => _pressureSum / _stroke.Count;
 
     public bool IsEditingTextBox => _editor != null;
 
@@ -49,7 +48,7 @@ public sealed partial class DocumentView
         try {
             change();
         } catch (EngineException error) {
-            _ = Dialogs.Error(XamlRoot, "Annotation failed", $"The annotation could not be saved in the document.\n\n{error.Message}");
+            _ = Dialogs.Message(XamlRoot, "Annotation failed", $"The annotation could not be saved in the document.\n\n{error.Message}");
             return false;
         }
         PageChanged(page);
@@ -93,12 +92,7 @@ public sealed partial class DocumentView
     private bool TrySelectAnnotation(int page, PagePoint point, bool moveOnly = true)
     {
         if (!IsPdf) return false;
-        int index;
-        try {
-            index = _document.AnnotationAt(page, point, Tolerance(HitToleranceDips));
-        } catch (EngineException) {
-            return false;
-        }
+        var index = AnnotationAt(page, point, HitToleranceDips);
         if (index < 0) return false;
 
         var alreadySelected = _selectedPage == page && _selectedAnnotation?.Index == index;
@@ -113,11 +107,22 @@ public sealed partial class DocumentView
         return true;
     }
 
+    /// <returns>The topmost annotation's index, or -1.</returns>
+    private int AnnotationAt(int page, PagePoint point, double toleranceDips)
+    {
+        try {
+            return _document.AnnotationAt(page, point, Tolerance(toleranceDips));
+        } catch (EngineException) {
+            return -1;
+        }
+    }
+
     public void SelectAnnotation(int page, int index)
     {
         _selectedPage = -1;
         _selectedAnnotation = null;
         _moving = false;
+        _moveDelta = default;
         if (page >= 0 && index >= 0) {
             _selectedAnnotation = Array.Find(_document.GetAnnotations(page), item => item.Index == index);
             if (_selectedAnnotation != null) _selectedPage = page;
@@ -127,7 +132,7 @@ public sealed partial class DocumentView
 
     public void ClearAnnotationSelection()
     {
-        if (_selectedAnnotation == null && !_moving) return;
+        if (_selectedAnnotation == null) return;
         SelectAnnotation(-1, -1);
     }
 
@@ -155,7 +160,7 @@ public sealed partial class DocumentView
         _moving = false;
         var delta = _moveDelta;
         _moveDelta = default;
-        if (Math.Abs(delta.X) + Math.Abs(delta.Y) < MoveClickDistance) {   // just a click on it
+        if (!_dragged) {   // just a click on it
             if (_selectedAnnotation?.Type == AnnotationType.Text) _ = EditSelectedAsync();
             PageCanvas.Invalidate();
             return;
@@ -250,12 +255,7 @@ public sealed partial class DocumentView
 
     private void EraseAt(int page, PagePoint point)
     {
-        int index;
-        try {
-            index = _document.AnnotationAt(page, point, Tolerance(EraserToleranceDips));
-        } catch (EngineException) {
-            return;
-        }
+        var index = AnnotationAt(page, point, EraserToleranceDips);
         if (index < 0) return;
         if (_selectedPage == page) ClearAnnotationSelection();
         Edit(page, () => _document.DeleteAnnotation(page, index));
@@ -265,7 +265,6 @@ public sealed partial class DocumentView
 
     private void BeginTextBox(int page, PagePoint point)
     {
-        CommitTextBox();
         _boxPage = page;
         _boxStart = _boxEnd = point;
         _boxDragging = true;

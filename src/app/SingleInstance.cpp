@@ -1,25 +1,16 @@
 #include "SingleInstance.h"
 
 #include <QDir>
-#include <QFileInfo>
 #include <QLocalSocket>
 #include <QUrl>
 
 namespace {
 QString serverName()
 {
-    // Per user and session. Inside Flatpak XDG_RUNTIME_DIR is the app's private
-    // runtime dir, so instances of the same Flatpak still find each other.
+    // Per user: XDG_RUNTIME_DIR belongs to one user.
     const QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
     const QString name = QStringLiteral("waddle-%1").arg(qEnvironmentVariable("USER"));
     return runtime.isEmpty() ? name : QDir(runtime).filePath(name + QStringLiteral(".sock"));
-}
-
-QString absolute(const QString& arg)
-{
-    const QUrl url(arg);
-    if (url.isLocalFile()) return url.toLocalFile();   // file:// URIs from some launchers
-    return QFileInfo(arg).absoluteFilePath();
 }
 }
 
@@ -30,10 +21,11 @@ bool SingleInstance::forwardToRunningInstance(const QStringList& files)
     QLocalSocket sock;
     sock.connectToServer(serverName());
     if (!sock.waitForConnected(300)) return false;   // nobody listening: we are the first instance
-    QStringList abs;
-    for (const QString& f : files) abs << absolute(f);
     // Line 1: XDG activation token (lets the running window raise itself on Wayland).
-    QByteArray msg = qgetenv("XDG_ACTIVATION_TOKEN") + '\n' + abs.join('\n').toUtf8();
+    // Then one path per line. A path that contains a newline goes as a file:// URL.
+    QByteArray msg = qgetenv("XDG_ACTIVATION_TOKEN");
+    for (const QString& file : files)
+        msg += '\n' + (file.contains('\n') ? QUrl::fromLocalFile(file).toEncoded() : file.toUtf8());
     sock.write(msg);
     sock.flush();
     sock.waitForBytesWritten(1000);
@@ -52,17 +44,14 @@ void SingleInstance::listen()
     }
     connect(&m_server, &QLocalServer::newConnection, this, [this] {
         while (QLocalSocket* sock = m_server.nextPendingConnection()) {
-            auto* buffer = new QByteArray;
-            connect(sock, &QLocalSocket::readyRead, sock, [sock, buffer] { buffer->append(sock->readAll()); });
-            connect(sock, &QLocalSocket::disconnected, this, [this, sock, buffer] {
-                buffer->append(sock->readAll());
-                QList<QByteArray> lines = buffer->split('\n');
-                delete buffer;
+            connect(sock, &QLocalSocket::disconnected, this, [this, sock] {
+                QList<QByteArray> lines = sock->readAll().split('\n');
                 sock->deleteLater();
-                const QByteArray token = lines.isEmpty() ? QByteArray() : lines.takeFirst();
+                const QByteArray token = lines.takeFirst();
                 QStringList files;
                 for (const QByteArray& l : lines)
-                    if (!l.isEmpty()) files << QString::fromUtf8(l);
+                    if (!l.isEmpty())
+                        files << (l.startsWith("file:") ? QUrl::fromEncoded(l).toLocalFile() : QString::fromUtf8(l));
                 emit filesReceived(files, token);
             });
         }

@@ -6,7 +6,7 @@ import PDFKit
 final class ThumbnailViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
     static let box = NSSize(width: 120, height: 160)
     private static let labelHeight: CGFloat = 18
-    private static let padding: CGFloat = 10
+    fileprivate static let padding: CGFloat = 10
 
     private unowned let pdfView: PDFView
     private let tableView = NSTableView()
@@ -22,7 +22,7 @@ final class ThumbnailViewController: NSViewController, NSTableViewDataSource, NS
     required init?(coder: NSCoder) { fatalError() }
 
     /// The thumbnail size for `page`: fits in `box`, with the page's rotation applied.
-    static func thumbnailSize(for page: PDFPage, box: NSSize = box) -> NSSize {
+    static func thumbnailSize(for page: PDFPage) -> NSSize {
         var size = page.bounds(for: .cropBox).size
         if page.rotation % 180 != 0 { size = NSSize(width: size.height, height: size.width) }
         guard size.width > 0, size.height > 0 else { return box }
@@ -31,30 +31,17 @@ final class ThumbnailViewController: NSViewController, NSTableViewDataSource, NS
     }
 
     override func loadView() {
-        let column = NSTableColumn(identifier: .init("page"))
-        column.resizingMask = .autoresizingMask
-        tableView.addTableColumn(column)
-        tableView.headerView = nil
-        tableView.style = .sourceList
+        view = tableView.makeSourceListScrollView()
         tableView.backgroundColor = .clear
         tableView.intercellSpacing = .zero
         tableView.dataSource = self
         tableView.delegate = self
-        tableView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
-
-        let scroll = NSScrollView()
-        scroll.documentView = tableView
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.drawsBackground = false
-        view = scroll
 
         NotificationCenter.default.addObserver(self, selector: #selector(pageChanged(_:)),
                                                name: .PDFViewPageChanged, object: pdfView)
     }
 
     func reload() {
-        _ = view
         cache.removeAllObjects()
         tableView.reloadData()
         pageChanged(nil)
@@ -78,7 +65,7 @@ final class ThumbnailViewController: NSViewController, NSTableViewDataSource, NS
         }()
         guard let page = pdfView.document?.page(at: row) else { return cell }
         cell.configure(image: image(for: page, row: row), size: Self.thumbnailSize(for: page),
-                       label: page.label ?? "\(row + 1)")
+                       label: PageLabels.name(of: page, index: row))
         return cell
     }
 
@@ -105,7 +92,7 @@ final class ThumbnailViewController: NSViewController, NSTableViewDataSource, NS
     @objc private func pageChanged(_ note: Notification?) {
         guard let doc = pdfView.document, let page = pdfView.currentPage else { return }
         let row = doc.index(for: page)
-        guard row >= 0, row < tableView.numberOfRows, row != tableView.selectedRow else { return }
+        guard row < tableView.numberOfRows, row != tableView.selectedRow else { return }
         syncingSelection = true
         tableView.selectRowIndexes([row], byExtendingSelection: false)
         tableView.scrollRowToVisible(row)
@@ -155,7 +142,7 @@ private final class ThumbnailCell: NSTableCellView {
         height = image.heightAnchor.constraint(equalToConstant: ThumbnailViewController.box.height)
         NSLayoutConstraint.activate([
             width, height,
-            image.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+            image.topAnchor.constraint(equalTo: topAnchor, constant: ThumbnailViewController.padding),
             image.centerXAnchor.constraint(equalTo: centerXAnchor),
             label.topAnchor.constraint(equalTo: image.bottomAnchor, constant: 2),
             label.leadingAnchor.constraint(equalTo: leadingAnchor),

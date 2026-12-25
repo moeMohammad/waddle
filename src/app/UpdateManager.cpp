@@ -18,7 +18,6 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
-#include <memory>
 
 namespace {
 constexpr int kStartupDelayMs = 5000;
@@ -26,6 +25,7 @@ constexpr int kTimerIntervalMs = 60 * 60 * 1000;
 constexpr qint64 kCheckIntervalSecs = 24 * 60 * 60;
 
 QString g_relaunch;   // AppImage to start once the event loop has ended
+QStringList g_relaunchArguments;
 
 QWidget* dialogParent(QWidget* preferred)
 {
@@ -78,15 +78,20 @@ void UpdateManager::checkNow(QWidget* parent)
 
 void UpdateManager::check(bool manual, QWidget* parent)
 {
+    // A manual check during an automatic one takes it over, so its result is shown.
+    if (manual || !m_busy) {
+        m_manual = manual;
+        m_parent = parent;
+    }
     if (m_busy) return;
     m_busy = true;
-    QPointer<QWidget> guard(parent);
     auto* checker = new UpdateChecker(Update::defaultFeed(), this);
     connect(checker, &UpdateChecker::finished, this,
-            [this, checker, manual, guard](const Update::Release& release, const QString& error) {
+            [this, checker](const Update::Release& release, const QString& error) {
                 checker->deleteLater();
                 m_busy = false;
-                QWidget* parent = dialogParent(guard);
+                const bool manual = m_manual;
+                QWidget* parent = dialogParent(m_parent);
                 if (!error.isEmpty()) {
                     // Automatic checks stay quiet and try again within the hour.
                     if (manual) QMessageBox::warning(parent, tr("Check for Updates"),
@@ -105,12 +110,12 @@ void UpdateManager::check(bool manual, QWidget* parent)
                 }
                 if (!manual && busyForPrompt()) return;   // ask at the next hourly run
                 Settings::setLastUpdateCheck(QDateTime::currentDateTimeUtc());
-                offer(release, manual, parent);
+                offer(release, parent);
             });
     checker->start();
 }
 
-void UpdateManager::offer(const Update::Release& release, bool /*manual*/, QWidget* parent)
+void UpdateManager::offer(const Update::Release& release, QWidget* parent)
 {
     const QString appImage = Update::runningAppImage();
     QString reason = Update::cannotSelfUpdateReason(appImage);
@@ -167,30 +172,27 @@ void UpdateManager::install(const Update::Release& release, QWidget* parent)
     const QString part = QFileInfo(target).dir().filePath(QStringLiteral(".%1.part").arg(assetName));
 
     auto* downloader = new UpdateDownloader(release, assetName, part, this);
-    auto* progress = new QProgressDialog(tr("Downloading Waddle %1…").arg(release.version), tr("Cancel"), 0, 100, parent);
+    QPointer progress = new QProgressDialog(tr("Downloading Waddle %1…").arg(release.version), tr("Cancel"), 0, 100, parent);
     progress->setWindowTitle(tr("Update Available"));
     progress->setWindowModality(Qt::WindowModal);
     progress->setAutoClose(false);
     progress->setAutoReset(false);
     progress->setMinimumDuration(0);
     progress->setValue(0);
-    auto cancelled = std::make_shared<bool>(false);
-    connect(progress, &QProgressDialog::canceled, downloader, [downloader, cancelled] {
-        *cancelled = true;
-        downloader->cancel();
-    });
+    connect(progress, &QProgressDialog::canceled, downloader, &UpdateDownloader::cancel);
     connect(downloader, &UpdateDownloader::progress, progress, [progress](qint64 received, qint64 total) {
         if (total > 0) progress->setValue(int(received * 100 / total));
     });
     QPointer<QWidget> guard(parent);
     connect(downloader, &UpdateDownloader::finished, this,
-            [this, downloader, progress, cancelled, release, part, target, guard](const QString& error) {
+            [this, downloader, progress, release, part, target, guard](const QString& error) {
                 downloader->deleteLater();
-                progress->deleteLater();
+                const bool cancelled = progress && progress->wasCanceled();
+                if (progress) progress->deleteLater();
                 m_busy = false;
                 QWidget* parent = dialogParent(guard);
                 if (!error.isEmpty()) {
-                    if (!*cancelled) QMessageBox::warning(parent, tr("Update Failed"), error);
+                    if (!cancelled) QMessageBox::warning(parent, tr("Update Failed"), error);
                     return;
                 }
                 QString replaceError;
@@ -204,6 +206,7 @@ void UpdateManager::install(const Update::Release& release, QWidget* parent)
                 // asked about), then main() starts it.
                 if (MainWindow::quitAll()) {
                     g_relaunch = target;
+                    g_relaunchArguments = MainWindow::restartArguments();
                 } else {
                     QMessageBox::information(parent, tr("Update Installed"),
                                              tr("Waddle %1 is installed. It starts the next time you open Waddle.")
@@ -216,7 +219,6 @@ void UpdateManager::install(const Update::Release& release, QWidget* parent)
 void UpdateManager::relaunchIfRequested()
 {
     if (g_relaunch.isEmpty()) return;
-    // --restore-session brings the tabs back even if the preference is off.
-    if (!QProcess::startDetached(g_relaunch, {QStringLiteral("--restore-session")}, QDir::homePath()))
+    if (!QProcess::startDetached(g_relaunch, g_relaunchArguments, QDir::homePath()))
         qWarning("Couldn't restart Waddle from %s", qPrintable(g_relaunch));
 }

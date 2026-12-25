@@ -75,10 +75,10 @@ struct PrintOptions: Equatable {
         return clamped.isEmpty ? paper : clamped
     }
 
-    /// Computes the percentage that Scale to Fit / Fill Entire Paper would use for a given page.
-    static func effectiveScalePercent(for page: PDFPage, info: NSPrintInfo, options: PrintOptions) -> Double {
-        let src = visualPageSize(of: page)
-        guard src.width > 0, src.height > 0 else { return 100 }
+    /// The cells that copies of a page of size `src` go in, whether it is turned by 90° in them, and
+    /// the scale at which it fits a cell (or fills it, with Fill Entire Paper).
+    static func layout(for src: CGSize, info: NSPrintInfo, options: PrintOptions)
+        -> (area: CGRect, cols: Int, rows: Int, cellW: CGFloat, cellH: CGFloat, turn: Bool, scale: CGFloat) {
         let area = destinationArea(for: info, fillPaper: options.scalingMode == .scaleToFill)
         let (cols, rows) = copiesGrid(count: options.copiesPerPage, landscapeArea: area.width >= area.height)
         let cellW = area.width / CGFloat(cols)
@@ -89,7 +89,14 @@ struct PrintOptions: Equatable {
         let scale = options.scalingMode == .scaleToFill
             ? max(cellW / shownW, cellH / shownH)
             : min(cellW / shownW, cellH / shownH)
-        return max(1, Double(scale * 100))
+        return (area, cols, rows, cellW, cellH, turn, scale)
+    }
+
+    /// Computes the percentage that Scale to Fit / Fill Entire Paper would use for a given page.
+    static func effectiveScalePercent(for page: PDFPage, info: NSPrintInfo, options: PrintOptions) -> Double {
+        let src = visualPageSize(of: page)
+        guard src.width > 0, src.height > 0 else { return 100 }
+        return max(1, Double(layout(for: src, info: info, options: options).scale * 100))
     }
 }
 
@@ -107,12 +114,11 @@ final class PrintView: NSView {
         self.jobTitleText = jobTitle
         let size = Self.validSize(printInfo.paperSize)
         self.sheetSize = size
-        super.init(frame: NSRect(x: 0, y: 0, width: size.width, height: size.height * CGFloat(max(1, document.pageCount))))
+        super.init(frame: NSRect(x: 0, y: 0, width: size.width, height: size.height * CGFloat(document.pageCount)))
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override var isFlipped: Bool { false }
     override var printJobTitle: String { jobTitleText }
 
     private var activePrintInfo: NSPrintInfo {
@@ -125,8 +131,7 @@ final class PrintView: NSView {
 
     override func knowsPageRange(_ range: NSRangePointer) -> Bool {
         sheetSize = Self.validSize(activePrintInfo.paperSize)
-        let count = max(1, pdf.pageCount)
-        frame = NSRect(x: 0, y: 0, width: sheetSize.width, height: sheetSize.height * CGFloat(count))
+        frame = NSRect(x: 0, y: 0, width: sheetSize.width, height: sheetSize.height * CGFloat(pdf.pageCount))
         range.pointee = NSRange(location: 1, length: pdf.pageCount)
         return true
     }
@@ -135,14 +140,13 @@ final class PrintView: NSView {
         let size = Self.validSize(activePrintInfo.paperSize)
         if size != sheetSize {
             sheetSize = size
-            frame = NSRect(x: 0, y: 0, width: size.width, height: size.height * CGFloat(max(1, pdf.pageCount)))
+            frame = NSRect(x: 0, y: 0, width: size.width, height: size.height * CGFloat(pdf.pageCount))
         }
         return NSRect(x: 0, y: CGFloat(page - 1) * sheetSize.height, width: sheetSize.width, height: sheetSize.height)
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard pdf.pageCount > 0, sheetSize.height > 0,
-              let ctx = NSGraphicsContext.current?.cgContext else { return }
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
 
         let index = max(0, min(pdf.pageCount - 1, Int(floor(dirtyRect.midY / sheetSize.height))))
         guard let page = pdf.page(at: index) else { return }
@@ -153,37 +157,12 @@ final class PrintView: NSView {
         guard src.width > 0, src.height > 0 else { return }
 
         let sheetOriginY = CGFloat(index) * sheetSize.height
-        let destArea = PrintOptions.destinationArea(for: info, fillPaper: options.scalingMode == .scaleToFill)
-        let (cols, rows) = PrintOptions.copiesGrid(count: options.copiesPerPage,
-                                                   landscapeArea: destArea.width >= destArea.height)
-        let cellW = destArea.width / CGFloat(cols)
-        let cellH = destArea.height / CGFloat(rows)
-
-        let turn = options.autoRotate
-            && src.width != src.height
-            && (src.width > src.height) != (cellW > cellH)
-        let shownW = turn ? src.height : src.width
-        let shownH = turn ? src.width : src.height
-
-        let scale: CGFloat
-        switch options.scalingMode {
-        case .scale:
-            scale = max(0.01, CGFloat(options.scalePercent / 100.0))
-        case .scaleToFit:
-            scale = min(cellW / shownW, cellH / shownH)
-        case .scaleToFill:
-            scale = max(cellW / shownW, cellH / shownH)
-        }
+        let (destArea, cols, rows, cellW, cellH, turn, fitScale) = PrintOptions.layout(for: src, info: info, options: options)
+        let scale = options.scalingMode == .scale ? CGFloat(options.scalePercent / 100) : fitScale
 
         let prevAnnotations = page.displaysAnnotations
-        if prevAnnotations != options.showAnnotations {
-            page.displaysAnnotations = options.showAnnotations
-        }
-        defer {
-            if prevAnnotations != options.showAnnotations {
-                page.displaysAnnotations = prevAnnotations
-            }
-        }
+        page.displaysAnnotations = options.showAnnotations
+        defer { page.displaysAnnotations = prevAnnotations }
 
         for row in 0..<rows {
             for col in 0..<cols {

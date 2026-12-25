@@ -8,20 +8,15 @@ final class FileWatcher {
     private var source: DispatchSourceFileSystemObject?
     private var poll: Timer?
     private var debounce: Task<Void, Never>?
-    private var stopped = false
 
     init(url: URL, onChange: @escaping () -> Void) {
         self.url = url
         self.onChange = onChange
     }
 
-    func start() {
-        stopped = false
-        watch()
-    }
+    func start() { watch() }
 
     func stop() {
-        stopped = true
         source?.cancel()
         source = nil
         poll?.invalidate()
@@ -44,7 +39,6 @@ final class FileWatcher {
     }
 
     private func handle(_ events: DispatchSource.FileSystemEvent) {
-        guard !stopped else { return }
         if !events.isDisjoint(with: [.delete, .rename, .revoke]) {
             // The descriptor still points at the old file, so start again from the path.
             source?.cancel()
@@ -60,14 +54,13 @@ final class FileWatcher {
     }
 
     private func waitForFile() {
-        guard poll == nil else { return }
         poll = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkFile() }
         }
     }
 
     private func checkFile() {
-        guard !stopped, FileManager.default.fileExists(atPath: url.path) else { return }
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
         poll?.invalidate()
         poll = nil
         watch()

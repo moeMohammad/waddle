@@ -3,25 +3,15 @@ import AppKit
 /// Checks GitHub for a newer release, asks the user, and installs it in place.
 /// The decisions are in `UpdateFeed`; see docs/macos.md (Updates) for the whole flow.
 final class UpdateController {
-    private let feedURL: URL
-    private let currentVersion: String
+    private let feedURL = UpdateFeed.feedURL(environment: ProcessInfo.processInfo.environment)
+    private let currentVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
+        as? String ?? "0.0.0"
     private let session = URLSession(configuration: .ephemeral)
     private var isBusy = false
-    private var schedule: Task<Void, Never>?
-    private var download: FileDownload?
-    private var progressWindow: UpdateProgressWindow?
     /// Set once the user agreed to quit; installed by `applicationWillTerminate`.
     private var pendingSwap: (staged: URL, version: String)?
-    private var isTerminating = false
 
     static let releasesPage = URL(string: "https://github.com/moeMohammad/waddle/releases/latest")!
-
-    init(feedURL: URL = UpdateFeed.feedURL(environment: ProcessInfo.processInfo.environment),
-         currentVersion: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
-            as? String ?? "0.0.0") {
-        self.feedURL = feedURL
-        self.currentVersion = currentVersion
-    }
 
     var canCheck: Bool { !isBusy }
 
@@ -30,11 +20,10 @@ final class UpdateController {
     /// A few seconds after launch, then every hour. Each run reaches the network only when the
     /// setting is on and the last successful check was 24 hours ago or more.
     func start() {
-        guard schedule == nil else { return }
-        schedule = Task { [weak self] in
+        Task { [weak self] in
             try? await Task.sleep(for: .seconds(5))
             await self?.reportFailedInstallIfNeeded()
-            while !Task.isCancelled {
+            while true {
                 await self?.check(manual: false)
                 try? await Task.sleep(for: .seconds(60 * 60))
             }
@@ -48,9 +37,13 @@ final class UpdateController {
     /// A presentation, a full-screen window, a modal window or a sheet is up. Automatic checks
     /// don't interrupt those.
     private var interfaceIsBusy: Bool {
+        cannotQuit || NSApp.windows.contains { $0.isVisible && $0.styleMask.contains(.fullScreen) }
+    }
+
+    /// AppKit ignores `terminate` while a modal window or a sheet is up. A presentation shouldn't end by itself.
+    private var cannotQuit: Bool {
         NSApp.modalWindow != nil || NSApp.windows.contains { window in
-            window.isVisible && (window is PresentationWindow || window.styleMask.contains(.fullScreen)
-                                 || window.isSheet || window.attachedSheet != nil)
+            window.isVisible && (window is PresentationWindow || window.isSheet || window.attachedSheet != nil)
         }
     }
 
@@ -90,23 +83,24 @@ final class UpdateController {
             }
         }
         Preferences.lastUpdateCheck = Date()
-        guard offer else {
+        guard offer, let version = release.version else {
             showMessage("You're using the latest version (\(currentVersion)).")
             return
         }
-        await prompt(for: release)
+        await prompt(for: release, version: version)
     }
 
     private func request(_ url: URL, accept: String? = nil) -> URLRequest {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
         if let accept { request.setValue(accept, forHTTPHeaderField: "Accept") }
         request.setValue("Waddle/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("en", forHTTPHeaderField: "Accept-Language")       // else macOS sends the user's languages
         return request
     }
 
     // MARK: Prompt
 
-    private func prompt(for release: Release) async {
+    private func prompt(for release: Release, version: AppVersion) async {
         let app = Bundle.main.bundleURL
         let blocker = UpdateFeed.installBlocker(
             for: release, bundlePath: app.path,
@@ -115,7 +109,7 @@ final class UpdateController {
 
         let alert = NSAlert()
         alert.messageText = "Update Available"
-        var text = "Waddle \(release.version?.description ?? release.tag) is available. You have \(currentVersion)."
+        var text = "Waddle \(version) is available. You have \(currentVersion)."
         if let blocker { text += "\n\n" + blocker.reason }
         alert.informativeText = text
         alert.addButton(withTitle: blocker == nil ? "Install and Restart" : "Open Download Page")
@@ -126,12 +120,12 @@ final class UpdateController {
         switch alert.runModal() {
         case .alertFirstButtonReturn:
             if blocker == nil {
-                await install(release)
+                await install(release, version: version)
             } else {
                 NSWorkspace.shared.open(release.pageURL)
             }
         case .alertSecondButtonReturn:
-            Preferences.skippedUpdateVersion = release.version?.description ?? release.tag
+            Preferences.skippedUpdateVersion = version.description
         default:
             break
         }
@@ -160,7 +154,6 @@ final class UpdateController {
         scroll.borderType = .bezelBorder
         guard let textView = scroll.documentView as? NSTextView else { return nil }
         textView.isEditable = false
-        textView.isSelectable = true
         textView.textContainerInset = NSSize(width: 4, height: 6)
         textView.textStorage?.setAttributedString(text)
         return scroll
@@ -176,23 +169,24 @@ final class UpdateController {
 
     // MARK: Installing
 
-    private func install(_ release: Release) async {
+    private func install(_ release: Release, version: AppVersion) async {
         let staged: URL
         do {
-            staged = try await downloadAndStage(release)
-        } catch UpdateError.cancelled {
+            staged = try await downloadAndStage(release, version: version)
+        } catch is CancellationError {
+            return
+        } catch URLError.cancelled {
             return
         } catch {
             showError("Couldn't Install the Update", error)
             return
         }
-        await quitAndSwap(staged: staged, version: release.version?.description ?? release.tag)
+        await quitAndSwap(staged: staged, version: version.description)
     }
 
     /// Downloads, verifies and stages the update. Returns the staged Waddle.app.
-    private func downloadAndStage(_ release: Release) async throws -> URL {
-        guard let version = release.version, let image = release.diskImage, let sums = release.checksums
-        else { throw UpdateError.wrongApp }
+    private func downloadAndStage(_ release: Release, version: AppVersion) async throws -> URL {
+        guard let image = release.diskImage, let sums = release.checksums else { throw UpdateError.wrongApp }
         guard UpdateFeed.isAllowedDownloadURL(image.downloadURL, feedURL: feedURL),
               UpdateFeed.isAllowedDownloadURL(sums.downloadURL, feedURL: feedURL)
         else { throw UpdateError.insecureURL }
@@ -200,30 +194,27 @@ final class UpdateController {
         let fm = FileManager.default
         let work = fm.temporaryDirectory.appendingPathComponent("WaddleUpdate-\(UUID().uuidString)", isDirectory: true)
         let window = UpdateProgressWindow(message: "Downloading Waddle \(version)…")
-        progressWindow = window
         defer {
-            self.download = nil
             window.close()
-            progressWindow = nil
             try? fm.removeItem(at: work)
         }
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
 
         let dmg = work.appendingPathComponent(image.name)
         let total = image.size
-        let fileDownload = FileDownload(to: dmg) { [weak self] written in
-            self?.progressWindow?.setProgress(total > 0 ? Double(written) / Double(total) : 0)
+        let download = Task {
+            let (sumsData, sumsResponse) = try await session.data(for: request(sums.downloadURL))
+            try UpdateFeed.checkStatus(sumsResponse)
+            guard let expected = UpdateFeed.parseChecksums(String(decoding: sumsData, as: UTF8.self))[image.name]
+            else { throw UpdateError.noChecksumEntry }
+            try await FileDownload.run(request(image.downloadURL), in: session, to: dmg) { received in
+                window.setProgress(total > 0 ? Double(received) / Double(total) : 0)
+            }
+            return expected
         }
-        self.download = fileDownload
-        // Cancel before the disk image starts downloading makes `run` throw straight away.
-        window.onCancel = { fileDownload.cancel() }
-        window.show()
-
-        let (sumsData, sumsResponse) = try await session.data(for: request(sums.downloadURL))
-        try UpdateFeed.checkStatus(sumsResponse)
-        guard let expected = UpdateFeed.parseChecksums(String(decoding: sumsData, as: UTF8.self))[image.name]
-        else { throw UpdateError.noChecksumEntry }
-        try await fileDownload.run(request(image.downloadURL))
+        window.onCancel = { download.cancel() }
+        window.showWindow(nil)
+        let expected = try await download.value
 
         window.showPreparing("Preparing Waddle \(version)…")
         let app = Bundle.main.bundleURL
@@ -238,26 +229,36 @@ final class UpdateController {
     /// Asks about unsaved changes the way closing a window does, then quits. The swap itself
     /// starts in `applicationWillTerminate`. If the user cancels, the staged copy is deleted.
     private func quitAndSwap(staged: URL, version: String) async {
+        pendingSwap = (staged, version)             // already now, in case the user quits during the wait
+        while cannotQuit { try? await Task.sleep(for: .seconds(1)) }
         let documents = NSDocumentController.shared.documents
         for document in documents { (document as? WaddleDocument)?.commitEditing() }
-        for document in documents where document.isDocumentEdited {
-            document.windowControllers.first?.window?.makeKeyAndOrderFront(nil)
-            guard await Self.canClose(document) else {
-                try? FileManager.default.removeItem(at: staged)
-                return
-            }
-            // "Don't Save" leaves the document edited. Mark it clean so quitting doesn't ask again;
-            // the window stays open, so it's restored (from the file on disk) after the relaunch.
-            if document.isDocumentEdited { document.updateChangeCount(.changeCleared) }
-        }
-        pendingSwap = (staged, version)
-        NSApp.terminate(nil)
-        // terminate(_:) doesn't return when the app quits. Still here: something stopped it.
-        try? await Task.sleep(for: .seconds(2))
-        if !isTerminating {
+        guard let discarded = await Self.askAboutChanges(in: documents) else {
             pendingSwap = nil
             try? FileManager.default.removeItem(at: staged)
+            return
         }
+        // Clean, so that quitting doesn't ask again. The windows stay open, and the files on disk open
+        // after the relaunch.
+        for document in discarded { document.updateChangeCount(.changeCleared) }
+        NSApp.terminate(nil)
+        // terminate(_:) doesn't return when the app quits. Still here: something stopped it.
+        pendingSwap = nil
+        for document in discarded { document.updateChangeCount(.changeDone) }
+        try? FileManager.default.removeItem(at: staged)
+        showMessage("Waddle \(version) wasn't installed, because Waddle couldn't quit.")
+    }
+
+    /// Returns the documents whose changes the user doesn't want to save, or nil if the user cancelled. Those
+    /// documents are still marked edited: a Cancel for a later one keeps them open.
+    static func askAboutChanges(in documents: [NSDocument]) async -> [NSDocument]? {
+        var discarded: [NSDocument] = []
+        for document in documents where document.isDocumentEdited {
+            document.windowControllers.first?.window?.makeKeyAndOrderFront(nil)
+            guard await canClose(document) else { return nil }
+            if document.isDocumentEdited { discarded.append(document) }
+        }
+        return discarded
     }
 
     private static func canClose(_ document: NSDocument) async -> Bool {
@@ -274,21 +275,25 @@ final class UpdateController {
 
     /// Called from the app delegate once quitting is certain.
     func applicationWillTerminate() {
-        isTerminating = true
         guard let swap = pendingSwap else { return }
         pendingSwap = nil
+        // macOS restores the windows itself only when "Close windows when quitting an application" is off.
+        let files = UserDefaults.standard.bool(forKey: "NSQuitAlwaysKeepsWindows") ? []
+            : NSDocumentController.shared.documents.compactMap(\.fileURL)
+                .filter { FileManager.default.fileExists(atPath: $0.path) }     // `open` opens none if one is missing
         do {
             try UpdateInstaller.launchSwap(staged: swap.staged, replacing: Bundle.main.bundleURL,
                                            bundleIdentifier: Bundle.main.bundleIdentifier ?? "",
-                                           version: swap.version)
+                                           version: swap.version, reopening: files)
         } catch {
+            Preferences.updateFailedVersion = swap.version      // no alert can be shown while quitting
             try? FileManager.default.removeItem(at: swap.staged)
         }
     }
 
     // MARK: Messages
 
-    /// The swap script leaves a note when macOS wouldn't let it replace the app.
+    /// Quitting to update leaves a note when the app couldn't be replaced.
     private func reportFailedInstallIfNeeded() async {
         guard let version = Preferences.updateFailedVersion else { return }
         while interfaceIsBusy { try? await Task.sleep(for: .seconds(2)) }

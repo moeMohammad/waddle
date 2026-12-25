@@ -6,7 +6,7 @@
 
 #include <memory>
 
-// Text selection on one page (v1 limits a selection to a single page).
+// Text selection, limited to one page.
 class SelectionController : public QObject {
     Q_OBJECT
 public:
@@ -14,8 +14,8 @@ public:
 
     void begin(int page, QPointF pt);
     void update(QPointF pt);
-    void selectWord(int page, QPointF pt);
-    void selectLine(int page, QPointF pt);
+    void selectAt(int page, QPointF pt, int mode);   // the word or line there: FZ_SELECT_WORDS, FZ_SELECT_LINES
+    void selectPage(int page);
     void clear();
 
     bool hasSelection() const { return !m_quads.isEmpty(); }
@@ -33,4 +33,5 @@ private:
     int m_page = -1;
     QPointF m_a, m_b;
     QVector<QuadF> m_quads;
+    QString m_pageText;   // the selected text, only when it's the whole page
 };

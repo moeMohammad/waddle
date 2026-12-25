@@ -4,21 +4,20 @@
 #include "SearchBar.h"
 #include "Sidebar.h"
 #include "mupdf/Document.h"
-#include "mupdf/MuError.h"
 #include "print/DocumentPrinter.h"
 #include "render/PageCache.h"
 #include "tools/AnnotationController.h"
 #include "tools/AnnotationExport.h"
-#include "tools/SearchController.h"
 
 #include <QApplication>
 #include <QDir>
-#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QInputDialog>
 #include <QMessageBox>
+#include <QPushButton>
+#include <QSaveFile>
 #include <QSplitter>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -52,10 +51,10 @@ DocumentTab* DocumentTab::open(const QString& path, QWidget* parent)
 DocumentTab::DocumentTab(std::shared_ptr<Document> doc, QWidget* parent)
     : QWidget(parent), m_doc(std::move(doc))
 {
-    m_splitter = new QSplitter(Qt::Horizontal, this);
-    m_sidebar = new Sidebar(m_doc, m_splitter);
+    auto* splitter = new QSplitter(Qt::Horizontal, this);
+    m_sidebar = new Sidebar(m_doc, splitter);
 
-    auto* right = new QWidget(m_splitter);
+    auto* right = new QWidget(splitter);
     auto* rlayout = new QVBoxLayout(right);
     rlayout->setContentsMargins(0, 0, 0, 0);
     rlayout->setSpacing(0);
@@ -65,16 +64,16 @@ DocumentTab::DocumentTab(std::shared_ptr<Document> doc, QWidget* parent)
     rlayout->addWidget(m_searchBar);
     rlayout->addWidget(m_view);
 
-    m_splitter->addWidget(m_sidebar);
-    m_splitter->addWidget(right);
-    m_splitter->setStretchFactor(0, 0);
-    m_splitter->setStretchFactor(1, 1);
-    m_splitter->setSizes({230, 900});
-    m_splitter->setCollapsible(1, false);
+    splitter->addWidget(m_sidebar);
+    splitter->addWidget(right);
+    splitter->setStretchFactor(0, 0);
+    splitter->setStretchFactor(1, 1);
+    splitter->setSizes({230, 900});
+    splitter->setCollapsible(1, false);
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->addWidget(m_splitter);
+    layout->addWidget(splitter);
 
     m_searchBar->setController(m_view->search(), [this] { return m_view->currentPage(); });
     connect(m_searchBar, &SearchBar::closed, m_view, qOverload<>(&QWidget::setFocus));
@@ -83,7 +82,8 @@ DocumentTab::DocumentTab(std::shared_ptr<Document> doc, QWidget* parent)
     connect(m_sidebar, &Sidebar::annotationActivated, m_view, &DocumentView::revealAnnotation);
     connect(m_sidebar, &Sidebar::annotationDeleteRequested, this, [this](int page, int index) {
         m_view->annotations()->clearSelection();
-        m_doc->deleteAnnot(page, index);
+        if (!m_doc->deleteAnnot(page, index))
+            emit statusMessage(tr("The annotation could not be deleted: %1").arg(m_doc->lastError()));
     });
     connect(m_sidebar, &Sidebar::exportAnnotationsRequested, this, &DocumentTab::exportAnnotations);
     connect(m_view, &DocumentView::currentPageChanged, m_sidebar, &Sidebar::setCurrentPage);
@@ -140,24 +140,25 @@ void DocumentTab::watchFile()
 
 void DocumentTab::onFileChanged()
 {
+    // A reload replaces the pages and annotations, so wait until the user is
+    // done with a text box, a drag, a menu or a dialog that may be about them.
+    if (m_view->isBusy() || QApplication::activeModalWidget() || QApplication::activePopupWidget()) {
+        m_reloadTimer->start();
+        return;
+    }
     if (!QFileInfo::exists(m_doc->path())) {
         m_missingTimer->start();   // deleted, or being replaced
         return;
     }
-    // Our own save also touches the file; ignore that.
-    if (m_lastSave.isValid() && m_lastSave.elapsed() < 2000) {
-        watchFile();
-        return;
-    }
     watchFile();
+    if (!m_doc->changedOnDisk()) return;   // our own save, for one
     if (m_doc->isModified()) {
         emit statusMessage(tr("The file changed on disk; it was not reloaded because you have unsaved annotations."));
         return;
     }
-    const auto st = state();
+    // The view, the search and the sidebar follow the document's signals.
     try {
         m_doc->reload();
-        applyState(st);
         emit statusMessage(tr("Reloaded %1").arg(displayName()));
     } catch (const std::exception& e) {
         emit statusMessage(tr("Could not reload: %1").arg(QString::fromUtf8(e.what())));
@@ -172,9 +173,19 @@ bool DocumentTab::save()
     }
     m_view->annotations()->commitTextBox();
     if (!m_doc->isModified()) return true;   // the text box was empty
+    if (m_doc->changedOnDisk()) {
+        QMessageBox box(QMessageBox::Warning, tr("File Changed on Disk"),
+                        tr("“%1” was changed by another program after you opened it. "
+                           "Overwriting it discards those changes.").arg(displayName()),
+                        QMessageBox::Cancel, this);
+        const auto* overwrite = box.addButton(tr("Overwrite"), QMessageBox::DestructiveRole);
+        auto* newFile = box.addButton(tr("Save As…"), QMessageBox::AcceptRole);
+        box.setDefaultButton(newFile);
+        box.exec();
+        if (box.clickedButton() == newFile) return saveAs();
+        if (box.clickedButton() != overwrite) return false;
+    }
     if (m_doc->saveBreaksSignatures() && !confirmSignatureLoss()) return false;
-    const auto st = state();
-    m_lastSave.start();
     try {
         m_doc->save();
     } catch (const std::exception& e) {
@@ -182,9 +193,7 @@ bool DocumentTab::save()
                               tr("“%1” could not be saved.\n\n%2").arg(displayName(), QString::fromUtf8(e.what())));
         return false;
     }
-    m_lastSave.start();
     watchFile();
-    applyState(st);
     emit titleChanged();
     emit statusMessage(tr("Saved %1").arg(displayName()));
     return true;
@@ -200,8 +209,7 @@ bool DocumentTab::saveAs()
     if (m_doc->hasSignatures() && !confirmSignatureLoss()) return false;
     const QString target = QFileDialog::getSaveFileName(this, tr("Save As"), m_doc->path(), tr("PDF documents (*.pdf)"));
     if (target.isEmpty()) return false;
-    const auto st = state();
-    m_lastSave.start();
+    const QVector<int> bookmarks = Settings::bookmarks(m_doc->path());
     try {
         m_doc->saveAs(target);
     } catch (const std::exception& e) {
@@ -209,10 +217,9 @@ bool DocumentTab::saveAs()
                               tr("The document could not be saved.\n\n%1").arg(QString::fromUtf8(e.what())));
         return false;
     }
-    m_lastSave.start();
     watchFile();
-    applyState(st);
     emit titleChanged();
+    Settings::setBookmarks(m_doc->path(), bookmarks);   // the sidebar still shows them
     Settings::addRecentFile(m_doc->path());
     return true;
 }
@@ -247,9 +254,9 @@ void DocumentTab::exportAnnotations()
     for (int p = 0; p < m_doc->pageCount(); ++p)
         for (const AnnotInfo& a : m_doc->annotations(p, true)) items.append(ListedAnnot{p, m_doc->pageLabel(p), a});
     QApplication::restoreOverrideCursor();
-    QFile f(target);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
-        f.write(annotationsMarkdown(displayName(), items).toUtf8()) < 0) {
+    QSaveFile f(target);   // keeps the old file if this fails
+    f.setDirectWriteFallback(true);   // for a file in a folder that isn't writable
+    if (!f.open(QIODevice::WriteOnly) || f.write(annotationsMarkdown(displayName(), items).toUtf8()) < 0 || !f.commit()) {
         QMessageBox::critical(this, tr("Export Failed"), f.errorString());
         return;
     }
@@ -259,13 +266,8 @@ void DocumentTab::exportAnnotations()
 void DocumentTab::print()
 {
     m_view->annotations()->commitTextBox();
-    QString err;
-    const auto result = DocumentPrinter::printWithDialog(m_doc, m_view->currentPage(), displayName(), this, &err);
-    if (result == DocumentPrinter::Result::Printed) {
-        emit statusMessage(tr("Sent %1 to the printer").arg(displayName()));
-    } else if (result == DocumentPrinter::Result::Failed) {
-        QMessageBox::critical(this, tr("Printing Failed"), err.isEmpty() ? tr("Could not print the document.") : err);
-    }
+    const QString message = DocumentPrinter::printWithDialog(m_doc, m_view->currentPage(), displayName(), this);
+    if (!message.isEmpty()) emit statusMessage(message);
 }
 
 bool DocumentTab::maybeSave()

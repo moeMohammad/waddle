@@ -12,7 +12,7 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DEST=$1 PLATFORM=$2 VERSION=$3 QT_VERSION=${4:-}
-MUPDF_VERSION=${MUPDF_VERSION:-1.26.11}
+MUPDF_VERSION=$(<"$ROOT/mupdf-version.txt")
 REPO=https://github.com/moeMohammad/waddle
 
 mkdir -p "$DEST"
@@ -53,8 +53,6 @@ if [[ "$PLATFORM" != macos ]]; then
   # libjpeg keeps its license in the README.
   [[ -f "$MUPDF/thirdparty/libjpeg/README" ]] && mkdir -p "$DEST/licenses/mupdf/thirdparty/libjpeg" &&
     cp "$MUPDF/thirdparty/libjpeg/README" "$DEST/licenses/mupdf/thirdparty/libjpeg/README"
-fi
 
-if [[ "$PLATFORM" == linux ]]; then
   cp "$ROOT/licenses/GPL-3.0.txt" "$ROOT/licenses/LGPL-3.0.txt" "$DEST/licenses/"
 fi

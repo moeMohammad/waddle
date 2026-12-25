@@ -44,6 +44,10 @@ PreferencesDialog::PreferencesDialog(QWidget* parent) : QDialog(parent)
         m_screen->addItem(QStringLiteral("%1 (%2×%3)").arg(label).arg(s->size().width()).arg(s->size().height()), s->name());
         if (s->name() == current) m_screen->setCurrentIndex(m_screen->count() - 1);
     }
+    if (m_screen->currentData().toString() != current) {
+        m_screen->addItem(tr("%1 (not connected)").arg(current), current);
+        m_screen->setCurrentIndex(m_screen->count() - 1);
+    }
     form->addRow(tr("Presentation monitor:"), m_screen);
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);

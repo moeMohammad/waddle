@@ -2,7 +2,7 @@ import AppKit
 import PDFKit
 
 /// Every annotation change goes through here: it refreshes the view and registers undo.
-/// Registering undo marks the NSDocument as edited, so nothing calls updateChangeCount.
+/// Registering undo marks the NSDocument as edited when the event ends, so nothing here calls updateChangeCount.
 final class AnnotationEditor {
     /// What came off a page in one removal: the annotation plus a popup PDFKit didn't remove with it.
     typealias Removed = (annotations: [PDFAnnotation], page: PDFPage)
@@ -32,11 +32,11 @@ final class AnnotationEditor {
         let item: Removed = ([a], page)
         undoManager?.registerUndo(withTarget: self) { $0.detachAll([item], name: name) }
         undoManager?.setActionName(name)
-        onChange?(page)
+        refresh(page)
     }
 
     func remove(_ a: PDFAnnotation, from page: PDFPage, name: String) {
-        detachAll([detach(a, from: page)], name: name, alreadyDetached: true)
+        registerRemoved([detach(a, from: page)], name: name)
     }
 
     /// Takes an annotation off its page without registering undo; pass the result to `registerRemoved`.
@@ -53,7 +53,7 @@ final class AnnotationEditor {
         return (removed, page)
     }
 
-    /// Registers one undo step for annotations already taken off their pages (an eraser drag).
+    /// Registers one undo step for annotations already taken off their pages.
     func registerRemoved(_ items: [Removed], name: String) {
         undoManager?.registerUndo(withTarget: self) { $0.attachAll(items, name: name) }
         undoManager?.setActionName(name)
@@ -68,12 +68,10 @@ final class AnnotationEditor {
         undoManager?.setActionName(name)
     }
 
-    private func detachAll(_ items: [Removed], name: String, alreadyDetached: Bool = false) {
-        if !alreadyDetached {
-            for (annots, page) in items {
-                for a in annots.reversed() { page.removeAnnotation(a) }      // popups first
-                refresh(page)
-            }
+    private func detachAll(_ items: [Removed], name: String) {
+        for (annots, page) in items {
+            for a in annots.reversed() { page.removeAnnotation(a) }      // popups first
+            refresh(page)
         }
         registerRemoved(items, name: name)
     }
@@ -99,12 +97,22 @@ final class AnnotationEditor {
         a.color = color
     }
 
-    func setContents(_ a: PDFAnnotation, _ text: String, on page: PDFPage, name: String = "Edit Note") {
+    func setContents(_ a: PDFAnnotation, _ text: String, on page: PDFPage) {
         let old = a.contents ?? ""
         a.contents = text
         refresh(page)
-        undoManager?.registerUndo(withTarget: self) { $0.setContents(a, old, on: page, name: name) }
-        undoManager?.setActionName(name)
+        undoManager?.registerUndo(withTarget: self) { $0.setContents(a, old, on: page) }
+        undoManager?.setActionName("Edit Note")
+    }
+
+    /// Changes the text of a text box, and its bounds to fit the text.
+    func setText(_ a: PDFAnnotation, _ text: String, bounds: NSRect, on page: PDFPage) {
+        let old = (text: a.contents ?? "", bounds: a.bounds)
+        a.contents = text
+        a.bounds = bounds
+        refresh(page)
+        undoManager?.registerUndo(withTarget: self) { $0.setText(a, old.text, bounds: old.bounds, on: page) }
+        undoManager?.setActionName("Edit Text")
     }
 
     func setColor(_ a: PDFAnnotation, _ color: NSColor, on page: PDFPage) {
@@ -117,26 +125,28 @@ final class AnnotationEditor {
     }
 
     func setLineWidth(_ a: PDFAnnotation, _ width: CGFloat, on page: PDFPage) {
-        let old = AnnotationFactory.lineWidth(of: a)
+        setLineWidth(a, width, bounds: AnnotationFactory.inkBounds(of: a, width: width), on: page)
+    }
+
+    private func setLineWidth(_ a: PDFAnnotation, _ width: CGFloat, bounds: NSRect, on page: PDFPage) {
+        let old = (width: AnnotationFactory.lineWidth(of: a), bounds: a.bounds)
         AnnotationFactory.setLineWidth(width, on: a)
+        AnnotationFactory.setInkBounds(bounds, on: a)
         Self.refreshAfterMove(a)
         refresh(page)
-        undoManager?.registerUndo(withTarget: self) { $0.setLineWidth(a, old, on: page) }
+        undoManager?.registerUndo(withTarget: self) { $0.setLineWidth(a, old.width, bounds: old.bounds, on: page) }
         undoManager?.setActionName("Change Line Width")
     }
 
     func setFontSize(_ a: PDFAnnotation, _ size: CGFloat, on page: PDFPage) {
-        let old = AnnotationFactory.fontSize(of: a)
-        AnnotationFactory.setFontSize(size, on: a)
-        refresh(page)
-        undoManager?.registerUndo(withTarget: self) { $0.setFontSize(a, old, on: page) }
-        undoManager?.setActionName("Change Font Size")
+        setFont(a, NSFont(name: AnnotationFactory.textFontName, size: size), on: page)
     }
 
-    /// Changes made outside undo (live previews, throwaway notes).
-    func withoutUndo(_ body: () -> Void) {
-        undoManager?.disableUndoRegistration()
-        body()
-        undoManager?.enableUndoRegistration()
+    private func setFont(_ a: PDFAnnotation, _ font: NSFont?, on page: PDFPage) {
+        let old = a.font
+        AnnotationFactory.setFont(font, on: a)
+        refresh(page)
+        undoManager?.registerUndo(withTarget: self) { $0.setFont(a, old, on: page) }
+        undoManager?.setActionName("Change Font Size")
     }
 }

@@ -7,7 +7,6 @@ final class SettingsWindowController: NSWindowController {
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "Waddle Settings"
         window.contentView = NSHostingView(rootView: SettingsView())
-        window.isReleasedWhenClosed = false
         window.center()
         super.init(window: window)
     }
@@ -21,12 +20,14 @@ struct SettingsView: View {
     @AppStorage(Preferences.Key.checkForUpdatesAutomatically) private var checkForUpdates = true
     @AppStorage(Preferences.Key.penWidth) private var penWidth = 2.0
     @AppStorage(Preferences.Key.presentationScreen) private var presentationScreen = ""
-    @AppStorage(Preferences.Key.highlightColor) private var highlight = "#FFD84D"
-    @AppStorage(Preferences.Key.underlineColor) private var underline = "#E5484D"
-    @AppStorage(Preferences.Key.strikeColor) private var strike = "#E5484D"
-    @AppStorage(Preferences.Key.noteColor) private var note = "#FFCC00"
-    @AppStorage(Preferences.Key.penColor) private var pen = "#E5484D"
-    @AppStorage(Preferences.Key.textColor) private var text = "#000000"
+    // Preferences.registerDefaults has the default colours.
+    @AppStorage(Preferences.Key.highlightColor) private var highlight: String?
+    @AppStorage(Preferences.Key.underlineColor) private var underline: String?
+    @AppStorage(Preferences.Key.strikeColor) private var strike: String?
+    @AppStorage(Preferences.Key.noteColor) private var note: String?
+    @AppStorage(Preferences.Key.penColor) private var pen: String?
+    @AppStorage(Preferences.Key.textColor) private var text: String?
+    @State private var screens = NSScreen.screens.map(\.localizedName)
 
     var body: some View {
         Form {
@@ -49,18 +50,21 @@ struct SettingsView: View {
             Section("Presentation") {
                 Picker("Present on", selection: $presentationScreen) {
                     Text("Same screen as window").tag("")
-                    ForEach(NSScreen.screens.map(\.localizedName), id: \.self) { Text($0).tag($0) }
+                    ForEach(screens, id: \.self) { Text($0).tag($0) }
                 }
             }
         }
         .formStyle(.grouped)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+            screens = NSScreen.screens.map(\.localizedName)
+        }
         .frame(width: 460)
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func color(_ hex: Binding<String>) -> Binding<Color> {
+    private func color(_ hex: Binding<String?>) -> Binding<Color> {
         Binding(
-            get: { Color(nsColor: NSColor(hex: hex.wrappedValue) ?? .black) },
+            get: { Color(nsColor: hex.wrappedValue.flatMap(NSColor.init(hex:)) ?? .black) },
             set: { hex.wrappedValue = NSColor($0).hexString })
     }
 }

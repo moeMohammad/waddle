@@ -1,5 +1,3 @@
-import AppKit
-
 enum ToolMode: Int, CaseIterable {
     case select, highlight, underline, strikeOut, note, textBox, pen, eraser
 
@@ -29,7 +27,7 @@ enum ToolMode: Int, CaseIterable {
         }
     }
 
-    /// The single-letter shortcut, active while the PDF view has focus.
+    /// The single-letter shortcut, active unless a text field has focus.
     var key: String {
         switch self {
         case .select: "s"
@@ -48,12 +46,5 @@ enum ToolMode: Int, CaseIterable {
     /// Tools that create or remove annotations, disabled when the PDF forbids commenting.
     var editsAnnotations: Bool { self != .select }
 
-    var isTextMarkup: Bool { self == .highlight || self == .underline || self == .strikeOut }
-
     var hasColor: Bool { self != .select && self != .eraser }
-
-    var image: NSImage {
-        NSImage(systemSymbolName: symbolName, accessibilityDescription: title)
-            ?? NSImage(size: NSSize(width: 16, height: 16))
-    }
 }

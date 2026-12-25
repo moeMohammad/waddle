@@ -20,7 +20,7 @@ public:
     AnnotationController(std::shared_ptr<Document> doc, DocumentView* view);
 
     // Text markup
-    void addMarkup(ToolMode tool, int page, const QVector<QuadF>& quads);
+    bool addMarkup(ToolMode tool, int page, const QVector<QuadF>& quads, bool replaceLast = false);   // true if added
 
     // Sticky notes
     void createNote(int page, QPointF pt);
@@ -46,9 +46,9 @@ public:
     // Selection of existing annotations (Select tool)
     void selectAnnotation(int page, int index);
     void clearSelection();
-    bool hasSelection() const { return m_selIndex >= 0; }
+    bool hasSelection() const { return m_selInfo.index >= 0; }
     int selectedPage() const { return m_selPage; }
-    int selectedIndex() const { return m_selIndex; }
+    int selectedIndex() const { return m_selInfo.index; }
     int selectedType() const { return m_selInfo.type; }
     bool selectedMovable() const { return m_selInfo.movable; }
     void beginMove(QPointF pt);
@@ -75,6 +75,7 @@ protected:
 private:
     void positionEditor();
     bool editTextDialog(const QString& title, QString* text, bool* deleteRequested);
+    double strokeWidth() const;
 
     std::shared_ptr<Document> m_doc;
     DocumentView* m_view;
@@ -83,7 +84,6 @@ private:
     int m_strokePage = -1;
     QVector<QPointF> m_stroke;
     double m_pressureSum = 0;
-    int m_pressureCount = 0;
 
     // text box
     int m_boxPage = -1;
@@ -94,7 +94,6 @@ private:
 
     // selected annotation
     int m_selPage = -1;
-    int m_selIndex = -1;
     AnnotInfo m_selInfo;
     bool m_moving = false;
     QPointF m_moveStart, m_moveDelta;

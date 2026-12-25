@@ -1,5 +1,6 @@
 using Microsoft.Graphics.Canvas;
 using Waddle.Engine;
+using Windows.Graphics.DirectX;
 
 namespace Waddle;
 
@@ -9,7 +10,7 @@ internal sealed class SharedBitmap(CanvasBitmap bitmap)
     private int _references = 1;
 
     public CanvasBitmap Bitmap { get; } = bitmap;
-    public long Bytes { get; } = (long)bitmap.SizeInPixels.Width * bitmap.SizeInPixels.Height * 4;
+    public long Bytes { get; } = PdfDocument.ImageBytes((int)bitmap.SizeInPixels.Width, (int)bitmap.SizeInPixels.Height);
 
     public SharedBitmap Retain()
     {
@@ -31,7 +32,7 @@ internal sealed class SharedBitmap(CanvasBitmap bitmap)
 /// </summary>
 internal static class BitmapCache
 {
-    private const long SharpBytes = 300L << 20;
+    public const long SharpBytes = 300L << 20;
     private const long FallbackBytes = 128L << 20;
 
     private static readonly LruCache<RenderRequest, SharedBitmap> s_sharp = new(SharpBytes, bitmap => bitmap.Release());
@@ -39,9 +40,11 @@ internal static class BitmapCache
 
     private static (long, int, int, bool) FallbackKey(RenderRequest r) => (r.DocumentUid, r.Page, r.Rotation, r.Dark);
 
-    public static void Add(RenderRequest request, CanvasBitmap bitmap)
+    public static void Add(RenderRequest request, RenderedImage image, ICanvasResourceCreator canvas, float dpi)
     {
-        var shared = new SharedBitmap(bitmap);
+        var shared = new SharedBitmap(CanvasBitmap.CreateFromBytes(canvas, image.Pixels, image.Width, image.Height,
+                                                                   DirectXPixelFormat.B8G8R8A8UIntNormalized, dpi,
+                                                                   CanvasAlphaMode.Premultiplied));
         s_sharp.Add(request, shared, shared.Bytes);
         if (request.Tile.IsEmpty) s_fallback.Add(FallbackKey(request), shared.Retain(), shared.Bytes);
     }

@@ -1,15 +1,15 @@
 # Downloads MuPDF and builds its static libraries into third_party/mupdf-win.
-# This is the same version as packaging/build-mupdf.sh, so the Linux and Windows
-# apps share one PDF engine. third_party/ is gitignored.
-[CmdletBinding()]
-param([string]$Version = '1.26.11')
-
+# The Linux and Windows apps share one PDF engine: mupdf-version.txt sets the version for both.
+# third_party/ is gitignored.
 . "$PSScriptRoot\common.ps1"
+
+$Version = (Get-Content (Join-Path $RepoRoot 'mupdf-version.txt') -Raw).Trim()
 
 $dest = Join-Path $RepoRoot 'third_party\mupdf-win'
 $lib = Join-Path $dest 'platform\win32\x64\Release\libmupdf.lib'
-if (Test-Path $lib) {
-    Write-Host "MuPDF already built in third_party\mupdf-win"
+$header = Join-Path $dest 'include\mupdf\fitz\version.h'
+if ((Test-Path $lib) -and (Select-String -Quiet -SimpleMatch "#define FZ_VERSION `"$Version`"" $header)) {
+    Write-Host "MuPDF $Version already built in third_party\mupdf-win"
     exit 0
 }
 
@@ -17,7 +17,8 @@ $src = Join-Path $RepoRoot 'third_party\src'
 New-Item -ItemType Directory -Force $src | Out-Null
 $archive = Join-Path $src "mupdf-$Version.tar.gz"
 if (-not (Test-Path $archive)) {
-    Invoke-WebRequest "https://mupdf.com/downloads/archive/mupdf-$Version-source.tar.gz" -OutFile $archive
+    Invoke-WebRequest "https://mupdf.com/downloads/archive/mupdf-$Version-source.tar.gz" -OutFile "$archive.part"
+    Move-Item -Force "$archive.part" $archive   # so an interrupted download isn't taken for a whole one
 }
 
 $extracted = Join-Path $src "mupdf-$Version-source"

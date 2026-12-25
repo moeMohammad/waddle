@@ -35,18 +35,16 @@ public sealed class PageLayout
     private readonly ViewRect[] _rects;
     private readonly double[] _rowBottoms;   // binary searches use these: in two-page view, page bottoms aren't sorted
 
-    private PageLayout(ViewRect[] rects, double[] rowBottoms, double contentWidth, double contentHeight, double zoom)
+    private PageLayout(ViewRect[] rects, double[] rowBottoms, double contentWidth, double contentHeight)
     {
         _rects = rects;
         _rowBottoms = rowBottoms;
         ContentWidth = contentWidth;
         ContentHeight = contentHeight;
-        Zoom = zoom;
     }
 
     public double ContentWidth { get; }
     public double ContentHeight { get; }
-    public double Zoom { get; }
     public int PageCount => _rects.Length;
 
     public ViewRect this[int page] => _rects[page];
@@ -66,8 +64,7 @@ public sealed class PageLayout
         var zoom = availableWidth / (widest * DipsPerPoint);
 
         if (mode == ZoomMode.FitPage) {
-            var current = Math.Clamp(currentPage, 0, pages.Count - 1);
-            var size = RowSize(pages, current - current % perRow, perRow, rotation);
+            var size = RowSize(pages, currentPage - currentPage % perRow, perRow, rotation);
             var availableHeight = Math.Max(50, viewportHeight - 2 * Margin);
             zoom = Math.Min(availableWidth / (size.Width * DipsPerPoint), availableHeight / (size.Height * DipsPerPoint));
         }
@@ -102,11 +99,11 @@ public sealed class PageLayout
                 var (width, height) = RotatedSize(pages[i], rotation);
                 width = Math.Round(width * scale);
                 height = Math.Round(height * scale);
-                rects[i] = new ViewRect(x, Math.Round(y), width, height);
+                rects[i] = new ViewRect(x, y, width, height);
                 x += width + Gap;
                 rowHeight = Math.Max(rowHeight, height);
             }
-            for (var i = row; i < end; ++i) rowBottoms[i] = Math.Round(y) + rowHeight;
+            for (var i = row; i < end; ++i) rowBottoms[i] = y + rowHeight;
             y += rowHeight + Gap;
             widest = Math.Max(widest, x - Gap);
         }
@@ -118,7 +115,7 @@ public sealed class PageLayout
             for (var i = row; i <= last; ++i) rects[i] = rects[i] with { X = rects[i].X + shift };
         }
 
-        return new PageLayout(rects, rowBottoms, widest + 2 * Margin, y - Gap + Margin, zoom);
+        return new PageLayout(rects, rowBottoms, widest + 2 * Margin, y - Gap + Margin);
     }
 
     /// <summary>The first page whose row reaches below <paramref name="y"/>.</summary>
@@ -132,14 +129,13 @@ public sealed class PageLayout
             else high = middle;
         }
         // Step back to the start of the row.
-        while (low > 0 && _rowBottoms[low - 1] == _rowBottoms[low] && _rects[low - 1].Y == _rects[low].Y) --low;
+        while (low > 0 && _rowBottoms[low - 1] == _rowBottoms[low]) --low;
         return low;
     }
 
     /// <summary>The pages that overlap the vertical range, as first and last index.</summary>
     public (int First, int Last) VisibleRange(double top, double bottom)
     {
-        if (PageCount == 0) return (0, -1);
         var first = FirstPageAt(top);
         var last = first;
         while (last + 1 < PageCount && _rects[last + 1].Y < bottom) ++last;
@@ -147,8 +143,7 @@ public sealed class PageLayout
     }
 
     /// <summary>The page shown most in the middle of the view, for the page indicator.</summary>
-    public int PageAtCentre(double top, double height) =>
-        PageCount == 0 ? 0 : FirstPageAt(top + height / 2 - Gap / 2);
+    public int PageAtCentre(double top, double height) => FirstPageAt(top + height / 2 - Gap / 2);
 
     /// <summary>Content smaller than the viewport is centred in it.</summary>
     public (double X, double Y) ContentOffset(Size viewport) =>
@@ -156,7 +151,7 @@ public sealed class PageLayout
 
     /// <summary>
     /// The scroll position that keeps the same spot of the same page under <paramref name="anchor"/>
-    /// after the zoom or the viewport changes. Without an anchor that is the middle of the viewport,
+    /// after the zoom, the viewport or the pages change. Without an anchor that is the middle of the viewport,
     /// which is measured in each viewport separately because they can differ a lot.
     /// </summary>
     public (double X, double Y) KeepPosition(PageLayout before, Size viewportBefore, (double X, double Y) scroll,
@@ -171,7 +166,7 @@ public sealed class PageLayout
         var fractionX = (contentX - rectBefore.X) / rectBefore.Width;
         var fractionY = (contentY - rectBefore.Y) / rectBefore.Height;
 
-        var rect = this[page];
+        var rect = this[Math.Min(page, PageCount - 1)];   // a reloaded file can have fewer pages
         var offset = ContentOffset(viewport);
         var target = anchor ?? (viewport.Width / 2, viewport.Height / 2);
         return ClampScroll((rect.X + fractionX * rect.Width - target.X + offset.X,

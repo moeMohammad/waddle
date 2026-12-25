@@ -8,10 +8,13 @@ final class OutlineViewController: NSViewController, NSOutlineViewDataSource, NS
         let label: String
         let outline: PDFOutline
         let children: [Node]
-        init(_ o: PDFOutline) {
+        /// Stops at 100 levels: a crafted file can have enough of them to run out of stack.
+        init(_ o: PDFOutline, level: Int = 0) {
             outline = o
             label = o.label ?? ""
-            children = (0..<o.numberOfChildren).compactMap { o.child(at: $0).map(Node.init) }
+            children = level == 100 ? [] : (0..<o.numberOfChildren).compactMap {
+                o.child(at: $0).map { Node($0, level: level + 1) }
+            }
         }
     }
 
@@ -30,23 +33,12 @@ final class OutlineViewController: NSViewController, NSOutlineViewDataSource, NS
     required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
-        let column = NSTableColumn(identifier: .init("label"))
-        column.resizingMask = .autoresizingMask
-        outlineView.addTableColumn(column)
-        outlineView.outlineTableColumn = column
-        outlineView.headerView = nil
-        outlineView.style = .sourceList
+        let scroll = outlineView.makeSourceListScrollView()
+        outlineView.outlineTableColumn = outlineView.tableColumns.first
         outlineView.dataSource = self
         outlineView.delegate = self
         outlineView.target = self
         outlineView.action = #selector(rowClicked(_:))
-        outlineView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
-
-        let scroll = NSScrollView()
-        scroll.documentView = outlineView
-        scroll.hasVerticalScroller = true
-        scroll.drawsBackground = false
-        scroll.autohidesScrollers = true
 
         let v = NSView()
         for sub in [scroll, emptyLabel] as [NSView] {
@@ -67,7 +59,6 @@ final class OutlineViewController: NSViewController, NSOutlineViewDataSource, NS
     }
 
     func reload() {
-        _ = view
         if let root = pdfView.document?.outlineRoot {
             roots = Node(root).children
         } else {

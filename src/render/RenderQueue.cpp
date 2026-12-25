@@ -5,7 +5,6 @@
 #include "mupdf/MuContext.h"
 
 #include <QCoreApplication>
-#include <QRunnable>
 
 #include <algorithm>
 #include <cmath>
@@ -20,42 +19,10 @@ fz_matrix pageMatrix(const QRectF& b, double scale, int rotation, fz_irect* full
     const fz_irect full = fz_round_rect(fz_transform_rect(pageRect, ctm));
     // Move the (possibly rotated) page so its pixel box starts at 0,0.
     ctm = fz_concat(ctm, fz_translate(float(-full.x0), float(-full.y0)));
-    if (fullOut) *fullOut = fz_make_irect(0, 0, full.x1 - full.x0, full.y1 - full.y0);
+    *fullOut = fz_make_irect(0, 0, full.x1 - full.x0, full.y1 - full.y0);
     return ctm;
 }
 }
-
-class RenderJob : public QRunnable {
-public:
-    RenderJob(RenderQueue::Request r, QString inflightKey, QPointer<QObject> receiver, std::function<void()> onDone)
-        : m_req(std::move(r)), m_inflightKey(std::move(inflightKey)), m_receiver(std::move(receiver)),
-          m_onDone(std::move(onDone)) {}
-
-    void run() override
-    {
-        RenderQueue& q = RenderQueue::instance();
-        if (m_req.generation && m_req.generation->load() != m_req.requestGeneration) {
-            q.finished(m_inflightKey, {}, {});   // stale: the view moved on
-            return;
-        }
-        QImage img = RenderQueue::render(m_req.doc.get(), m_req.page, m_req.boundsPt, m_req.scale,
-                                         m_req.rotation, m_req.dark, m_req.tile);
-        if (!img.isNull()) {
-            PageCache::instance().insert(RenderQueue::key(m_req), img);
-            if (m_req.tile.isNull())
-                PageCache::instance().setFallback(
-                    RenderQueue::pageKey(m_req.doc.get(), m_req.page, m_req.rotation, m_req.dark), img);
-        }
-        m_req.doc.reset();   // may drop the last reference; Document deletes itself via deleteLater
-        q.finished(m_inflightKey, m_receiver, std::move(m_onDone));
-    }
-
-private:
-    RenderQueue::Request m_req;
-    QString m_inflightKey;
-    QPointer<QObject> m_receiver;
-    std::function<void()> m_onDone;
-};
 
 RenderQueue& RenderQueue::instance()
 {
@@ -79,10 +46,8 @@ RenderQueue::RenderQueue()
 QString RenderQueue::key(const Document* doc, int page, double scale, int rotation, bool dark,
                          quint64 version, const QRect& tile)
 {
-    return QString::asprintf("%llu:%d:%lld:%d:%d:%llu:%d,%d,%d,%d", static_cast<unsigned long long>(doc->uid()), page,
-                             qlonglong(std::llround(scale * 1000)), rotation, int(dark),
-                             static_cast<unsigned long long>(version), tile.x(), tile.y(), tile.width(),
-                             tile.height());
+    return QString::asprintf("%llu:%d:%lld:%d:%d:%llu:%d,%d,%d,%d", doc->uid(), page, std::llround(scale * 1000),
+                             rotation, dark, version, tile.x(), tile.y(), tile.width(), tile.height());
 }
 
 QString RenderQueue::key(const Request& r)
@@ -92,8 +57,7 @@ QString RenderQueue::key(const Request& r)
 
 QString RenderQueue::pageKey(const Document* doc, int page, int rotation, bool dark)
 {
-    return QString::asprintf("%llu:%d:%d:%d:fallback", static_cast<unsigned long long>(doc->uid()), page, rotation,
-                             int(dark));
+    return QString::asprintf("%llu:%d:%d:%d:fallback", doc->uid(), page, rotation, dark);
 }
 
 QSize RenderQueue::pagePixelSize(const QRectF& boundsPt, double scale, int rotation)
@@ -107,13 +71,34 @@ void RenderQueue::request(const Request& r, QObject* receiver, std::function<voi
 {
     const QString k = key(r);
     if (PageCache::instance().contains(k)) return;
-    const QString inflight = k + QStringLiteral("#%1").arg(r.requestGeneration);
+    // The owner is part of it: another view's request may finish as stale, or call back only that view.
+    const QString inflight = k + QStringLiteral("#%1#%2").arg(r.requestGeneration).arg(quintptr(r.generation.get()));
     {
         std::lock_guard lk(m_mutex);
         if (m_inflight.contains(inflight)) return;
         m_inflight.insert(inflight);
     }
-    m_pool.start(new RenderJob(r, inflight, QPointer<QObject>(receiver), std::move(onDone)), r.priority);
+    m_pool.start(
+        [this, req = r, k, inflight, target = QPointer<QObject>(receiver), onDone = std::move(onDone)]() mutable {
+            if (req.generation->load() != req.requestGeneration) {
+                finished(inflight, {}, {});   // stale: the view moved on
+                return;
+            }
+            const QImage img =
+                render(req.doc.get(), req.page, req.boundsPt, req.scale, req.rotation, req.dark, req.tile);
+            // A null image is cached too: a page that can't be rendered would
+            // otherwise be requested again on every repaint.
+            PageCache::instance().insert(k, img);
+            if (!img.isNull() && req.tile.isNull()) {
+                const QString page = pageKey(req.doc.get(), req.page, req.rotation, req.dark);
+                // A thumbnail is only a placeholder until the view has something better.
+                if (req.priority != Thumbnail || PageCache::instance().fallback(page).isNull())
+                    PageCache::instance().setFallback(page, img);
+            }
+            req.doc.reset();   // may drop the last reference; Document deletes itself via deleteLater
+            finished(inflight, target, std::move(onDone));
+        },
+        r.priority);
 }
 
 void RenderQueue::finished(const QString& inflightKey, QPointer<QObject> receiver, std::function<void()> onDone)

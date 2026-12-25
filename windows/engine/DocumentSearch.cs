@@ -13,7 +13,7 @@ public sealed class DocumentSearch(PdfDocument document, Func<int> pageCount, Ac
     private readonly Dictionary<int, List<int>> _byPage = [];
     private CancellationTokenSource? _cancel;
     private int _fromPage;
-    private int _run;
+    private bool _showFirst;
 
     /// <summary>The matches or the running state changed.</summary>
     public event Action? ResultsChanged;
@@ -21,29 +21,33 @@ public sealed class DocumentSearch(PdfDocument document, Func<int> pageCount, Ac
     /// <summary>A different match became current, so the view should show it.</summary>
     public event Action? CurrentChanged;
 
+    /// <summary>What the matches are for. Empty when there has been no search since <see cref="Clear"/>.</summary>
+    public string Needle { get; private set; } = "";
     public IReadOnlyList<SearchMatch> Matches => _matches;
     public bool Running { get; private set; }
     public int CurrentIndex { get; private set; } = -1;
-    public SearchMatch? Current => CurrentIndex >= 0 && CurrentIndex < _matches.Count ? _matches[CurrentIndex] : null;
+    public SearchMatch? Current => CurrentIndex >= 0 ? _matches[CurrentIndex] : null;
 
     public IEnumerable<int> MatchesOnPage(int page) => _byPage.TryGetValue(page, out var list) ? list : [];
 
-    public void Start(string needle, int fromPage, SearchOptions options)
+    /// <param name="showFirst">False picks the first match without raising <see cref="CurrentChanged"/>, so the view stays put.</param>
+    public void Start(string needle, int fromPage, SearchOptions options, bool showFirst = true)
     {
         Clear();
         if (string.IsNullOrWhiteSpace(needle)) return;
 
+        Needle = needle;
         _fromPage = fromPage;
+        _showFirst = showFirst;
         Running = true;
-        var run = ++_run;
         var cancel = new CancellationTokenSource();
         _cancel = cancel;
         var pages = pageCount();
         ResultsChanged?.Invoke();
-        _ = Task.Run(() => Work(needle, options, pages, run, cancel.Token));
+        _ = Task.Run(() => Work(needle, options, pages, cancel.Token));
     }
 
-    private void Work(string needle, SearchOptions options, int pages, int run, CancellationToken token)
+    private void Work(string needle, SearchOptions options, int pages, CancellationToken token)
     {
         try {
             for (var page = 0; page < pages && !token.IsCancellationRequested; ++page) {
@@ -55,17 +59,17 @@ public sealed class DocumentSearch(PdfDocument document, Func<int> pageCount, Ac
                 }
                 if (hits.Count == 0) continue;
                 var found = page;
-                post(() => AddPage(found, hits, run));
+                post(() => AddPage(found, hits, token));
             }
         } catch (ObjectDisposedException) {
             return;   // the tab closed
         }
-        post(() => Finished(run));
+        post(() => Finished(token));
     }
 
-    private void AddPage(int page, List<Quad[]> hits, int run)
+    private void AddPage(int page, List<Quad[]> hits, CancellationToken token)
     {
-        if (run != _run || !Running) return;
+        if (token.IsCancellationRequested) return;   // posted before the search was cleared or replaced
         var indexes = new List<int>();
         foreach (var quads in hits) {
             indexes.Add(_matches.Count);
@@ -74,23 +78,23 @@ public sealed class DocumentSearch(PdfDocument document, Func<int> pageCount, Ac
         _byPage[page] = indexes;
         ResultsChanged?.Invoke();
         // Jump to the first match at or after the page the user was on.
-        if (CurrentIndex < 0 && page >= _fromPage) SetCurrent(indexes[0]);
+        if (CurrentIndex < 0 && page >= _fromPage) SetCurrent(indexes[0], _showFirst);
     }
 
-    private void Finished(int run)
+    private void Finished(CancellationToken token)
     {
-        if (run != _run) return;
+        if (token.IsCancellationRequested) return;
         Running = false;
         _cancel = null;
-        if (CurrentIndex < 0 && _matches.Count > 0) SetCurrent(0);   // wrap around
+        if (CurrentIndex < 0 && _matches.Count > 0) SetCurrent(0, _showFirst);   // wrap around
         ResultsChanged?.Invoke();
     }
 
-    private void SetCurrent(int index)
+    private void SetCurrent(int index, bool show = true)
     {
         CurrentIndex = index;
         ResultsChanged?.Invoke();
-        CurrentChanged?.Invoke();
+        if (show) CurrentChanged?.Invoke();
     }
 
     public void Next()
@@ -100,24 +104,20 @@ public sealed class DocumentSearch(PdfDocument document, Func<int> pageCount, Ac
 
     public void Previous()
     {
-        if (_matches.Count > 0) SetCurrent((CurrentIndex - 1 + _matches.Count) % _matches.Count);
+        if (_matches.Count > 0) SetCurrent(CurrentIndex > 0 ? CurrentIndex - 1 : _matches.Count - 1);
     }
 
     public void Clear()
     {
         _cancel?.Cancel();
         _cancel = null;
-        ++_run;
         Running = false;
+        Needle = "";
         _matches.Clear();
         _byPage.Clear();
         CurrentIndex = -1;
         ResultsChanged?.Invoke();
     }
 
-    public void Dispose()
-    {
-        _cancel?.Cancel();
-        ++_run;
-    }
+    public void Dispose() => _cancel?.Cancel();
 }

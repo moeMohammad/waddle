@@ -12,7 +12,6 @@ Current version: **0.2.1** (released 2026-12-24)
 - a new `<release>` in `data/io.github.moeMohammad.Waddle.metainfo.xml`
 - `MARKETING_VERSION` in `macos/project.yml`, and `CURRENT_PROJECT_VERSION` + 1
 - `<Version>` in `windows/Directory.Build.props`
-- the "Current version" row in `docs/shared-spec.md`
 - the "Current version" line in this file
 
 Never edit these by hand. The script needs GNU `sed` and `grep`, so run it on Linux (or WSL). `packaging/check-version.sh` checks that the four build files agree.
@@ -32,18 +31,6 @@ Which number to bump, while below 1.0:
 In short: anything under Added, Changed or Removed in the changelog means a minor bump. Only Fixed means a patch bump.
 
 From 1.0 on, **MAJOR** is for a change that breaks compatibility, such as files or settings that older Waddle versions can't read, or a removed feature. MINOR and PATCH work as above. Going to 1.0.0 is the owner's decision. Agents never pick it.
-
-| Change in the release | Bump | Example |
-|---|---|---|
-| New feature on any platform | Minor | 0.2.0 → 0.3.0 |
-| New shortcut, or a changed default | Minor | 0.2.0 → 0.3.0 |
-| New annotation type or Markdown export change | Minor | 0.2.0 → 0.3.0 |
-| Feature removed from one app | Minor (major from 1.0) | 0.2.0 → 0.3.0 |
-| Only bug fixes, on one or more platforms | Patch | 0.2.0 → 0.2.1 |
-| Only faster rendering or a smaller download | Patch | 0.2.0 → 0.2.1 |
-| Only a fix to the release workflow or packaging | Patch | 0.2.0 → 0.2.1 |
-| Fixes and one new feature | Minor | 0.2.1 → 0.3.0 |
-| Files older versions can't read (after 1.0) | Major | 1.4.2 → 2.0.0 |
 
 ## Changelog rules
 
@@ -104,7 +91,9 @@ Every download includes `LICENSE.txt`, `THIRD_PARTY_NOTICES.md`, `SOURCE.txt` an
 - **Windows** runs on `windows-2025-vs2026`, the only GitHub image with the v145 C++ toolset. `package.ps1` runs `build.ps1`, copies the Visual C++ runtime DLLs next to `waddle_core.dll` (clean PCs don't have them), zips the folder, and builds the installer. The installer mirrors `install.ps1`: `%LOCALAPPDATA%\Programs\Waddle`, a Start menu entry and "Open with" entries, no admin rights, and never the default app.
 - **macOS** runs on `macos-latest` (Apple silicon) with XcodeGen from Homebrew. The app is ad-hoc signed, as in local builds.
 
-MuPDF builds and the Windows NuGet packages are cached per runner, so only the first run takes the extra minutes.
+MuPDF builds and the Windows NuGet packages are cached. A tag can only reuse caches saved on `main`, and the release's MuPDF builds use other keys than CI. So for a warm cache, run the Release workflow on `main` first. Otherwise MuPDF is rebuilt, which takes a few extra minutes.
+
+`mupdf-version.txt` sets the MuPDF version for the Linux and Windows builds, their caches and the source attached to a release.
 
 ## Not done yet
 

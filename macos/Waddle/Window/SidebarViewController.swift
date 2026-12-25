@@ -3,8 +3,6 @@ import PDFKit
 
 /// Thumbnails, outline, bookmarks and annotations, switched by a segmented control.
 final class SidebarViewController: NSViewController {
-    private enum Pane: Int { case thumbnails, outline, bookmarks, annotations }
-
     private unowned let pdfView: WaddlePDFView
     private unowned let document: WaddleDocument
     private let thumbnails: ThumbnailViewController
@@ -38,7 +36,6 @@ final class SidebarViewController: NSViewController {
         let segments = [("square.grid.2x2", "Thumbnails"), ("list.bullet.indent", "Outline"),
                         ("bookmark", "Bookmarks"), ("highlighter", "Annotations")]
         picker.segmentCount = segments.count
-        picker.trackingMode = .selectOne
         for (i, (symbol, title)) in segments.enumerated() {
             picker.setImage(NSImage(systemSymbolName: symbol, accessibilityDescription: title), forSegment: i)
             picker.setToolTip(title, forSegment: i)
@@ -90,7 +87,7 @@ final class SidebarViewController: NSViewController {
         annotations.show([])
         annotationsChanged()
         // No table of contents: default to thumbnails.
-        if !outline.hasOutline, picker.selectedSegment == Pane.outline.rawValue { picker.selectedSegment = 0 }
+        if !outline.hasOutline, !outline.view.isHidden { picker.selectedSegment = 0 }
         switchPane(picker)
     }
 
@@ -107,7 +104,7 @@ final class SidebarViewController: NSViewController {
         guard let pdf = pdfView.document, let path = document.fileURL?.path else { return }
         bookmarkedPages = Preferences.bookmarks(for: path).filter { $0 < pdf.pageCount }
         bookmarks.show(bookmarkedPages.map { i in
-            let name = pdf.page(at: i)?.label ?? "\(i + 1)"
+            let name = pdf.page(at: i).map { PageLabels.name(of: $0, index: i) } ?? "\(i + 1)"
             return .init(title: "Page \(name)", detail: "")
         })
     }
@@ -118,7 +115,8 @@ final class SidebarViewController: NSViewController {
 
     private func removeBookmark(_ row: Int) {
         guard let path = document.fileURL?.path else { return }
-        Preferences.setBookmarks(Preferences.toggled(bookmarkedPages[row], in: bookmarkedPages), for: path)
+        Preferences.setBookmarks(Preferences.toggled(bookmarkedPages[row], in: Preferences.bookmarks(for: path)),
+                                 for: path)
         reloadBookmarks()
     }
 
@@ -146,6 +144,7 @@ final class SidebarViewController: NSViewController {
     }
 
     private func removeAnnotation(_ row: Int) {
+        guard pdfView.commentingAllowed else { NSSound.beep(); return }
         let item = annotationItems[row]
         if pdfView.selected?.annotation === item.annotation { pdfView.selected = nil }
         pdfView.editor.remove(item.annotation, from: item.page, name: "Delete")

@@ -1,6 +1,6 @@
 # Waddle for Linux
 
-Read this before changing anything outside `macos/`. The Linux app lives at the repository root (`src/`, `tests/`, `data/`, `packaging/`, `CMakeLists.txt`). It is a Wayland-native PDF reader written in **C++20 + Qt 6 Widgets + MuPDF 1.26 (C API)**, with tabs, HiDPI rendering, search, text selection, PDF annotations with undo/redo, and a presentation mode.
+Read this before changing the Linux app. It lives at the repository root (`src/`, `tests/`, `data/`, `packaging/`, `CMakeLists.txt`). It is a Wayland-native PDF reader written in **C++20 + Qt 6 Widgets + MuPDF 1.26 (C API)**, with tabs, HiDPI rendering, search, text selection, PDF annotations with undo/redo, and a presentation mode.
 
 The owner uses the installed build every day as their PDF viewer. **Any change you make is only "done" once it's rebuilt, tested, and reinstalled on this machine** (see [Rebuild & install](#rebuild--install-do-this-after-every-change)).
 
@@ -52,7 +52,7 @@ Other rules for installing:
   ```bash
   XDG_CONFIG_HOME=/tmp/waddle-cfg QT_FORCE_STDERR_LOGGING=1 timeout 8 ./build/waddle --new-window some.pdf
   ```
-  This puts a window on the user's screen, so use it only for a brief, isolated smoke test. To see what the UI looks like, use the offscreen screenshot test instead of launching a window. For screenshots without a display, the test suite can render the main window offscreen:
+  This puts a window on the user's screen, so use it only for a brief, isolated smoke test. To see what the UI looks like, don't launch a window: the test suite renders the main window offscreen, with no display needed:
   ```bash
   cd build && QT_QPA_PLATFORM=offscreen WADDLE_SCREENSHOT_DIR=/tmp/shots \
     WADDLE_SAMPLE_PDF=/usr/share/doc/VirtualBox-7.2/UserManual.pdf ./waddle_tests mainWindowScreenshot
@@ -84,7 +84,7 @@ packaging/
   set-version.sh          one version for all three apps; check-version.sh verifies it (see docs/releasing.md)
   write-notices.sh        LICENSE.txt, THIRD_PARTY_NOTICES.md, SOURCE.txt and license texts for a download (see docs/licensing.md)
 src/
-  main.cpp                HiDPI policy, app id, CLI (--new-window, --version), single-instance, icon
+  main.cpp                app id, CLI (--new-window, --version), single-instance, icon
   app/
     MainWindow.*          QTabWidget, all QActions/shortcuts, menus, toolbar, session, presentation launch,
                           drag&drop, XDG activation; static list of windows
@@ -100,6 +100,7 @@ src/
     MuError.h             MuError exception + MU_TRY macro
     Document.*            THE MuPDF wrapper: open/auth, page bounds, display-list/stext/link caches,
                           selection, search, outline, links, annotations, undo/redo, save/saveAs/reload
+    ReplacementFile.*     temp file next to the target, renamed over it once complete
   render/
     RenderQueue.*         QThreadPool render jobs, priorities, generation-based cancellation, render() helper
     PageCache.*           global LRU (300 MB) of QImages + per-page "fallback" (last image at any scale, own 128 MB LRU)
@@ -142,48 +143,72 @@ To add a source file, list it in `add_library(waddle_core …)` in `CMakeLists.t
 
 ### MuPDF error handling (`fz_try`)
 - Never `return`/`break` out of `fz_try` (returning from `fz_catch` is fine).
+- `fz_try` can't catch a stack overflow. MuPDF follows the page label tree without a limit, so `canReadLabels` checks it first.
 - Don't construct objects with destructors inside `fz_try`. Declare them before it.
 - Locals assigned in `fz_try` and read in `fz_always`/`fz_catch` must be `volatile` (e.g. `fz_page* volatile p`).
 - Convert errors to `MuError` and catch them at the Qt boundary (`DocumentTab`). Edits go through `Document::edit()`, which wraps `pdf_begin_operation`/`pdf_end_operation`/`pdf_abandon_operation` (one undo step), invalidates that page's caches, and bumps `pageVersion`.
 
 ### Rendering & HiDPI
 - `logicalScale = zoom * 96/72`. Render at `physicalScale = logicalScale * devicePixelRatioF()`. For sharp pages and tiles, draw into a destination rectangle of size `QSizeF(img.size()) / dpr`. Changing the cached image's DPR detaches the shared image and copies its pixels on each frame. `pageViewRect()` snaps page origins to physical pixels so text stays sharp at 125%/150%.
-- Cache key = `uid:page:scale:rotation:dark:version:tile`. Use `Document::uid()`, **never pointer addresses**, because addresses get reused after a tab closes. Page versions must never repeat for different content in a document, including across `reload()`, or old images get drawn. Saving doesn't change how a page looks, so it keeps the versions and the images (`saveKeepsRenderedPages` checks both). `PageCache::fallback()` is drawn scaled while the sharp image renders.
+- Cache key = `uid:page:scale:rotation:dark:version:tile`. Use `Document::uid()`, **never pointer addresses**, because addresses get reused after a tab closes. Page versions must never repeat for different content in a document, including across `reload()`, or old images get drawn. Saving doesn't change how a page looks, so it keeps the versions and the images (`saveKeepsRenderedPages` checks both). `PageCache::fallback()` is drawn scaled while the sharp image renders. A thumbnail becomes the fallback only if the page has none.
+- A failed render is cached as a null image, or the page would be requested again on every repaint. So `PageCache::contains()` means "don't render", not "there is an image".
+- `RenderQueue` skips a request that is already in flight, but only for the same owner (`Request::generation`), because each owner cancels its own requests.
 - Images are `Format_RGB32`: MuPDF draws its BGRA pixels straight into the `QImage`'s memory, so a page is never copied or converted. The pixmap wrapping that memory must be dropped before the image is handed on.
 - Pages larger than 4096 physical px render as 1024 px tiles over a low-resolution base image.
 - `++generation` (zoom, including a fit mode following a resize, rotation, dark mode, DPR change, scrolling far) makes queued jobs exit early. Change `m_zoom` only through `applyZoom()`, which does this. DPR changes arrive through `QEvent::DevicePixelRatioChange`, with a paint-time fallback check.
 
 ### Coordinates
-`DocumentView::pageTransform(page)` maps PDF page space (points, *including the CropBox origin*) to viewport pixels. It accounts for zoom, rotation, centering, scrolling and DPR snapping. Use `pageToView`, `viewToPageOn`, `viewToPage` and `pageRectToView`. Never hand-roll this math, because the tests check the round trips.
+`DocumentView::pageTransform(page)` maps PDF page space (points; its origin is 0,0 except in malformed files, so never assume it) to viewport pixels. It accounts for zoom, rotation, centering, scrolling and DPR snapping. Use `pageToView`, `viewToPageOn`, `viewToPage` and `pageRectToView`. Never hand-roll this math, because the tests check the round trips.
 
 ### Saving (non-obvious, don't "simplify")
-`Document::save()` always writes `<file>.waddle-tmp`, renames it over the original, and **reopens** the document. Two MuPDF 1.26 bugs, both reproduced and covered by `annotateSaveReopen`, force this:
-1. A second incremental save into the same open file corrupts the xref.
-2. Incremental saves after undo/redo drop the redone objects. So `m_usedUndo` forces a full rewrite after any undo/redo.
+MuPDF reads pages when they're needed, so `Document` reads the whole file into memory and opens that copy (`m_file`, freed with the document). Another program can then rewrite the file in place without breaking the open document, and an incremental save starts from the bytes that were opened, not from whatever is on disk now. The cost is one file's size of memory per tab.
+
+`Document::save()` always writes `<file>.waddle-tmp`, renames it over the original, and **reopens** the document. Two MuPDF 1.26 bugs, both reproduced, force this:
+1. A second incremental save from the same open document corrupts the xref, even if the first one failed (`annotateSaveReopen`, `failedSaveForcesFullRewrite`).
+2. Incremental saves after undo/redo drop the redone objects.
+
+So `m_needsFullSave` forces a full rewrite after any undo, redo or failed save.
 
 Side effect: undo history resets after every save. `saveAs` does a full save, then reopens from the new path. Passwords are remembered so reopening can re-authenticate.
 
-`save()` warns first when it would invalidate signatures, which only a full rewrite does.
+`Document::openLocked` opens the new file completely before it drops the old one, for saves and reloads alike. If it throws, the open document stays as it was, so `m_doc` is never null.
 
-Rename **before** closing the document: if the rename fails, the open document is the only copy of the user's edits. Both saves also write through symlinks (`writeTarget`) and go through a temp file, and `save()` refuses read-only files, because a rename over them would succeed.
+`DocumentTab::save()` warns first when saving would invalidate signatures, which only a full rewrite does (`Document::saveBreaksSignatures`). Save As always rewrites, so it warns whenever the file has signatures.
+
+Rename **before** closing the document: if the rename fails, the open document is the only copy of the user's edits. `ReplacementFile` does the temp file and the rename. It writes through symlinks, keeps the old file's permissions, and refuses read-only files, because a rename over them would succeed.
+
+`DocumentTab::save()` asks first (Overwrite, Save As, Cancel) when `Document::changedOnDisk()` says the file isn't the one that was opened or last saved. That compares device, inode, size and modification time, and then the contents, because sync tools and network mounts change the first four on their own. A file that is gone is written again without asking.
+
+Save as PDF and print-to-file use `ReplacementFile` too, so a cancelled or failed job leaves an existing file alone. Save as PDF paints on a `QPdfWriter`, because every `QPrinter` first asks CUPS for the default printer.
+
+Ending the painter always submits the CUPS job, and `QPrinter::abort()` does nothing. `DocumentPrinter::printPages` drops a cancelled or failed job by setting an option that CUPS refuses. Neither that nor the "Pages" field of the system dialog (`collectPages`) can be tested without a CUPS server, so check them against a test printer after changing them.
+
+### Reloading
+When the watcher reports a change, `DocumentTab::onFileChanged` goes through these steps in order. Add to them rather than working around them elsewhere:
+1. While a drag, text box, menu or dialog is open, try again later. A reload would pull the page or annotation out from under it.
+2. If the file is gone, poll until it's back.
+3. If `Document::changedOnDisk()` says it's the file that is open (our own save), stop.
+4. With unsaved annotations, only say that the file changed.
+5. `Document::reload()`. The rest follows its signals: `pageSizesChanged` (the view keeps its place, the sidebar lists again), then `reloaded` (images are rendered again, the search is repeated without moving the view, the outline is read again).
 
 ### Updates
 Behaviour shared with the other apps is in [shared-spec.md](shared-spec.md#updates). On Linux:
 - Only the **AppImage** updates itself. The runtime sets `$APPIMAGE` to the file it runs from, and `Update::cannotSelfUpdateReason` also needs that file and its folder writable. Every other build (`~/.local` from `install-local.sh`, RPM, DEB) gets **Open Download Page**.
 - The new AppImage downloads to `.<asset>.part` in the AppImage's own folder, so the final `rename(2)` is atomic. It replaces the file in place, keeping its name, so menu entries and launchers that point at it keep working. The running process keeps the old file open and is unaffected.
 - The file is replaced **before** quitting. If the user cancels the Save/Discard/Cancel prompt, the update is already installed and starts next time, and Waddle says so.
-- Restart: `MainWindow::quitAll()` (the same code as File → Quit) saves the session and closes every window. After `app.exec()` returns, `main()` calls `SingleInstance::stop()`, so the new process doesn't hand its files back to the dying one, then starts the AppImage with the hidden `--restore-session` flag.
+- Restart: `MainWindow::quitAll()` (the same code as File → Quit) saves the session and closes every window. After `app.exec()` returns, `main()` calls `SingleInstance::stop()`, so the new process doesn't hand its files back to the dying one, then starts the AppImage with the hidden `--restore-session` flag, or with `--new-window` and its files if this is an independent instance (`MainWindow::restartArguments`).
 - `AppRun` is the Waddle binary itself (no wrapper script), and the AppImage bundles Qt's OpenSSL TLS backend (`plugins/tls`), which HTTPS needs.
 - Settings: `updates/checkAutomatically`, `updates/lastCheck`, `updates/skippedVersion`. Independent `--new-window` instances never check.
-- Privacy: the check sends one request a day to `api.github.com`, with only `User-Agent: Waddle/<version>`. Preferences → "Check for updates automatically" turns it off.
 
 ### UI conventions
-- Every command is a `QAction` added to the main window, so shortcuts work in full screen. Tool letter shortcuts (S H U K N T P E) are safe because text fields swallow printable keys through ShortcutOverride.
+- Every command is a `QAction` added to the main window itself, not only to a menu or the toolbar. Tool letter shortcuts (S H U K N T P E) are safe because text fields swallow printable keys through ShortcutOverride.
 - Tab title prefix `• ` means unsaved changes. Closing a tab or window prompts Save/Discard/Cancel (`DocumentTab::maybeSave`), which commits a text box still being typed first.
 - The session is one flat list of tabs. Quit saves the tabs of every window; otherwise the last window to close saves its own. All of them come back as tabs of one window. Independent `--new-window` instances never save it.
 - Child controllers of `DocumentView` are disconnected in its destructor. Keep it that way: signals emitted during child destruction used to crash.
 - Annotation tools are disabled for non-PDF formats (EPUB/XPS/CBZ open read-only).
 - `DocumentView::jumpToPage`/`jumpToLocation` are for jumps the user may want to come back from (Alt+Left). `goToPage`/`goToLocation` don't touch the history.
+- Annotation indexes shift when an earlier annotation on the page is deleted. `AnnotationPane` keeps the page version with each row and ignores clicks on outdated ones.
+- Thumbnail cells all have one size (`setUniformItemSizes`), so `ThumbnailDelegate` makes it fit the tallest page.
 - Mouse moves use `Document::tryLinks`: the UI thread must not wait for the document mutex on every move.
 - **Scrolling.** Wheel notches and the arrow, Page Up/Down and Space keys use `DocumentView::glideBy`. On Wayland the view listens for `QWindow::requestUpdate()` callbacks during the glide. A precise timer drives the first frame and other platforms, and takes over if callbacks stall or rounding leaves no pixels to repaint.
 - `SmoothScroller` starts with a cubic Bézier ease-in-out curve. Each new notch moves the target and adjusts the curve’s starting slope to preserve velocity. A wheel glide lasts 150–200 ms depending on the remaining distance, with shorter durations for larger moves. Keys take 125 ms. Reversing direction discards pending travel on that axis. Jumps, relayouts, mouse presses and external scroll bar changes interrupt the glide.
@@ -197,9 +222,9 @@ Behaviour shared with the other apps is in [shared-spec.md](shared-spec.md#updat
 ## Testing
 
 - CI (`.github/workflows/ci.yml`) builds and runs `ctest` on Ubuntu 24.04 with Qt 6.8 on every push that affects it. It keeps compiled objects in a ccache between runs. It's a second check for portability, not a replacement for the local definition of done.
-- `build/waddle_tests` (via `ctest`, offscreen) covers: open/measure, render (all rotations, tiles, dark), selection/snap/copy, search plus the controller, every annotation type, save→reopen, repeated saves with undo/redo, save-as, encrypted PDFs, broken files, coordinate round-trips, wheel phases and reversals, pixel alignment after scrolling, printing to PDF, print preview, and a MainWindow smoke test.
+- `build/waddle_tests` (via `ctest`, offscreen) covers: open/measure, the other formats, render (all rotations, tiles, dark), selection/snap/copy, search plus the controller, every annotation type, save→reopen, repeated saves with undo/redo, save-as, failed saves, files changed by another program, reloads, encrypted PDFs, broken files, coordinate round-trips, wheel phases and reversals, pixel alignment after scrolling (once more at 125% scale, as the ctest `fractional_scale`), printing to PDF, print preview, and a MainWindow smoke test.
 - **Add a test** when you change `Document`, rendering, coordinates or saving. Generate PDFs with `QPdfWriter` (see `makePdf`). Never write to the user's documents. System PDFs under `/usr/share/doc` are fine to *read*.
-- The update tests use `file://` URLs for the feed and downloads, and never touch the network. `updateInstallAndRestart` runs Help → Check for Updates… through Install and Restart with a fake `$APPIMAGE`. It quits every window, so it stays the last test.
+- The update tests use `file://` URLs and a server on localhost for the feed and downloads, and never touch the network. `updateInstallAndRestart` runs Help → Check for Updates… through Install and Restart with a fake `$APPIMAGE`. It quits every window, so it stays the last test.
 - To try the update prompt by hand, point `WADDLE_UPDATE_FEED` at a local JSON file shaped like GitHub's release API (see `updateInstallAndRestart`). Run the AppImage with an isolated `XDG_CONFIG_HOME`.
 - Things the tests can't cover (tell the user to check by hand when relevant): moving the window between monitors with different scales, stylus pressure, presentation on the second monitor, XDG activation focus when opening from Dolphin.
 

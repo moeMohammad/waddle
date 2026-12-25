@@ -12,6 +12,7 @@ public:
     explicit SingleInstance(QObject* parent = nullptr);
 
     // True if a running instance accepted the files (the caller should exit).
+    // Takes absolute paths: the running instance has another working directory.
     static bool forwardToRunningInstance(const QStringList& files);
     void listen();
     // Stop accepting files and remove the socket, so a restarted Waddle becomes

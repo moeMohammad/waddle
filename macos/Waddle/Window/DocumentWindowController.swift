@@ -22,7 +22,6 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
         window.tabbingIdentifier = "WaddleDocumentWindow"
         window.tabbingMode = Preferences.openInTabs ? .preferred : .automatic
         window.toolbarStyle = .unified
-        window.titlebarSeparatorStyle = .automatic
         window.minSize = NSSize(width: 480, height: 360)
         split = DocumentSplitViewController(document: document)
         waddleDocument = document
@@ -38,7 +37,6 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
         search = SearchController(pdfView: pdfView, field: toolbarController.searchItem.searchField)
         search.onStatusChanged = { [weak self] in self?.updateSubtitle() }
         reader.onPageChanged = { [weak self] in self?.updateSubtitle() }
-        pdfView.onToolChanged = { [weak self] in self?.toolChanged() }
         pdfView.onSelectionChanged = { [weak self] in self?.toolChanged() }
         split.sidebar.onExportAnnotations = { [weak self] in self?.exportAnnotations(nil) }
 
@@ -52,8 +50,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
 
     required init?(coder: NSCoder) { fatalError() }
 
-    private func showDocument() {
-        split.showDocument()
+    private func showDocument(state: Preferences.FileState? = nil) {
+        split.showDocument(state: state)
         search.pdf = waddleDocument.pdf
         toolChanged()
         updateSubtitle()
@@ -65,14 +63,15 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
     override func synchronizeWindowTitleWithDocumentName() {
         super.synchronizeWindowTitleWithDocumentName()
         waddleDocument.watchCurrentFile()
+        split.sidebar.reloadBookmarks()
     }
 
     /// The file was re-read: from disk after an outside change, or by Revert to Saved.
     func documentReloaded() {
-        reader.saveState()
+        let state = reader.state
         pdfView.selected = nil
         fileNote = ""
-        showDocument()
+        showDocument(state: state)
     }
 
     func showFileNote(_ note: String) {
@@ -111,7 +110,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
     func saveReadingState() { reader.saveState() }
 
     func updateSubtitle() {
-        let parts = [fileNote, search?.status ?? "", reader.pageStatus].filter { !$0.isEmpty }
+        let parts = [fileNote, search.status, reader.pageStatus].filter { !$0.isEmpty }
         window?.subtitle = parts.joined(separator: " · ")
     }
 
@@ -168,7 +167,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
         let page = pdfView.currentPage
         waddleDocument.setViewRotation(waddleDocument.viewRotation + degrees)
         pdfView.layoutDocumentView()
-        pdfView.refreshZoom()
+        pdfView.applyZoom()
         if let page { pdfView.go(to: page) }
         split.sidebar.reloadThumbnails()
         reader.saveState()
@@ -181,7 +180,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
 
     @objc func toggleBookmark(_ sender: Any?) {
         guard let path = waddleDocument.fileURL?.path, let i = reader.currentPageIndex else { return }
-        Preferences.setBookmarks(Preferences.toggled(i, in: Preferences.bookmarks(for: path)), for: path)
+        setBookmarks(Preferences.toggled(i, in: Preferences.bookmarks(for: path)))
+    }
+
+    func setBookmarks(_ pages: [Int]) {
+        guard let path = waddleDocument.fileURL?.path else { return }
+        Preferences.setBookmarks(pages, for: path)
         split.sidebar.reloadBookmarks()
     }
 
@@ -193,9 +197,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
 
     @objc func exportAnnotations(_ sender: Any?) {
         guard let window, let pdf = pdfView.document else { return }
-        let title = waddleDocument.displayName ?? "Document"
+        waddleDocument.commitEditing()
+        let title: String = waddleDocument.displayName
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = (title as NSString).deletingPathExtension + " annotations.md"
+        // Not from the title, which has no ".pdf" to remove when Finder hides it.
+        let name = waddleDocument.fileURL?.deletingPathExtension().lastPathComponent ?? title
+        panel.nameFieldStringValue = name + " annotations.md"
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
             let text = AnnotationIndex.markdown(title: title, items: AnnotationIndex.items(in: pdf))
@@ -237,7 +244,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
     @objc func presentFromStart(_ sender: Any?) { present(fromStart: true) }
 
     private func present(fromStart: Bool) {
-        guard presentation == nil, let window, let pdf = pdfView.document, pdf.pageCount > 0,
+        guard presentation == nil, let window, let pdf = pdfView.document,
               let page = fromStart ? pdf.page(at: 0) : (pdfView.currentPage ?? pdf.page(at: 0))
         else { return }
         let screen = PresentationController.screen(named: Preferences.presentationScreen)
@@ -247,7 +254,10 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
         p.onExit = { [weak self] page in
             guard let self else { return }
             self.presentation = nil
-            if let page { self.pdfView.go(to: page) }
+            // The tab has another document by now if the file was reloaded, maybe with fewer pages.
+            if let page, let pdf = self.pdfView.document, let current = pdf.page(at: min(page, pdf.pageCount - 1)) {
+                self.pdfView.go(to: current)
+            }
             self.window?.makeKeyAndOrderFront(nil)
             self.window?.makeFirstResponder(self.pdfView)
         }
@@ -274,7 +284,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
             item.state = pdfView.zoomMode == .fitPage ? .on : .off
             return hasPDF
         case #selector(delete(_:)):
-            return pdfView.selected != nil
+            return pdfView.selected != nil && pdfView.commentingAllowed
         case #selector(findNext(_:)), #selector(findPrevious(_:)):
             return search.hasMatches
         case #selector(presentFromCurrentPage(_:)), #selector(presentFromStart(_:)):
@@ -298,14 +308,16 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
             item.state = search.wholeWord ? .on : .off
             return true
         case #selector(printCurrentDocument(_:)), #selector(pageSetup(_:)):
-            guard let pdf = waddleDocument.pdf else { return false }
-            return !pdf.isLocked && pdf.pageCount > 0
+            return waddleDocument.canPrint
         default:
             return hasPDF
         }
     }
 
     // MARK: NSWindowDelegate
+
+    /// Settings or another window may have changed the tool's colour.
+    func windowDidBecomeKey(_ notification: Notification) { toolChanged() }
 
     func windowWillClose(_ notification: Notification) {
         presentation?.stop()

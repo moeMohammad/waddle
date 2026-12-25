@@ -43,9 +43,13 @@ public sealed class AppSettings
 {
     private const int MaxRecentFiles = 20;
     private const int MaxRememberedFiles = 500;
+    private const int ReadAttempts = 10;
+    private const int ReadRetryMs = 100;
     private const string ConfigDirectoryVariable = "WADDLE_CONFIG_DIR";
 
-    private static readonly JsonSerializerOptions s_jsonOptions = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions s_jsonOptions = new() { WriteIndented = true, RespectNullableAnnotations = true };
+
+    private bool _couldntRead;
 
     public bool RestoreSession { get; set; } = true;
     public bool OpenInNewWindow { get; set; }
@@ -65,29 +69,50 @@ public sealed class AppSettings
     public int SessionIndex { get; set; }
     public Dictionary<string, FileState> Files { get; set; } = [];
 
-    public static string DefaultPath
+    /// <summary>WADDLE_CONFIG_DIR, or null when these are the user's real settings.</summary>
+    public static string? TestDirectory =>
+        Environment.GetEnvironmentVariable(ConfigDirectoryVariable) is { Length: > 0 } directory ? directory : null;
+
+    public static string DefaultPath => Path.Combine(
+        TestDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Waddle"),
+        "settings.json");
+
+    /// <summary>
+    /// Damaged or missing settings give the defaults, so they can never stop the app starting. A damaged
+    /// file is kept as settings.json.damaged, because the next save would overwrite it. If the file stays
+    /// unreadable, because another program has it open, this run can't save.
+    /// </summary>
+    /// <param name="wait">For tests. Replaces the pause between two attempts.</param>
+    public static AppSettings Load(string path, Action? wait = null)
     {
-        get {
-            var directory = Environment.GetEnvironmentVariable(ConfigDirectoryVariable);
-            if (string.IsNullOrEmpty(directory))
-                directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Waddle");
-            return Path.Combine(directory, "settings.json");
+        for (var attempt = 1; ; ++attempt) {
+            try {
+                return Read(path);
+            } catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) {
+                return new AppSettings();
+            } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+                if (attempt == ReadAttempts) return new AppSettings { _couldntRead = true };
+                if (wait != null) wait();
+                else Thread.Sleep(ReadRetryMs);
+            }
         }
     }
 
-    /// <summary>Damaged or missing settings give the defaults, so they can never stop the app starting.</summary>
-    public static AppSettings Load(string path)
+    private static AppSettings Read(string path)
     {
         try {
-            return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path)) ?? new AppSettings();
-        } catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) {
+            return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), s_jsonOptions) ?? new AppSettings();
+        } catch (JsonException) {
+            File.Move(path, path + ".damaged", overwrite: true);
             return new AppSettings();
         }
     }
 
     /// <summary>Goes through a temp file, so a crash can't leave half a settings file.</summary>
+    /// <exception cref="IOException">Also if <see cref="Load"/> couldn't read the file, so that it isn't lost.</exception>
     public void Save(string path)
     {
+        if (_couldntRead) throw new IOException("They couldn't be read when Waddle started. Restart it to use them again.");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temp = path + ".tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(this, s_jsonOptions));

@@ -9,7 +9,6 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Waddle.Engine;
 using Windows.Foundation;
-using Windows.Graphics.DirectX;
 using Windows.System;
 using Windows.UI;
 
@@ -20,21 +19,49 @@ public sealed partial class PresentationWindow : Window
 {
     private readonly PresentationView _view;
 
-    public PresentationWindow(PdfDocument document, PageBounds[] pages, int startPage, long version, bool dark, DisplayArea display)
+    public PresentationWindow(DocumentView source, int startPage, DisplayArea display)
     {
-        _view = new PresentationView(document, pages, startPage, version, dark);
-        _view.ExitRequested += Close;
+        Source = source;
+        source.PagesChanged += OnPagesChanged;
+        _view = new PresentationView(source.Document, source.Pages, startPage, source.DarkPages);
+        _view.ExitRequested += End;
         Content = _view;
         Title = "Waddle presentation";
 
         AppWindow.Move(new Windows.Graphics.PointInt32(display.OuterBounds.X, display.OuterBounds.Y));
         AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
         KeepScreenAwake(true);
-        Closed += (_, _) => {
-            KeepScreenAwake(false);
-            Finished?.Invoke(_view.CurrentPage);
-        };
-        Activated += (_, _) => _view.Focus(FocusState.Programmatic);
+        AppWindow.Closing += OnClosing;
+        Activated += OnActivated;
+    }
+
+    /// <summary>The view whose document is being presented.</summary>
+    public DocumentView Source { get; }
+
+    private void OnPagesChanged() => _view.SetPages(Source.Pages);
+
+    private void OnActivated(object sender, WindowActivatedEventArgs args) => _view.Focus(FocusState.Programmatic);
+
+    private void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        args.Cancel = true;
+        End();
+    }
+
+    /// <summary>
+    /// Closes the window. Use this instead of Close(), which would leave the window, the view and the canvas in
+    /// memory: the garbage collector can't see that native objects hold what is taken off here.
+    /// </summary>
+    public void End()
+    {
+        KeepScreenAwake(false);
+        Source.PagesChanged -= OnPagesChanged;
+        Activated -= OnActivated;
+        AppWindow.Closing -= OnClosing;
+        _view.ExitRequested -= End;
+        _view.Dispose();
+        Close();
+        Finished?.Invoke(_view.CurrentPage);
     }
 
     /// <summary>The presentation ended on this page.</summary>
@@ -51,8 +78,9 @@ public sealed partial class PresentationWindow : Window
     private static partial uint SetThreadExecutionState(uint flags);
 }
 
-internal sealed partial class PresentationView : UserControl
+internal sealed partial class PresentationView : UserControl, IDisposable
 {
+    private const int WheelNotch = 120;
     private const float CounterFontSize = 22;
     private const float CounterMargin = 24;
     private const float CounterPaddingX = 14;
@@ -70,10 +98,10 @@ internal sealed partial class PresentationView : UserControl
     }
 
     private readonly PdfDocument _document;
-    private readonly PageBounds[] _pages;
-    private readonly long _version;
+    private PageBounds[] _pages = [];
+    private long _version;
     private readonly bool _dark;
-    private readonly CanvasControl _canvas;
+    private CanvasControl _canvas;
     private readonly RenderGeneration _generation = new();
     private readonly HashSet<RenderRequest> _inFlight = [];
     private readonly Microsoft.UI.Dispatching.DispatcherQueue _dispatcher;
@@ -82,25 +110,22 @@ internal sealed partial class PresentationView : UserControl
     private Blank _blank;
     private string _digits = "";
     private bool _showCounter;
+    private int _wheel;
+    private bool _disposed;
 
-    public PresentationView(PdfDocument document, PageBounds[] pages, int startPage, long version, bool dark)
+    public PresentationView(PdfDocument document, PageBounds[] pages, int startPage, bool dark)
     {
         _document = document;
-        _pages = pages;
-        _version = version;
         _dark = dark;
-        CurrentPage = Math.Clamp(startPage, 0, pages.Length - 1);
+        _canvas = new CanvasControl { ClearColor = Colors.Black };
+        CurrentPage = startPage;
+        SetPages(pages);
         _dispatcher = DispatcherQueue;
         IsTabStop = true;
         _counterTimer = _dispatcher.CreateTimer();
         _counterTimer.Interval = s_counterTime;
         _counterTimer.IsRepeating = false;
-        _counterTimer.Tick += (_, _) => {
-            _showCounter = false;
-            _canvas!.Invalidate();
-        };
-
-        _canvas = new CanvasControl { ClearColor = Colors.Black };
+        _counterTimer.Tick += OnCounterTick;
         _canvas.Draw += OnDraw;
         Content = _canvas;
 #if DEBUG
@@ -120,6 +145,29 @@ internal sealed partial class PresentationView : UserControl
     public void TestGoTo(int page) => SetPage(page);
 #endif
 
+    /// <summary>The pages as they are now: a long document's sizes were guesses at first, and a reload can change everything.</summary>
+    public void SetPages(PageBounds[] pages)
+    {
+        _pages = pages;
+        _version = DateTime.UtcNow.Ticks;   // unlike the view's own versions, and never repeated
+        CurrentPage = Math.Clamp(CurrentPage, 0, pages.Length - 1);
+        _canvas.Invalidate();
+    }
+
+    /// <summary>The garbage collector can't see that the canvas and the timer hold this view, and it holds them.</summary>
+    public void Dispose()
+    {
+        _disposed = true;
+        _counterTimer.Stop();
+        _counterTimer.Tick -= OnCounterTick;
+        _canvas.Draw -= OnDraw;
+        _canvas.RemoveFromVisualTree();
+        _canvas = null!;   // it goes on holding this view, as its last parent
+#if DEBUG
+        Active = null;
+#endif
+    }
+
     private void SetPage(int page)
     {
         var target = Math.Clamp(page, 0, _pages.Length - 1);
@@ -127,6 +175,12 @@ internal sealed partial class PresentationView : UserControl
         CurrentPage = target;
         _blank = Blank.None;
         ShowCounter();
+    }
+
+    private void OnCounterTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        _showCounter = false;
+        _canvas.Invalidate();
     }
 
     /// <summary>Shows "current / total" for a moment.</summary>
@@ -199,13 +253,11 @@ internal sealed partial class PresentationView : UserControl
         RenderQueue.Shared.Enqueue(_document, request, priority, _generation,
             image => _dispatcher.TryEnqueue(() => {
                 _inFlight.Remove(request);
-                if (image == null || !_canvas.ReadyToDraw) return;
-                BitmapCache.Add(request, CanvasBitmap.CreateFromBytes(_canvas, image.Pixels, image.Width, image.Height,
-                                                                      DirectXPixelFormat.B8G8R8A8UIntNormalized, dpi,
-                                                                      CanvasAlphaMode.Premultiplied));
+                if (image == null || _disposed || !_canvas.ReadyToDraw) return;
+                BitmapCache.Add(request, image, _canvas, dpi);
                 _canvas.Invalidate();
             }),
-            () => _dispatcher.TryEnqueue(() => _inFlight.Remove(request)));
+            () => { });   // never skipped, because the generation never advances
     }
 
     private void Toggle(Blank blank)
@@ -230,7 +282,7 @@ internal sealed partial class PresentationView : UserControl
 
         switch (key) {
         case VirtualKey.Enter:
-            if (_digits.Length > 0 && int.TryParse(_digits, out var number)) SetPage(number - 1);
+            if (int.TryParse(_digits, out var number)) SetPage(number - 1);
             else SetPage(CurrentPage + 1);
             _digits = "";
             _canvas.Invalidate();
@@ -262,6 +314,16 @@ internal sealed partial class PresentationView : UserControl
         else if (properties.IsLeftButtonPressed) SetPage(CurrentPage + 1);
     }
 
-    private void OnWheel(object sender, PointerRoutedEventArgs e) =>
-        SetPage(CurrentPage + (e.GetCurrentPoint(this).Properties.MouseWheelDelta > 0 ? -1 : 1));
+    private void OnWheel(object sender, PointerRoutedEventArgs e)
+    {
+        e.Handled = true;
+        var properties = e.GetCurrentPoint(this).Properties;
+        if (properties.IsHorizontalMouseWheel) return;
+        // A touchpad sends many small steps, so a page takes as many as a mouse wheel's notch.
+        if (Math.Sign(properties.MouseWheelDelta) != Math.Sign(_wheel)) _wheel = 0;
+        _wheel += properties.MouseWheelDelta;
+        if (Math.Abs(_wheel) < WheelNotch) return;
+        SetPage(CurrentPage - Math.Sign(_wheel));
+        _wheel = 0;
+    }
 }

@@ -28,11 +28,10 @@ public static class PrintLayout
         var area = imageableRect.Width > 0 && imageableRect.Height > 0
             ? imageableRect
             : new ViewRect(0, 0, pageSize.Width, pageSize.Height);
-        if (bounds.Width <= 0 || bounds.Height <= 0 || area.Width <= 0 || area.Height <= 0)
-            return default;
+        if (area.Width <= 0 || area.Height <= 0) return default;
 
-        var pageWideDips = bounds.Width * (DipsPerInch / PointsPerInch);
-        var pageHighDips = bounds.Height * (DipsPerInch / PointsPerInch);
+        var pageWideDips = bounds.Width * PageLayout.DipsPerPoint;
+        var pageHighDips = bounds.Height * PageLayout.DipsPerPoint;
         var fit = Math.Min(area.Width / pageWideDips, area.Height / pageHighDips);
         var destWidth = pageWideDips * fit;
         var destHeight = pageHighDips * fit;
@@ -52,16 +51,11 @@ public static class PrintLayout
 
     /// <summary>
     /// Expands 1-based inclusive <paramref name="ranges"/> into 0-based page indices.
-    /// Empty or null <paramref name="ranges"/> means every page in order.
+    /// No ranges means every page in order.
     /// </summary>
-    public static int[] ResolvePages(int pageCount, IReadOnlyList<(int First, int Last)>? ranges)
+    public static int[] ResolvePages(int pageCount, IReadOnlyList<(int First, int Last)> ranges)
     {
-        if (pageCount <= 0) return [];
-        if (ranges == null || ranges.Count == 0) {
-            var all = new int[pageCount];
-            for (var i = 0; i < pageCount; ++i) all[i] = i;
-            return all;
-        }
+        if (ranges.Count == 0) return [.. Enumerable.Range(0, pageCount)];
 
         var pages = new List<int>();
         foreach (var (first, last) in ranges) {

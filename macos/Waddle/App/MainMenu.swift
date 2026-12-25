@@ -84,6 +84,7 @@ enum MainMenu {
         m.addItem(item("Undo", Selector(("undo:")), "z"))
         m.addItem(item("Redo", Selector(("redo:")), "z", [.command, .shift]))
         m.addItem(.separator())
+        m.addItem(item("Cut", #selector(NSText.cut(_:)), "x"))
         m.addItem(item("Copy", #selector(NSText.copy(_:)), "c"))
         m.addItem(item("Paste", #selector(NSText.paste(_:)), "v"))
         m.addItem(item("Select All", #selector(NSText.selectAll(_:)), "a"))

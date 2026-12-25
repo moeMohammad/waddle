@@ -2,7 +2,7 @@ import AppKit
 import PDFKit
 
 /// Search from the toolbar field: all matches highlighted, Return / ⌘G next, ⇧Return / ⇧⌘G previous.
-final class SearchController: NSObject, NSSearchFieldDelegate, PDFDocumentDelegate {
+final class SearchController: NSObject, NSSearchFieldDelegate, NSMenuItemValidation, PDFDocumentDelegate {
     private unowned let pdfView: PDFView
     private unowned let field: NSSearchField
     var pdf: PDFDocument? {
@@ -30,14 +30,12 @@ final class SearchController: NSObject, NSSearchFieldDelegate, PDFDocumentDelega
     private var highlighted = 0             // how many of `matches` are in `highlights`
     private var current = -1
     private var searching = false
-    private var finished = false
     private var query = ""
     private var highlightPending = false
 
     var onStatusChanged: (() -> Void)?
     var hasMatches: Bool { !matches.isEmpty }
-    var matchCount: Int { matches.count }
-    var isFinished: Bool { finished }
+    var isFinished: Bool { !searching }
 
     init(pdfView: PDFView, field: NSSearchField) {
         self.pdfView = pdfView
@@ -48,8 +46,7 @@ final class SearchController: NSObject, NSSearchFieldDelegate, PDFDocumentDelega
         field.target = self
         field.action = #selector(fieldChanged(_:))
         field.sendsSearchStringImmediately = false
-        field.sendsWholeSearchString = false
-        updateFieldMenu()
+        makeFieldMenu()
     }
 
     // MARK: Options
@@ -65,28 +62,31 @@ final class SearchController: NSObject, NSSearchFieldDelegate, PDFDocumentDelega
     }
 
     private func optionsChanged() {
-        updateFieldMenu()
         if !query.isEmpty { search(query) }
     }
 
     /// The menu behind the magnifying glass in the search field.
-    private func updateFieldMenu() {
+    private func makeFieldMenu() {
         let menu = NSMenu()
-        let items: [(String, Selector, Bool)] = [("Match Case", #selector(toggleMatchCase(_:)), matchCase),
-                                                 ("Whole Words", #selector(toggleWholeWord(_:)), wholeWord)]
-        for (title, action, on) in items {
+        for (title, action) in [("Match Case", #selector(toggleMatchCase(_:))),
+                                ("Whole Words", #selector(toggleWholeWord(_:)))] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
-            item.state = on ? .on : .off
             menu.addItem(item)
         }
         (field.cell as? NSSearchFieldCell)?.searchMenuTemplate = menu
     }
 
+    /// The options belong to the app, so another window may have changed them.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        item.state = (item.action == #selector(toggleMatchCase(_:)) ? matchCase : wholeWord) ? .on : .off
+        return true
+    }
+
     @objc func toggleMatchCase(_ sender: Any?) { matchCase.toggle() }
     @objc func toggleWholeWord(_ sender: Any?) { wholeWord.toggle() }
 
-    /// Whether the characters on either side of a match are not part of a word.
+    /// Whether a match neither starts nor ends in the middle of a word.
     static func isWholeWord(_ sel: PDFSelection) -> Bool {
         guard let text = sel.string, let before = sel.copy() as? PDFSelection,
               let after = sel.copy() as? PDFSelection else { return true }
@@ -97,15 +97,14 @@ final class SearchController: NSObject, NSSearchFieldDelegate, PDFDocumentDelega
         let leading = before.selectionsByLine().count > lines ? nil : before.string?.dropLast(text.count).last
         let trailing = after.selectionsByLine().count > lines ? nil : after.string?.dropFirst(text.count).first
         let inWord: (Character?) -> Bool = { $0.map { $0.isLetter || $0.isNumber } ?? false }
-        return !inWord(leading) && !inWord(trailing)
+        return !(inWord(leading) && inWord(text.first)) && !(inWord(text.last) && inWord(trailing))
     }
 
     /// "Match 3 of 47", "No matches", or "" when not searching.
     var status: String {
         if query.isEmpty { return "" }
-        if matches.isEmpty { return finished ? "No matches" : "Searching…" }
-        let n = current >= 0 ? current + 1 : 0
-        return "Match \(n) of \(matches.count)\(finished ? "" : "…")"
+        if matches.isEmpty { return searching ? "Searching…" : "No matches" }
+        return "Match \(current + 1) of \(matches.count)\(searching ? "…" : "")"
     }
 
     // MARK: Field
@@ -157,7 +156,6 @@ final class SearchController: NSObject, NSSearchFieldDelegate, PDFDocumentDelega
         highlightRows = [:]
         highlighted = 0
         current = -1
-        finished = false
         pdfView.highlightedSelections = nil
     }
 
@@ -231,7 +229,6 @@ final class SearchController: NSObject, NSSearchFieldDelegate, PDFDocumentDelega
     @objc private func didEndFind(_ note: Notification) {
         guard searching else { return }
         searching = false
-        finished = true
         updateHighlights()
         onStatusChanged?()
     }

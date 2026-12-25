@@ -59,12 +59,8 @@ SearchBar::SearchBar(QWidget* parent) : QWidget(parent)
     connect(m_edit, &QLineEdit::textEdited, m_debounce, qOverload<>(&QTimer::start));
     connect(m_edit, &QLineEdit::returnPressed, this, [this] {
         if (QGuiApplication::keyboardModifiers() & Qt::ShiftModifier) return previous();
-        if (m_debounce->isActive() || !m_controller || m_controller->needle() != m_edit->text()) {
-            m_debounce->stop();
-            startSearch();
-        } else {
-            next();
-        }
+        if (m_debounce->isActive()) startSearch();
+        else next();
     });
     connect(m_matchCase, &QToolButton::toggled, this, [this](bool on) {
         Settings::setSearchMatchCase(on);
@@ -76,11 +72,7 @@ SearchBar::SearchBar(QWidget* parent) : QWidget(parent)
     });
     connect(prevButton, &QToolButton::clicked, this, &SearchBar::previous);
     connect(nextButton, &QToolButton::clicked, this, &SearchBar::next);
-    connect(closeButton, &QToolButton::clicked, this, [this] {
-        hide();
-        if (m_controller) m_controller->clear();
-        emit closed();
-    });
+    connect(closeButton, &QToolButton::clicked, this, &SearchBar::closeBar);
 }
 
 void SearchBar::setController(SearchController* controller, std::function<int()> currentPage)
@@ -97,32 +89,38 @@ void SearchBar::activate()
     m_edit->selectAll();
 }
 
+void SearchBar::closeBar()
+{
+    m_debounce->stop();
+    hide();
+    m_controller->clear();
+    emit closed();
+}
+
 void SearchBar::startSearch()
 {
-    if (!m_controller) return;
+    m_debounce->stop();
     SearchOptions options;
     options.matchCase = m_matchCase->isChecked();
     options.wholeWord = m_wholeWord->isChecked();
-    m_controller->start(m_edit->text(), m_currentPage ? m_currentPage() : 0, options);
+    m_controller->start(m_edit->text(), m_currentPage(), options);
 }
 
 void SearchBar::next()
 {
-    if (!m_controller) return;
     if (m_controller->needle() != m_edit->text()) return startSearch();
     m_controller->next();
 }
 
 void SearchBar::previous()
 {
-    if (!m_controller) return;
     if (m_controller->needle() != m_edit->text()) return startSearch();
     m_controller->previous();
 }
 
 void SearchBar::updateLabel()
 {
-    if (!m_controller || m_controller->needle().isEmpty()) {
+    if (m_controller->needle().isEmpty()) {
         m_label->clear();
         return;
     }
@@ -138,9 +136,7 @@ void SearchBar::updateLabel()
 void SearchBar::keyPressEvent(QKeyEvent* e)
 {
     if (e->key() == Qt::Key_Escape) {
-        hide();
-        if (m_controller) m_controller->clear();
-        emit closed();
+        closeBar();
         return;
     }
     QWidget::keyPressEvent(e);

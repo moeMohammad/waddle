@@ -8,8 +8,7 @@ Waddle is one product built as separate native apps that share no code. This fil
 |---|---|
 | Name | Waddle |
 | App ID | `io.github.moeMohammad.Waddle` |
-| Master logo | `logo.svg`, copied to `macos/shared/waddle.svg` and `data/icons/hicolor/scalable/apps/`. `windows/app/Assets/waddle.ico` is packed from the PNGs in `data/icons` |
-| Current version | 0.2.1 on Linux, macOS and Windows |
+| Master logo | `logo.svg`, copied to `data/icons/hicolor/scalable/apps/`. `macos/scripts/make-icons.sh` makes the Mac icon from it. `windows/app/Assets/waddle.ico` is packed from the PNGs in `data/icons` |
 
 ## Features
 
@@ -63,7 +62,7 @@ These rows differ between apps. The hand tool, the link prompt and session resto
 
 Every app checks GitHub for a newer release and can install it itself. The apps share this behaviour, not code.
 
-- **Feed:** `GET https://api.github.com/repos/moeMohammad/waddle/releases/latest` (drafts and pre-releases excluded) with `Accept: application/vnd.github+json` and `User-Agent: Waddle/<version>`. Nothing else about the user or machine is sent. The env var `WADDLE_UPDATE_FEED` replaces the URL, for testing only.
+- **Feed:** `GET https://api.github.com/repos/moeMohammad/waddle/releases/latest` (drafts and pre-releases excluded) with `Accept: application/vnd.github+json` and `User-Agent: Waddle/<version>`. Where the system would add the user's language (Linux, macOS), the app sends `Accept-Language: en` instead. Nothing else about the user or machine is sent. The env var `WADDLE_UPDATE_FEED` replaces the URL, for testing only.
 - **Fields:** `tag_name` (leading `v` stripped), `html_url`, `body`, and `assets[]` (`name`, `browser_download_url`, `size`). The notes shown are `body` up to the `## Downloads` heading: rendered as Markdown on Linux, and as simplified text (headings and bullets) on macOS and Windows.
 - **Newer** means a strictly greater numeric MAJOR.MINOR.PATCH. A tag that doesn't parse is never offered.
 - **Assets:** `Waddle-<v>-x86_64.AppImage`, `Waddle-<v>-windows-x64-setup.exe` and `Waddle-<v>-macos-arm64.dmg`, plus `SHA256SUMS`. The release workflow produces these names, so **renaming a release asset breaks updates** for every installed copy.
@@ -83,10 +82,11 @@ This is the contract that lets a file annotated in one app open correctly in ano
 - Line breaks in annotation text are stored as `\n`.
 - Annotation geometry is stored in PDF page space, in points.
 - Links, form widgets and popups are never erased, moved or deleted. macOS edits only the six types above, while Linux and Windows also edit types such as squares, stamps and carets that other tools created.
-- View state stays out of the file. Rotation, zoom and page position are reader state, kept in the app's settings.
+- View state stays out of the file. Rotation, zoom and page position are reader state, kept in the app's settings. So are bookmarks, which belong to the file's path: Save As gives the new file a copy of them, in place of any that path had.
 - Nothing changes on disk without an explicit save. Saving keeps encrypted files encrypted, and warns before a save that would invalidate a digital signature.
+- If another program has changed the file since it was opened or last saved, saving asks before replacing that version.
 
-When you change how an annotation is written, check that the file still opens correctly in the other app's engine. `mutool` shows a file the way MuPDF sees it. `AnnotationRoundTripTests` on macOS and `annotateSaveReopen` on Linux cover the round trip within each app.
+When you change how an annotation is written, check that the file still opens correctly in the other engine (PDFKit on macOS, MuPDF on Linux and Windows). `mutool` shows a file the way MuPDF sees it. `AnnotationRoundTripTests` on macOS, `annotateSaveReopen` on Linux and `AnnotationsSurviveSavingAndReopening` on Windows cover the round trip within each app.
 
 ## Markdown export
 

@@ -10,7 +10,9 @@ public sealed unsafe class PdfDocument : IDisposable
 {
     private const int BytesPerPixel = 4;
     private const int MaxSelectionQuads = 1000;
-    private const int MaxSearchQuads = 512;
+    private const int FirstSearchQuads = 512;   // grows for a page with more
+    // The outline is the deepest: two levels for each of the core's kMaxOutlineDepth.
+    private static readonly JsonSerializerOptions s_jsonOptions = new() { MaxDepth = 256 };
     private static long s_nextUid;
 
     private readonly DocumentHandle _handle;
@@ -30,13 +32,7 @@ public sealed unsafe class PdfDocument : IDisposable
     public static PdfDocument Open(string path)
     {
         var fullPath = System.IO.Path.GetFullPath(path);
-        var status = NativeMethods.wdl_open(fullPath, out var handle);
-        if (status != Status.Ok) {
-            // Read the message first, because disposing the empty handle makes a native call.
-            var message = NativeMethods.wdl_last_error();
-            handle.Dispose();
-            throw new EngineException(message.Length > 0 ? message : "Cannot open the file");
-        }
+        NativeMethods.Check(NativeMethods.wdl_open(fullPath, out var handle));
         return new PdfDocument(fullPath, handle);
     }
 
@@ -73,15 +69,6 @@ public sealed unsafe class PdfDocument : IDisposable
         }
     }
 
-    /// <summary>The document's own title, or an empty string if it has none.</summary>
-    public string Title
-    {
-        get {
-            var status = NativeMethods.wdl_title(_handle, out var title);
-            return NativeMethods.TakeString(status, title).Trim();
-        }
-    }
-
     /// <summary>Page size in PDF points. The origin may be non-zero (CropBox).</summary>
     public PageBounds GetPageBounds(int page)
     {
@@ -102,12 +89,14 @@ public sealed unsafe class PdfDocument : IDisposable
         return (width, height);
     }
 
+    public static long ImageBytes(int width, int height) => (long)width * height * BytesPerPixel;
+
     /// <summary>Renders to opaque BGRA. Renders of one document run in parallel.</summary>
     public RenderedImage Render(RenderRequest request)
     {
         var (width, height) = request.OutputSize();
         var stride = width * BytesPerPixel;
-        var pixels = new byte[(long)stride * height];
+        var pixels = new byte[ImageBytes(width, height)];
         var native = new NativeRenderRequest {
             Bounds = request.Bounds,
             Scale = request.Scale,
@@ -151,12 +140,18 @@ public sealed unsafe class PdfDocument : IDisposable
     {
         if (options.MatchCase || options.WholeWord) return TextSearch.FindExact(GetPageChars(page), needle, options);
 
-        var quads = new Quad[MaxSearchQuads];
-        var starts = new int[MaxSearchQuads];
+        Quad[] quads;
+        int[] starts;
         int count;
-        fixed (Quad* q = quads)
-        fixed (int* s = starts)
-            NativeMethods.Check(NativeMethods.wdl_search(_handle, page, needle, q, s, quads.Length, out count));
+        var capacity = FirstSearchQuads;
+        do {
+            quads = new Quad[capacity];
+            starts = new int[capacity];
+            fixed (Quad* q = quads)
+            fixed (int* s = starts)
+                NativeMethods.Check(NativeMethods.wdl_search(_handle, page, needle, q, s, capacity, out count));
+            capacity *= 4;
+        } while (count == quads.Length);   // full, so there may be more
 
         var matches = new List<Quad[]>();
         var current = new List<Quad>();
@@ -191,6 +186,7 @@ public sealed unsafe class PdfDocument : IDisposable
     /// <summary>Null when the link goes outside the document.</summary>
     public LinkTarget? ResolveLink(string uri)
     {
+        if (HasScheme(uri)) return null;   // MuPDF would take the page of another file for one of this document
         NativeMethods.Check(NativeMethods.wdl_resolve_link(_handle, uri, out var page, out var x, out var y));
         return page < 0 ? null : new LinkTarget(page, x, y);
     }
@@ -199,6 +195,17 @@ public sealed unsafe class PdfDocument : IDisposable
     {
         var status = NativeMethods.wdl_outline(_handle, out var json);
         return Parse<OutlineItem[]>(NativeMethods.TakeString(status, json));
+    }
+
+    private static bool HasScheme(string uri) => uri.IndexOf(':') is > 0 and var colon && Uri.CheckSchemeName(uri[..colon]);
+
+    /// <summary>The file that a link opens, or null if it isn't a file link. Relative paths start at this document's folder.</summary>
+    public string? LinkedFile(string uri)
+    {
+        if (Uri.TryCreate(uri, UriKind.Absolute, out var parsed)) return parsed.IsFile ? parsed.LocalPath : null;
+        if (!uri.StartsWith("file:", StringComparison.OrdinalIgnoreCase)) return null;
+        var path = Uri.UnescapeDataString(uri["file:".Length..].Split('#')[0]);
+        return System.IO.Path.GetFullPath(path, System.IO.Path.GetDirectoryName(Path)!);
     }
 
     /// <summary>http, https and mailto open directly. Anything else needs the user's confirmation.</summary>
@@ -238,9 +245,8 @@ public sealed unsafe class PdfDocument : IDisposable
 
     public void AddInk(int page, PagePoint[] stroke, float width, RgbColor color)
     {
-        var size = stroke.Length;
         fixed (PagePoint* points = stroke)
-            NativeMethods.Check(NativeMethods.wdl_add_ink(_handle, page, &size, 1, points, stroke.Length, width, color));
+            NativeMethods.Check(NativeMethods.wdl_add_ink(_handle, page, points, stroke.Length, width, color));
     }
 
     public void DeleteAnnotation(int page, int index) =>
@@ -300,7 +306,22 @@ public sealed unsafe class PdfDocument : IDisposable
         }
     }
 
-    /// <summary>Undo history resets. If this throws, the file and the open document are unchanged.</summary>
+    /// <summary>
+    /// True when another program has written the file since this document last read or saved it, so
+    /// <see cref="Save"/> would replace that version. False if the file is gone.
+    /// </summary>
+    public bool ChangedOnDisk
+    {
+        get {
+            NativeMethods.Check(NativeMethods.wdl_changed_on_disk(_handle, out var changed));
+            return changed != 0;
+        }
+    }
+
+    /// <summary>
+    /// Undo history resets. If this throws, the open document is unchanged, and so is the file
+    /// unless only reading it back failed.
+    /// </summary>
     public void Save() => NativeMethods.Check(NativeMethods.wdl_save(_handle));
 
     public void SaveAs(string path)
@@ -319,7 +340,7 @@ public sealed unsafe class PdfDocument : IDisposable
     public void Dispose() => _handle.Dispose();
 
     private static T Parse<T>(string json) =>
-        JsonSerializer.Deserialize<T>(json) ?? throw new EngineException("The core returned bad JSON");
+        JsonSerializer.Deserialize<T>(json, s_jsonOptions) ?? throw new EngineException("The core returned bad JSON");
 }
 
 /// <summary>A part of a page image, in physical pixels. A zero width means the whole page.</summary>

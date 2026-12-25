@@ -21,15 +21,15 @@ public:
     explicit SearchController(std::shared_ptr<Document> doc, QObject* parent = nullptr);
     ~SearchController() override;
 
-    void start(const QString& needle, int fromPage, SearchOptions options = {});
-    void cancel();
+    // Without showFirst, the first match is picked but currentChanged isn't emitted, so the view stays put.
+    void start(const QString& needle, int fromPage, SearchOptions options = {}, bool showFirst = true);
+    void repeat(int fromPage);     // the document was reloaded: its matches may have moved or gone
     void clear();
 
     void next();
     void previous();
 
     QString needle() const { return m_needle; }
-    SearchOptions options() const { return m_options; }
     int count() const { return m_matches.size(); }
     int currentIndex() const { return m_current; }
     bool isRunning() const { return m_running; }
@@ -42,16 +42,16 @@ signals:
     void currentChanged();         // the current match moved: scroll to it
 
 private:
-    void addPage(int page, const QVector<QVector<QuadF>>& hits, quint64 run);
-    void finished(quint64 run);
-    void setCurrent(int index);
+    void addPage(int page, const QVector<QVector<QuadF>>& hits);
+    void finished();
+    void setCurrent(int index, bool show = true);
 
     std::shared_ptr<Document> m_doc;
     std::shared_ptr<std::atomic<bool>> m_cancel;
-    quint64 m_run = 0;
     QString m_needle;
     SearchOptions m_options;
     int m_fromPage = 0;
+    bool m_showFirst = true;
     bool m_running = false;
     QVector<Match> m_matches;
     QHash<int, QVector<int>> m_byPage;

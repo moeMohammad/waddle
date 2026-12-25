@@ -34,15 +34,15 @@ private:
     void scheduleRefresh(int page);   // -1: any page may have changed
     void refresh();
     void cancel();
-    void setPage(quint64 run, int page, const QVector<AnnotInfo>& annots);
-    void finished(quint64 run);
+    void setPage(int page, quint64 version, const QVector<AnnotInfo>& annots);
+    bool isCurrent(const QListWidgetItem* item) const;
+    void finished();
     void showContextMenu(const QPoint& pos);
 
     std::shared_ptr<Document> m_doc;
     QListWidget* m_list;
     QTimer* m_timer;
     std::shared_ptr<std::atomic<bool>> m_cancel;
-    quint64 m_run = 0;
     bool m_scanning = false;
     bool m_allStale = true;
     QSet<int> m_stalePages;   // edited since the last scan, when not all are stale

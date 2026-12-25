@@ -6,7 +6,7 @@ $WindowsRoot = Join-Path $RepoRoot 'windows'
 $PlatformToolset = 'v145'
 $WindowsSdkVersion = '10.0.26100.0'
 
-# The MSBuild that has the C++ tools. It also builds the C# app.
+# The MSBuild that has the C++ tools.
 function Find-MSBuild {
     $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
     if (-not (Test-Path $vswhere)) { throw 'vswhere not found. Install Visual Studio or its Build Tools.' }

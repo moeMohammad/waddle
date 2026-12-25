@@ -10,7 +10,7 @@ A fast PDF reader with tabs and annotations, built as a separate native app for 
 | macOS | Swift, AppKit, PDFKit | [`macos/`](macos/) |
 | Windows | C#, WinUI 3, C++ core around MuPDF | [`windows/`](windows/) |
 
-The apps share no code, only the feature set, shortcuts and annotation format ([docs/shared-spec.md](docs/shared-spec.md)), so a PDF annotated in one opens correctly in the others. The rest of this page covers the Linux app first. See [macOS](#macos) and [Windows](#windows) below for those.
+The apps share no code, only the feature set and annotation format ([docs/shared-spec.md](docs/shared-spec.md)), so a PDF annotated in one opens correctly in the others. The rest of this page covers the Linux app first. See [macOS](#macos) and [Windows](#windows) below for those.
 
 ## Download
 
@@ -106,11 +106,11 @@ In Select mode, click an annotation to select it. Drag it to move it, and press 
 
 ## Notes
 
-- Saving writes a temporary file next to the original and atomically renames it over the original. Saves are incremental unless you used undo/redo since opening the file. In that case Waddle rewrites the whole file, working around a MuPDF 1.26 issue with incremental saves after redo. Undo history resets after each save.
+- Saving writes a temporary file next to the original and atomically renames it over the original. Saves are incremental unless you used undo or redo since the last save. In that case Waddle rewrites the whole file, working around a MuPDF 1.26 issue with incremental saves after redo. Undo history resets after each save.
 
 ## macOS
 
-`macos/` holds a separate native Mac app (Swift, AppKit, PDFKit) with the same features and annotation format, and Mac shortcuts (⌘[ and ⌘] for back and forward, ⌘D for a bookmark, ⌘L and ⌘R to rotate, ⌘3 for two pages), so files annotated on one platform open correctly on the other. Build and install it on a Mac with Xcode, `xcodegen` and `librsvg` (`brew install xcodegen librsvg`):
+`macos/` holds a separate native Mac app (Swift, AppKit, PDFKit) with most of the same features (see the table in [docs/shared-spec.md](docs/shared-spec.md)), the same annotation format and Mac shortcuts (⌘[ and ⌘] for back and forward, ⌘D for a bookmark, ⌘L and ⌘R to rotate, ⌘3 for two pages), so files annotated on one platform open correctly on the others. Build and install it on a Mac with Xcode and `xcodegen` (`brew install xcodegen`):
 
 ```bash
 macos/scripts/install.sh

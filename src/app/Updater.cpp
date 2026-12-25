@@ -68,8 +68,7 @@ std::optional<Release> parseRelease(const QByteArray& json, QString* error)
         if (error) *error = e;
         return std::nullopt;
     };
-    QJsonParseError pe;
-    const QJsonDocument doc = QJsonDocument::fromJson(json, &pe);
+    const QJsonDocument doc = QJsonDocument::fromJson(json);
     if (!doc.isObject()) return failWith(QObject::tr("The update server sent an unreadable answer."));
     const QJsonObject o = doc.object();
     Release r;
@@ -126,13 +125,13 @@ bool replaceFile(const QString& downloaded, const QString& target, QString* erro
     QFile f(downloaded);
     if (!f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner | QFile::ReadGroup
                           | QFile::ExeGroup | QFile::ReadOther | QFile::ExeOther)) {
-        if (error) *error = f.errorString();
+        *error = f.errorString();
         return false;
     }
     // rename(2) replaces the target in one step. The running AppImage keeps the
     // old file open, so this process carries on unaffected.
     if (std::rename(QFile::encodeName(downloaded).constData(), QFile::encodeName(target).constData()) != 0) {
-        if (error) *error = QString::fromLocal8Bit(std::strerror(errno));
+        *error = QString::fromLocal8Bit(std::strerror(errno));
         return false;
     }
     return true;
@@ -146,6 +145,7 @@ QNetworkRequest makeRequest(const QUrl& url, const char* accept)
     QNetworkRequest req(url);
     req.setRawHeader("User-Agent", "Waddle/" WADDLE_VERSION);
     req.setRawHeader("Accept", accept);
+    req.setRawHeader("Accept-Language", "en");   // else Qt sends the user's language
     req.setTransferTimeout(30000);   // no data for 30 s
     return req;
 }
@@ -185,6 +185,11 @@ UpdateDownloader::UpdateDownloader(const Update::Release& release, const QString
 {
     if (const Update::Asset* a = release.asset(assetName)) m_asset = *a;
     m_asset.name = assetName;
+}
+
+UpdateDownloader::~UpdateDownloader()
+{
+    if (!m_done && m_file.isOpen()) m_file.remove();   // Waddle quit during the download
 }
 
 void UpdateDownloader::start()

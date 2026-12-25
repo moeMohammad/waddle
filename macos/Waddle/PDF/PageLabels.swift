@@ -8,6 +8,9 @@ enum PageLabels {
         return label
     }
 
+    /// What to call the page at `index`: its label, or its position if it has none.
+    static func name(of page: PDFPage, index: Int) -> String { label(of: page, index: index) ?? "\(index + 1)" }
+
     /// A printed label wins over a position, as in other PDF readers.
     static func page(matching text: String, in doc: PDFDocument) -> PDFPage? {
         let wanted = text.trimmingCharacters(in: .whitespaces)

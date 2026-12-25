@@ -30,8 +30,6 @@ public:
     ~DocumentView() override;
 
     Document* document() const { return m_doc.get(); }
-    const std::shared_ptr<Document>& sharedDocument() const { return m_doc; }
-    SelectionController* selection() const { return m_selection; }
     SearchController* search() const { return m_search; }
     AnnotationController* annotations() const { return m_annots; }
 
@@ -46,7 +44,6 @@ public:
     void setRotation(int degrees);
     void rotateBy(int delta) { setRotation(m_rotation + delta); }
 
-    bool darkMode() const { return m_dark; }
     void setDarkMode(bool on);
 
     ToolMode tool() const { return m_tool; }
@@ -54,7 +51,7 @@ public:
 
     int currentPage() const { return m_currentPage; }
     void goToPage(int page);
-    void goToLocation(int page, QPointF pt);   // pt in page space; NaN y = top of page
+    void goToLocation(int page, QPointF pt);   // pt in page space; NaN y = top of page, NaN x = its edge
     // Like goToPage/goToLocation, for jumps the user may want to come back from.
     void jumpToPage(int page);
     void jumpToLocation(int page, QPointF pt);
@@ -79,7 +76,8 @@ public:
     int pageAt(QPointF viewPos) const;                           // -1 if between pages
     QRectF pageViewRect(int page) const;
 
-    bool hasSelection() const;
+    bool isBusy() const;   // a mouse or pen drag is going on, or a text box is open
+
     void copySelection();
     void selectAll();
 
@@ -87,7 +85,6 @@ signals:
     void currentPageChanged(int page);
     void zoomChanged();
     void statusMessage(const QString& message);
-    void toolChanged(ToolMode tool);
     void historyChanged();
 
 protected:
@@ -114,14 +111,16 @@ private:
 
     Position currentPosition() const;
     void restorePosition(const Position& pos);
-    void rememberPosition();
+    void rememberPosition(const Position& from);
+    void scrollToTop(double viewY);
 
-    void relayout(bool keepPosition = true);
+    void relayout(bool keepPosition);
     void updateScrollBars();
     double fitZoom(ZoomMode mode) const;
     QSizeF rotatedSizePt(int page) const;
     QPointF contentOffset() const;
     void visibleRange(int* first, int* last) const;
+    QVector<QRect> visibleTiles(int page) const;
     void updateCurrentPage();
     void onDprChanged();
     void applyZoom(double zoom);
@@ -132,7 +131,6 @@ private:
     bool followLinkAt(QPointF pos);
     void openExternalLink(const QString& uri);
     void handleTablet(QTabletEvent* e);
-    void setZoomInternal(double zoom, QPointF anchor);
     // Wheel and key scrolling glide; everything else (jumps, dragging, the
     // scroll bars) sets the scroll bars directly, which ends a glide.
     void glideBy(QPointF delta, SmoothScroller::Input input = SmoothScroller::Input::Key);
@@ -161,7 +159,6 @@ private:
     std::shared_ptr<std::atomic<int>> m_generation;
     QTimer m_zoomSettle;   // running while the zoom is still changing
     int m_lastFirst = -1, m_lastLast = -1;
-    bool m_laidOut = false;
     int m_pendingPage = -1;
     int m_scrollDir = 1;   // last vertical scroll direction, for prefetching
 
@@ -176,6 +173,7 @@ private:
 
     // input state
     Press m_press = Press::None;
+    Qt::MouseButton m_pressButton = Qt::NoButton;   // the one that ends m_press
     QPointF m_pressPos;
     QPoint m_panLast;
     int m_pressPage = -1;
@@ -183,6 +181,9 @@ private:
     bool m_dragging = false;
     QElapsedTimer m_lastDoubleClick;
     QPointF m_lastDoubleClickPos;
+    int m_markedPage = -1;           // where a double click last marked a word,
+    quint64 m_markedVersion = 0;     // and the page's version after that
+    bool m_replaceMarkedWord = false;
     bool m_tabletDown = false;
     bool m_linkHintShown = false;   // the status bar shows the link under the cursor
 };

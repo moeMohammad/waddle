@@ -4,6 +4,7 @@ import PDFKit
 /// Presentation input: keys, clicker (Page Up/Down, arrows), clicks and scroll wheel.
 final class PresentationPDFView: PDFView {
     var onExit: (() -> Void)?
+    /// A page number being typed. Return goes there; anything else drops it.
     private var digits = ""
     private var scrollAccumulator: CGFloat = 0
     private let blank = NSView()
@@ -14,7 +15,6 @@ final class PresentationPDFView: PDFView {
         super.init(frame: frame)
         blank.wantsLayer = true
         blank.isHidden = true
-        blank.autoresizingMask = [.width, .height]
         addSubview(blank)
 
         counter.font = .monospacedDigitSystemFont(ofSize: 15, weight: .medium)
@@ -25,7 +25,6 @@ final class PresentationPDFView: PDFView {
         counter.alphaValue = 0
         counter.wantsLayer = true
         counter.layer?.cornerRadius = 6
-        counter.autoresizingMask = [.minXMargin, .maxYMargin]
         addSubview(counter)
 
         NotificationCenter.default.addObserver(self, selector: #selector(pageChanged(_:)),
@@ -34,10 +33,9 @@ final class PresentationPDFView: PDFView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override var acceptsFirstResponder: Bool { true }
-
-    func hideScrollers() {
+    private func hideScrollers() {
         guard let scroll = documentView?.enclosingScrollView else { return }
+        scroll.scrollerStyle = .overlay         // PDFKit leaves room for the other style, and the page is off centre
         scroll.hasVerticalScroller = false
         scroll.hasHorizontalScroller = false
     }
@@ -60,8 +58,15 @@ final class PresentationPDFView: PDFView {
 
     // MARK: Navigation
 
-    private func next() { if canGoToNextPage { goToNextPage(nil) } }
-    private func previous() { if canGoToPreviousPage { goToPreviousPage(nil) } }
+    private func next() {
+        digits = ""
+        if canGoToNextPage { goToNextPage(nil) }
+    }
+
+    private func previous() {
+        digits = ""
+        if canGoToPreviousPage { goToPreviousPage(nil) }
+    }
 
     private func goToPageNumber(_ n: Int) {
         guard let doc = document, n >= 1, n <= doc.pageCount, let page = doc.page(at: n - 1) else { return }
@@ -76,23 +81,28 @@ final class PresentationPDFView: PDFView {
 
     override func keyDown(with e: NSEvent) {
         if e.keyCode == 53 { onExit?(); return }                          // Esc
+        let key = e.charactersIgnoringModifiers?.lowercased() ?? ""
+        // Arabic and other keyboards type their own digits.
+        if key.count == 1, let digit = key.first?.wholeNumberValue, digit < 10 {
+            digits += "\(digit)"
+            return
+        }
+        let number = Int(digits)
+        digits = ""
         switch e.specialKey {
         case .rightArrow?, .downArrow?, .pageDown?: next(); return
         case .leftArrow?, .upArrow?, .pageUp?, .delete?: previous(); return
         case .home?: goToFirstPage(nil); return
         case .end?: goToLastPage(nil); return
         case .carriageReturn?, .enter?, .newline?:
-            if let n = Int(digits) { goToPageNumber(n) } else { next() }
-            digits = ""
+            if let number { goToPageNumber(number) } else { next() }
             return
         default: break
         }
-        guard let ch = e.charactersIgnoringModifiers?.lowercased() else { return }
-        switch ch {
+        switch key {
         case " ": next()
         case "b", ".": toggleBlank(.black)
         case "w", ",": toggleBlank(.white)
-        case _ where ch.count == 1 && ch.first!.isNumber: digits += ch
         default: break
         }
     }

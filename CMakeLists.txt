@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(waddle VERSION 0.2.1 LANGUAGES C CXX)
+project(waddle VERSION 0.2.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -18,7 +18,7 @@ if(NOT EXISTS "/usr/lib64/cmake/Qt6Widgets/Qt6WidgetsConfig.cmake"
   list(PREPEND CMAKE_PREFIX_PATH "${WADDLE_QT_SYSROOT}")
 endif()
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Network DBus PrintSupport)
+find_package(Qt6 6.6 REQUIRED COMPONENTS Widgets Network DBus PrintSupport)
 
 # --- MuPDF -------------------------------------------------------------
 # Three ways to find MuPDF, in order:
@@ -49,7 +49,7 @@ endforeach()
 add_library(waddle_core STATIC
   src/app/MainWindow.cpp src/app/SingleInstance.cpp src/app/Settings.cpp
   src/app/AboutDialog.cpp src/app/PreferencesDialog.cpp src/app/Updater.cpp src/app/UpdateManager.cpp
-  src/mupdf/MuContext.cpp src/mupdf/Document.cpp
+  src/mupdf/MuContext.cpp src/mupdf/Document.cpp src/mupdf/ReplacementFile.cpp
   src/render/RenderQueue.cpp src/render/PageCache.cpp
   src/view/DocumentTab.cpp src/view/DocumentView.cpp src/view/Sidebar.cpp src/view/SearchBar.cpp
   src/view/AnnotationPane.cpp
@@ -82,9 +82,15 @@ else()
   if(MUPDF_THIRD_LIB)
     target_link_libraries(waddle_core PUBLIC ${MUPDF_THIRD_LIB})
   endif()
-  # Static distro builds (Debian/Ubuntu) need MuPDF's dependencies explicitly.
-  target_link_libraries(waddle_core PUBLIC
-    harfbuzz freetype jbig2dec openjp2 jpeg z gumbo mujs m)
+  # Static distro builds need MuPDF's dependencies explicitly. Those that aren't
+  # installed are part of MuPDF itself, as after its own `make install`.
+  foreach(lib IN ITEMS harfbuzz freetype jbig2dec openjp2 jpeg z gumbo mujs)
+    find_library(MUPDF_${lib}_LIB ${lib})
+    if(MUPDF_${lib}_LIB)
+      target_link_libraries(waddle_core PUBLIC ${MUPDF_${lib}_LIB})
+    endif()
+  endforeach()
+  target_link_libraries(waddle_core PUBLIC m)
 endif()
 
 add_executable(waddle src/main.cpp)
@@ -93,14 +99,15 @@ qt_add_resources(waddle "app_icons" PREFIX "/icons" BASE "data/icons/hicolor" FI
 
 option(WADDLE_BUILD_TESTS "Build the Qt Test suite" ON)
 if(WADDLE_BUILD_TESTS)
-  find_package(Qt6 COMPONENTS Test QUIET)
-  if(Qt6Test_FOUND)
-    enable_testing()
-    add_executable(waddle_tests tests/waddle_tests.cpp)
-    target_link_libraries(waddle_tests PRIVATE waddle_core Qt6::Test)
-    add_test(NAME waddle_tests COMMAND waddle_tests)
-    set_tests_properties(waddle_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-  endif()
+  find_package(Qt6 REQUIRED COMPONENTS Test)
+  enable_testing()
+  add_executable(waddle_tests tests/waddle_tests.cpp)
+  target_link_libraries(waddle_tests PRIVATE waddle_core Qt6::Test)
+  add_test(NAME waddle_tests COMMAND waddle_tests)
+  set_tests_properties(waddle_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  # Pixel alignment again, as on a screen scaled to 125%.
+  add_test(NAME fractional_scale COMMAND waddle_tests scrolledPagePixels)
+  set_tests_properties(fractional_scale PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.25")
 endif()
 
 # --- Install -------------------------------------------------------------
@@ -113,9 +120,10 @@ install(TARGETS waddle RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES ${CMAKE_BINARY_DIR}/${WADDLE_APP_ID}.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES data/${WADDLE_APP_ID}.metainfo.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
 install(DIRECTORY data/icons/hicolor DESTINATION ${CMAKE_INSTALL_DATADIR}/icons)
+# License files, only in packages (packaging/build-packages.sh writes them).
+install(DIRECTORY ${CMAKE_BINARY_DIR}/notices/ DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/waddle OPTIONAL)
 
 # --- Packaging ---------------------------------------------------------
-set(CPACK_PACKAGE_NAME "waddle")
 set(CPACK_PACKAGE_VENDOR "moeMohammad")
 set(CPACK_PACKAGE_CONTACT "Mohammad Mohammad")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "PDF reader with tabs, annotations and presentation mode")
@@ -126,7 +134,6 @@ set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
 # RPM (Fedora)
 set(CPACK_RPM_PACKAGE_LICENSE "AGPL-3.0-or-later")
 set(CPACK_RPM_PACKAGE_GROUP "Applications/Office")
-set(CPACK_RPM_PACKAGE_AUTOREQ ON)                 # auto-detect library dependencies
 set(CPACK_RPM_PACKAGE_REQUIRES "qt6-qtwayland")  # plugin is loaded at runtime, so not auto-detected
 set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
 # Shared directories belong to filesystem / hicolor-icon-theme, not to us.

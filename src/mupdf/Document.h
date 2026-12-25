@@ -3,6 +3,7 @@
 #include <mupdf/fitz.h>
 #include <mupdf/pdf.h>
 
+#include <QCache>
 #include <QColor>
 #include <QHash>
 #include <QObject>
@@ -15,6 +16,8 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+
+#include <sys/stat.h>
 
 // A quadrilateral in PDF page space (points), as MuPDF reports text runs.
 struct QuadF {
@@ -75,7 +78,7 @@ public:
     int pageCount() const { return m_bounds.size(); }
     QString pageLabel(int page) const;             // printed number, such as "iv"
     int pageForLabel(const QString& text) const;   // a label, else a position; -1 if neither
-    QRectF pageBounds(int page) const;   // PDF points; origin may be non-zero (CropBox)
+    QRectF pageBounds(int page) const;   // PDF points; starts at 0,0 except in malformed files, so use its origin
     quint64 pageVersion(int page) const;
 
     // Returns a kept reference (drop with fz_drop_display_list) or nullptr.
@@ -84,6 +87,7 @@ public:
     // Text
     QVector<QuadF> highlightSelection(int page, QPointF a, QPointF b);
     QString copySelection(int page, QPointF a, QPointF b);
+    QString pageText(int page, QVector<QuadF>* quads);   // all of it, in reading order; one quad per line
     void snapSelection(int page, QPointF& a, QPointF& b, int mode);   // FZ_SELECT_*
     QVector<QVector<QuadF>> search(int page, const QString& needle, SearchOptions options = {});
 
@@ -105,7 +109,8 @@ public:
     void undo();
     void redo();
 
-    bool addMarkup(int page, MarkupKind kind, const QVector<QuadF>& quads, const QColor& color);
+    // replaceLast: instead of the annotation that was added to the page last
+    bool addMarkup(int page, MarkupKind kind, const QVector<QuadF>& quads, const QColor& color, bool replaceLast = false);
     bool addNote(int page, QPointF pos, const QString& text, const QColor& color);
     bool addFreeText(int page, const QRectF& rect, const QString& text, float fontSize, const QColor& color);
     bool addInk(int page, const QVector<QVector<QPointF>>& strokes, float width, const QColor& color);
@@ -122,9 +127,14 @@ public:
     bool hasSignatures();                 // the document has signature fields
     bool saveBreaksSignatures();          // save() would rewrite the whole file
 
+    // Another program changed the file since it was opened or last saved, so
+    // save() would replace a version the user hasn't seen. False if it's gone.
+    bool changedOnDisk();
     void save();                          // throws MuError
     void saveAs(const QString& path);     // throws MuError
-    void reload();                        // throws MuError; re-reads the file from disk
+    // Reads the file from disk again. If that throws MuError, the open document
+    // stays. pageSizesChanged comes first and reloaded last.
+    void reload();
 
     QString lastError() const { return m_lastError; }
 
@@ -137,32 +147,46 @@ signals:
 
 private:
     Document() = default;
-    void openLocked(fz_context* ctx);
+    void openLocked(fz_context* ctx, const QString& path);   // throws MuError and keeps what was open
     void closeLocked(fz_context* ctx);
-    void dropCachesLocked(fz_context* ctx);
+    void dropCachesLocked();
+    void writeLocked(fz_context* ctx, const QString& path, bool incremental);
+    void afterSave();
     void measurePages();
     fz_stext_page* textPageLocked(fz_context* ctx, int page);
     QVector<LinkInfo> linksLocked(fz_context* ctx, int page);
     QVector<QVector<QuadF>> searchExact(int page, const QString& needle, SearchOptions options);
     bool edit(int page, const char* opName, const std::function<void(fz_context*, pdf_page*)>& fn);
-    void afterEdit(int page);
+    bool canStep(int (*can)(fz_context*, pdf_document*));
+    void step(void (*fn)(fz_context*, pdf_document*), const char* name);   // undo or redo
     void setModified(bool m);
 
     QString m_path;
     quint64 m_uid = 0;
     QByteArray m_password;
     bool m_ready = false;   // finishOpen() done
-    bool m_usedUndo = false;   // undo/redo since (re)open: forces a full save
+    bool m_needsFullSave = false;   // undo, redo or a failed save since (re)open: no incremental save
 
     std::mutex m_mutex;
     fz_document* m_doc = nullptr;
     pdf_document* m_pdf = nullptr;
+    fz_buffer* m_file = nullptr;   // the bytes m_doc was opened from
+    struct stat m_fileId = {};     // what they were read from
 
-    // caches (guarded by m_mutex), small LRUs keyed by page
-    QHash<int, fz_display_list*> m_lists;
-    QVector<int> m_listOrder;
-    QHash<int, fz_stext_page*> m_texts;
-    QVector<int> m_textOrder;
+    // QCache frees an entry with delete; these hand it to MuPDF.
+    struct CachedList {
+        fz_display_list* list;
+        ~CachedList();
+    };
+    struct CachedText {
+        fz_stext_page* text;
+        ~CachedText();
+    };
+
+    // caches by page (guarded by m_mutex); lists and texts keep the most
+    // recently used pages, links are kept until the page changes
+    QCache<int, CachedList> m_lists{48};
+    QCache<int, CachedText> m_texts{16};
     QHash<int, QVector<LinkInfo>> m_links;
 
     // UI thread only

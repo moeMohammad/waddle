@@ -2,26 +2,23 @@
 
 #include "MuContext.h"
 #include "MuError.h"
+#include "ReplacementFile.h"
 
 #include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
 #include <QPointer>
-#include <QStringList>
 #include <QThreadPool>
 #include <QUrl>
 #include <QtDebug>
 
 #include <algorithm>
 #include <atomic>
+#include <climits>
 #include <cmath>
-#include <cstdio>
 #include <vector>
 
 namespace {
-
-constexpr int kMaxCachedLists = 48;
-constexpr int kMaxCachedTexts = 16;
 
 inline fz_point toFz(QPointF p) { return fz_make_point(float(p.x()), float(p.y())); }
 inline QPointF toQ(fz_point p) { return {p.x, p.y}; }
@@ -40,6 +37,21 @@ inline fz_quad toFz(const QuadF& q)
     r.lr = toFz(q.lr);
     return r;
 }
+// Grows `quad` over one more character of a line that runs along `dir`. In
+// right-to-left text the next character is on the left.
+void addChar(QuadF& quad, const fz_quad& ch, fz_point dir)
+{
+    const QuadF c = toQ(ch);
+    if (QPointF::dotProduct(c.ul - quad.ul, toQ(dir)) < 0) {
+        quad.ul = c.ul;
+        quad.ll = c.ll;
+    }
+    if (QPointF::dotProduct(c.ur - quad.ur, toQ(dir)) > 0) {
+        quad.ur = c.ur;
+        quad.lr = c.lr;
+    }
+}
+
 inline void colorToFloats(const QColor& c, float out[3])
 {
     out[0] = float(c.redF());
@@ -47,7 +59,28 @@ inline void colorToFloats(const QColor& c, float out[3])
     out[2] = float(c.blueF());
 }
 
-QRectF boundPage(fz_context* ctx, fz_document* doc, int i, QString* label)
+// MuPDF follows the /Kids of the page label tree without a limit. A tree that
+// refers to itself overflows the stack, which fz_try can't catch.
+bool labelTreeEnds(fz_context* ctx, pdf_obj* node, int depth, int* nodesLeft)
+{
+    if (depth > 50 || --*nodesLeft < 0) return false;
+    pdf_obj* kids = pdf_dict_get(ctx, node, PDF_NAME(Kids));
+    for (int i = 0; i < pdf_array_len(ctx, kids); ++i)
+        if (!labelTreeEnds(ctx, pdf_array_get(ctx, kids, i), depth + 1, nodesLeft)) return false;
+    return true;
+}
+
+bool canReadLabels(fz_context* ctx, pdf_document* pdf)
+{
+    if (!pdf) return true;
+    int nodesLeft = 10000;
+    volatile bool ok = false;
+    fz_try(ctx) { ok = labelTreeEnds(ctx, pdf_dict_getp(ctx, pdf_trailer(ctx, pdf), "Root/PageLabels"), 0, &nodesLeft); }
+    fz_catch(ctx) { ok = false; }
+    return ok;
+}
+
+QRectF boundPage(fz_context* ctx, fz_document* doc, int i, bool readLabel, QString* label)
 {
     fz_page* volatile page = nullptr;
     fz_rect r = fz_empty_rect;
@@ -56,7 +89,7 @@ QRectF boundPage(fz_context* ctx, fz_document* doc, int i, QString* label)
     {
         page = fz_load_page(ctx, doc, i);
         r = fz_bound_page(ctx, page);
-        fz_page_label(ctx, page, buf, sizeof buf);
+        if (readLabel) fz_page_label(ctx, page, buf, sizeof buf);
     }
     fz_always(ctx) { fz_drop_page(ctx, page); }
     fz_catch(ctx)
@@ -64,7 +97,8 @@ QRectF boundPage(fz_context* ctx, fz_document* doc, int i, QString* label)
         r = fz_empty_rect;
         buf[0] = 0;
     }
-    *label = buf[0] ? QString::fromUtf8(buf) : QString::number(i + 1);
+    *label = QString::fromUtf8(buf);   // drops a byte order mark, which may be all there is
+    if (label->isEmpty()) *label = QString::number(i + 1);
     if (fz_is_empty_rect(r) || r.x1 - r.x0 < 1 || r.y1 - r.y0 < 1)
         r = fz_make_rect(0, 0, 612, 792);   // US Letter as a fallback for broken pages
     return toQ(r);
@@ -131,11 +165,6 @@ pdf_annot* nthAnnot(fz_context* ctx, pdf_page* pp, int idx)
     return nullptr;
 }
 
-bool isUserAnnot(int type)
-{
-    return type != PDF_ANNOT_POPUP && type != PDF_ANNOT_LINK && type != PDF_ANNOT_WIDGET;
-}
-
 bool isMovable(int type)
 {
     switch (type) {
@@ -191,28 +220,36 @@ bool annotHit(fz_context* ctx, pdf_annot* a, fz_point pt, float tol)
     return fz_is_point_inside_rect(pt, r);
 }
 
-// The file to replace when saving to `path`. A symlink stays a symlink: its
-// target gets the new contents, not the link.
-QString writeTarget(const QString& path)
+// `path` only tells MuPDF the type and where an HTML page's images are.
+fz_document* openFromMemory(fz_context* ctx, const char* path, fz_buffer* file)
 {
-    const QString canonical = QFileInfo(path).canonicalFilePath();
-    return canonical.isEmpty() ? path : canonical;
-}
-
-// Saving renames over the file, which only needs a writable folder, so a
-// read-only file has to be refused here.
-void requireWritable(const QString& path)
-{
-    const QFileInfo info(path);
-    if (info.exists() && !info.isWritable()) throw MuError("The file is read-only");
-}
-
-void copyPermissions(const QString& from, const QString& to)
-{
-    if (QFile::exists(from)) QFile::setPermissions(to, QFile::permissions(from));
+    fz_stream* volatile stream = nullptr;
+    fz_archive* volatile folder = nullptr;
+    fz_document* volatile doc = nullptr;
+    fz_try(ctx)
+    {
+        stream = fz_open_buffer(ctx, file);
+        const fz_document_handler* handler = fz_recognize_document_stream_content(ctx, stream, path);
+        if (handler && handler->wants_dir) {
+            char name[PATH_MAX];
+            fz_dirname(name, path, sizeof name);
+            folder = fz_open_directory(ctx, name);
+        }
+        doc = fz_open_document_with_stream_and_dir(ctx, path, stream, folder);
+    }
+    fz_always(ctx)
+    {
+        fz_drop_archive(ctx, folder);
+        fz_drop_stream(ctx, stream);
+    }
+    fz_catch(ctx) { throw MuError(fz_caught_message(ctx)); }
+    return doc;
 }
 
 } // namespace
+
+Document::CachedList::~CachedList() { fz_drop_display_list(MuContext::get(), list); }
+Document::CachedText::~CachedText() { fz_drop_stext_page(MuContext::get(), text); }
 
 Document::~Document()
 {
@@ -227,51 +264,69 @@ std::shared_ptr<Document> Document::open(const QString& path)
     static std::atomic<quint64> nextUid{1};
     std::shared_ptr<Document> d(new Document, [](Document* p) { p->deleteLater(); });
     d->m_uid = nextUid++;
-    d->m_path = QFileInfo(path).absoluteFilePath();
     fz_context* ctx = MuContext::get();
     std::lock_guard lk(d->m_mutex);
-    d->openLocked(ctx);
+    d->openLocked(ctx, QFileInfo(path).absoluteFilePath());
     return d;
 }
 
-void Document::openLocked(fz_context* ctx)
+void Document::openLocked(fz_context* ctx, const QString& path)
 {
-    const QByteArray p = QFile::encodeName(m_path);
+    // MuPDF reads pages when they're needed, so give it a copy that another
+    // program can't change underneath it. The identity is taken before reading:
+    // a file that changes meanwhile then counts as changed.
+    QFile f(path);
+    struct stat id;
+    if (!f.open(QIODevice::ReadOnly) || fstat(f.handle(), &id) != 0)
+        throw MuError(f.errorString().toStdString());
+    fz_buffer* volatile file = nullptr;
     fz_document* volatile doc = nullptr;
-    MU_TRY(ctx, doc = fz_open_document(ctx, p.constData()));
-    m_doc = doc;
-    if (m_ready) {
-        // Reopening (after a full save or a reload): unlock again with the
-        // password the user gave the first time.
-        volatile int ok = 1;
-        MU_TRY(ctx, if (fz_needs_password(ctx, m_doc)) ok = fz_authenticate_password(ctx, m_doc, m_password.constData()));
-        if (!ok) {
-            fz_drop_document(ctx, m_doc);
-            m_doc = nullptr;
-            throw MuError("The password for this document is no longer valid");
+    pdf_document* volatile pdf = nullptr;   // stays null for EPUB, XPS, CBZ, images…
+    try {
+        MU_TRY(ctx, file = fz_new_buffer(ctx, size_t(id.st_size)));
+        const qint64 n = f.read(reinterpret_cast<char*>(file->data), id.st_size);
+        if (n < 0) throw MuError(f.errorString().toStdString());
+        file->len = size_t(n);
+        doc = openFromMemory(ctx, QFile::encodeName(path).constData(), file);
+        pdf = pdf_specifics(ctx, doc);
+        if (m_ready) {
+            // Reopening (after a save or a reload): unlock again with the
+            // password the user gave the first time.
+            volatile int ok = 1, pages = 0;
+            MU_TRY(ctx, if (fz_needs_password(ctx, doc)) ok = fz_authenticate_password(ctx, doc, m_password.constData()));
+            if (!ok) throw MuError("The password for this document is no longer valid");
+            MU_TRY(ctx, pages = fz_count_pages(ctx, doc));
+            if (pages <= 0) throw MuError("The document has no pages");
+            if (pdf) MU_TRY(ctx, pdf_enable_journal(ctx, pdf));
         }
+    } catch (...) {
+        fz_drop_document(ctx, doc);
+        fz_drop_buffer(ctx, file);
+        throw;
     }
-    m_pdf = pdf_specifics(ctx, m_doc);   // nullptr for EPUB, XPS, CBZ, images…
-    m_usedUndo = false;
-    if (m_pdf && m_ready) MU_TRY(ctx, pdf_enable_journal(ctx, m_pdf));
+    closeLocked(ctx);
+    m_path = path;
+    m_fileId = id;
+    m_file = file;
+    m_doc = doc;
+    m_pdf = pdf;
+    m_needsFullSave = false;
 }
 
 void Document::closeLocked(fz_context* ctx)
 {
-    dropCachesLocked(ctx);
+    dropCachesLocked();
     if (m_doc) fz_drop_document(ctx, m_doc);
+    fz_drop_buffer(ctx, m_file);
     m_doc = nullptr;
     m_pdf = nullptr;
+    m_file = nullptr;
 }
 
-void Document::dropCachesLocked(fz_context* ctx)
+void Document::dropCachesLocked()
 {
-    for (fz_display_list* l : std::as_const(m_lists)) fz_drop_display_list(ctx, l);
-    for (fz_stext_page* t : std::as_const(m_texts)) fz_drop_stext_page(ctx, t);
     m_lists.clear();
-    m_listOrder.clear();
     m_texts.clear();
-    m_textOrder.clear();
     m_links.clear();
 }
 
@@ -312,11 +367,13 @@ void Document::measurePages()
     volatile int n = 0;
     QRectF first;
     QString firstLabel;
+    bool readLabels = false;
     {
         std::lock_guard lk(m_mutex);
         MU_TRY(ctx, n = fz_count_pages(ctx, m_doc));
         if (n <= 0) throw MuError("The document has no pages");
-        first = boundPage(ctx, m_doc, 0, &firstLabel);
+        readLabels = canReadLabels(ctx, m_pdf);
+        first = boundPage(ctx, m_doc, 0, readLabels, &firstLabel);
     }
     const int count = n;
     // Cache keys contain the version, so a reload must never reuse one: the
@@ -332,7 +389,7 @@ void Document::measurePages()
         b[0] = first;
         labels[0] = firstLabel;
         std::lock_guard lk(m_mutex);
-        for (int i = 1; i < count; ++i) b[i] = boundPage(ctx, m_doc, i, &labels[i]);
+        for (int i = 1; i < count; ++i) b[i] = boundPage(ctx, m_doc, i, readLabels, &labels[i]);
         m_bounds = b;
         m_labels = usefulLabels(labels);
         return;
@@ -344,7 +401,7 @@ void Document::measurePages()
     m_labels.clear();
     std::weak_ptr<Document> weak = weak_from_this();
     QPointer<Document> self(this);
-    QThreadPool::globalInstance()->start([weak, self, count, gen] {
+    QThreadPool::globalInstance()->start([weak, self, count, gen, readLabels] {
         QVector<QRectF> b(count);
         QVector<QString> labels(count);
         for (int i = 0; i < count; ++i) {
@@ -352,13 +409,12 @@ void Document::measurePages()
             if (!d) return;
             fz_context* c = MuContext::get();
             std::lock_guard lk(d->m_mutex);
-            if (!d->m_doc) return;
-            b[i] = boundPage(c, d->m_doc, i, &labels[i]);
+            b[i] = boundPage(c, d->m_doc, i, readLabels, &labels[i]);
         }
         QMetaObject::invokeMethod(
             qApp,   // always alive; `self` is checked on the UI thread
             [self, b, labels, gen] {
-                if (!self || self->m_measureGeneration != gen || self->m_bounds.size() != b.size()) return;
+                if (!self || self->m_measureGeneration != gen) return;
                 self->m_bounds = b;
                 self->m_labels = usefulLabels(labels);
                 emit self->pageSizesChanged();
@@ -411,12 +467,7 @@ fz_display_list* Document::displayList(int page)
 {
     fz_context* ctx = MuContext::get();
     std::lock_guard lk(m_mutex);
-    if (!m_doc) return nullptr;
-    if (auto it = m_lists.constFind(page); it != m_lists.constEnd()) {
-        m_listOrder.removeOne(page);
-        m_listOrder.append(page);
-        return fz_keep_display_list(ctx, it.value());
-    }
+    if (const CachedList* cached = m_lists.object(page)) return fz_keep_display_list(ctx, cached->list);
     fz_page* volatile p = nullptr;
     fz_display_list* volatile list = nullptr;
     fz_try(ctx)
@@ -425,29 +476,15 @@ fz_display_list* Document::displayList(int page)
         list = fz_new_display_list_from_page(ctx, p);
     }
     fz_always(ctx) { fz_drop_page(ctx, p); }
-    fz_catch(ctx)
-    {
-        qWarning("Cannot load page %d: %s", page + 1, fz_caught_message(ctx));
-        list = nullptr;
-    }
+    fz_catch(ctx) { qWarning("Cannot load page %d: %s", page + 1, fz_caught_message(ctx)); }
     if (!list) return nullptr;
-    m_lists.insert(page, static_cast<fz_display_list*>(list));
-    m_listOrder.append(page);
-    while (m_listOrder.size() > kMaxCachedLists) {
-        const int old = m_listOrder.takeFirst();
-        fz_drop_display_list(ctx, m_lists.take(old));
-    }
+    m_lists.insert(page, new CachedList{list});
     return fz_keep_display_list(ctx, list);
 }
 
 fz_stext_page* Document::textPageLocked(fz_context* ctx, int page)
 {
-    if (!m_doc) return nullptr;
-    if (auto it = m_texts.constFind(page); it != m_texts.constEnd()) {
-        m_textOrder.removeOne(page);
-        m_textOrder.append(page);
-        return it.value();
-    }
+    if (const CachedText* cached = m_texts.object(page)) return cached->text;
     fz_page* volatile p = nullptr;
     fz_stext_page* volatile st = nullptr;
     fz_stext_options opts{};
@@ -460,12 +497,7 @@ fz_stext_page* Document::textPageLocked(fz_context* ctx, int page)
     fz_always(ctx) { fz_drop_page(ctx, p); }
     fz_catch(ctx) { st = nullptr; }
     if (!st) return nullptr;
-    m_texts.insert(page, static_cast<fz_stext_page*>(st));
-    m_textOrder.append(page);
-    while (m_textOrder.size() > kMaxCachedTexts) {
-        const int old = m_textOrder.takeFirst();
-        fz_drop_stext_page(ctx, m_texts.take(old));
-    }
+    m_texts.insert(page, new CachedText{st});
     return st;
 }
 
@@ -500,6 +532,29 @@ QString Document::copySelection(int page, QPointF a, QPointF b)
     return out;
 }
 
+QString Document::pageText(int page, QVector<QuadF>* quads)
+{
+    fz_context* ctx = MuContext::get();
+    std::lock_guard lk(m_mutex);
+    quads->clear();
+    fz_stext_page* st = textPageLocked(ctx, page);
+    if (!st) return {};
+    QString out;
+    for (fz_stext_block* block = st->first_block; block; block = block->next) {
+        if (block->type != FZ_STEXT_BLOCK_TEXT) continue;
+        for (fz_stext_line* line = block->u.t.first_line; line; line = line->next) {
+            if (!out.isEmpty()) out += QLatin1Char('\n');
+            quads->append(toQ(line->first_char->quad));
+            for (fz_stext_char* ch = line->first_char; ch; ch = ch->next) {
+                const char32_t c = ch->c < 32 ? QChar::ReplacementCharacter : char32_t(ch->c);
+                out += QString::fromUcs4(&c, 1);
+                addChar(quads->last(), ch->quad, line->dir);
+            }
+        }
+    }
+    return out;
+}
+
 void Document::snapSelection(int page, QPointF& a, QPointF& b, int mode)
 {
     fz_context* ctx = MuContext::get();
@@ -523,7 +578,6 @@ QVector<QVector<QuadF>> Document::search(int page, const QString& needle, Search
     volatile int n = 0;
     {
         std::lock_guard lk(m_mutex);
-        if (!m_doc) return {};
         fz_stext_page* st = textPageLocked(ctx, page);
         if (!st) return {};
         fz_try(ctx) { n = fz_search_stext_page(ctx, st, n8.constData(), marks.data(), hits.data(), int(hits.size())); }
@@ -539,7 +593,7 @@ QVector<QVector<QuadF>> Document::search(int page, const QString& needle, Search
 
 bool Document::isSafeExternalLink(const QString& uri)
 {
-    const QString scheme = QUrl(uri).scheme().toLower();
+    const QString scheme = QUrl(uri).scheme();   // always lower case
     return scheme == QLatin1String("http") || scheme == QLatin1String("https") ||
            scheme == QLatin1String("mailto");
 }
@@ -548,53 +602,53 @@ bool Document::isSafeExternalLink(const QString& uri)
 QVector<QVector<QuadF>> Document::searchExact(int page, const QString& needle, SearchOptions options)
 {
     fz_context* ctx = MuContext::get();
-    QString text;                          // a line break reads as a space
+    // As in MuPDF's own search, a line break reads as a space and any run of spaces as one.
+    QString text;
     std::vector<const fz_stext_char*> chars;   // per UTF-16 unit of text; nullptr at a line break
-    std::vector<int> lines;                // per UTF-16 unit of text
+    std::vector<const fz_stext_line*> lines;   // per UTF-16 unit of text
+    QString wanted;
+    for (const QChar c : needle)
+        if (!c.isSpace()) wanted += c;
+        else if (!wanted.endsWith(QLatin1Char(' '))) wanted += QLatin1Char(' ');
     QVector<QVector<QuadF>> out;
     std::lock_guard lk(m_mutex);
-    if (!m_doc) return out;
     fz_stext_page* st = textPageLocked(ctx, page);
     if (!st) return out;
-    int lineNo = 0;
     for (fz_stext_block* block = st->first_block; block; block = block->next) {
         if (block->type != FZ_STEXT_BLOCK_TEXT) continue;
-        for (fz_stext_line* line = block->u.t.first_line; line; line = line->next, ++lineNo) {
+        for (fz_stext_line* line = block->u.t.first_line; line; line = line->next) {
             for (fz_stext_char* ch = line->first_char; ch; ch = ch->next) {
                 const char32_t c = char32_t(ch->c);
-                const QString unit = QString::fromUcs4(&c, 1);
+                const QString unit = QChar::isSpace(c) ? QStringLiteral(" ") : QString::fromUcs4(&c, 1);
+                if (unit == QLatin1String(" ") && text.endsWith(QLatin1Char(' '))) continue;
                 text += unit;
                 for (int i = 0; i < unit.size(); ++i) {
                     chars.push_back(ch);
-                    lines.push_back(lineNo);
+                    lines.push_back(line);
                 }
             }
+            if (text.endsWith(QLatin1Char(' '))) continue;
             text += QLatin1Char(' ');
             chars.push_back(nullptr);
-            lines.push_back(lineNo);
+            lines.push_back(line);
         }
     }
     const Qt::CaseSensitivity cs = options.matchCase ? Qt::CaseSensitive : Qt::CaseInsensitive;
     const auto inWord = [&text](int i) {
         return i >= 0 && i < text.size() && text[i].isLetterOrNumber();
     };
-    for (int pos = text.indexOf(needle, 0, cs); pos >= 0; pos = text.indexOf(needle, pos + 1, cs)) {
-        const int end = pos + int(needle.size());
-        if (options.wholeWord && (inWord(pos - 1) || inWord(end))) continue;
+    const auto splitsWord = [&inWord](int i) { return inWord(i - 1) && inWord(i); };
+    for (int pos = text.indexOf(wanted, 0, cs); pos >= 0; pos = text.indexOf(wanted, pos + 1, cs)) {
+        const int end = pos + int(wanted.size());
+        if (options.wholeWord && (splitsWord(pos) || splitsWord(end))) continue;
         QVector<QuadF> quads;
-        const fz_stext_char* first = nullptr;
-        const fz_stext_char* last = nullptr;
-        const auto flush = [&] {
-            if (first) quads.append(QuadF{toQ(first->quad.ul), toQ(last->quad.ur), toQ(first->quad.ll), toQ(last->quad.lr)});
-            first = last = nullptr;
-        };
+        const fz_stext_line* line = nullptr;   // the one the last quad is on
         for (int i = pos; i < end; ++i) {
-            if (first && lines[i] != lines[i - 1]) flush();
             if (!chars[i]) continue;
-            if (!first) first = chars[i];
-            last = chars[i];
+            if (lines[i] == line) addChar(quads.last(), chars[i]->quad, line->dir);
+            else quads.append(toQ(chars[i]->quad));
+            line = lines[i];
         }
-        flush();
         if (!quads.isEmpty()) out.append(quads);
     }
     return out;
@@ -618,7 +672,6 @@ bool Document::tryLinks(int page, QVector<LinkInfo>* out)
 
 QVector<LinkInfo> Document::linksLocked(fz_context* ctx, int page)
 {
-    if (!m_doc) return {};
     if (auto it = m_links.constFind(page); it != m_links.constEnd()) return it.value();
     fz_page* volatile p = nullptr;
     fz_link* volatile links = nullptr;
@@ -641,7 +694,6 @@ bool Document::resolveLink(const QString& uri, int* page, QPointF* pos)
 {
     fz_context* ctx = MuContext::get();
     std::lock_guard lk(m_mutex);
-    if (!m_doc) return false;
     const QByteArray u = uri.toUtf8();
     float x = NAN, y = NAN;
     volatile int pg = -1;
@@ -670,7 +722,7 @@ void convertOutline(fz_context* ctx, fz_document* doc, fz_outline* o, QVector<Ou
 {
     for (; o; o = o->next) {
         OutlineItem item;
-        item.title = QString::fromUtf8(o->title ? o->title : "").simplified();
+        item.title = QString::fromUtf8(o->title).simplified();
         item.page = pageNumberOf(ctx, doc, o->page);
         item.pos = QPointF(o->x, o->y);
         convertOutline(ctx, doc, o->down, item.children);
@@ -683,7 +735,6 @@ QVector<OutlineItem> Document::outline()
 {
     fz_context* ctx = MuContext::get();
     std::lock_guard lk(m_mutex);
-    if (!m_doc) return {};
     fz_outline* volatile o = nullptr;
     fz_try(ctx) { o = fz_load_outline(ctx, m_doc); }
     fz_catch(ctx) { o = nullptr; }
@@ -693,55 +744,32 @@ QVector<OutlineItem> Document::outline()
     return out;
 }
 
-bool Document::canUndo()
+bool Document::canUndo() { return canStep(pdf_can_undo); }
+bool Document::canRedo() { return canStep(pdf_can_redo); }
+void Document::undo() { step(pdf_undo, "Undo"); }
+void Document::redo() { step(pdf_redo, "Redo"); }
+
+bool Document::canStep(int (*can)(fz_context*, pdf_document*))
 {
     if (!m_pdf) return false;
     fz_context* ctx = MuContext::get();
     std::lock_guard lk(m_mutex);
     volatile int r = 0;
-    fz_try(ctx) { r = pdf_can_undo(ctx, m_pdf); }
+    fz_try(ctx) { r = can(ctx, m_pdf); }
     fz_catch(ctx) { r = 0; }
     return r;
 }
 
-bool Document::canRedo()
-{
-    if (!m_pdf) return false;
-    fz_context* ctx = MuContext::get();
-    std::lock_guard lk(m_mutex);
-    volatile int r = 0;
-    fz_try(ctx) { r = pdf_can_redo(ctx, m_pdf); }
-    fz_catch(ctx) { r = 0; }
-    return r;
-}
-
-void Document::undo()
+void Document::step(void (*fn)(fz_context*, pdf_document*), const char* name)
 {
     if (!m_pdf) return;
     fz_context* ctx = MuContext::get();
     {
         std::lock_guard lk(m_mutex);
-        m_usedUndo = true;
-        fz_try(ctx) { pdf_undo(ctx, m_pdf); }
-        fz_catch(ctx) { qWarning("Undo failed: %s", fz_caught_message(ctx)); }
-        dropCachesLocked(ctx);   // we don't know which page changed
-    }
-    for (auto& v : m_versions) ++v;
-    setModified(true);
-    emit pageChanged(-1);
-    emit undoStateChanged();
-}
-
-void Document::redo()
-{
-    if (!m_pdf) return;
-    fz_context* ctx = MuContext::get();
-    {
-        std::lock_guard lk(m_mutex);
-        m_usedUndo = true;
-        fz_try(ctx) { pdf_redo(ctx, m_pdf); }
-        fz_catch(ctx) { qWarning("Redo failed: %s", fz_caught_message(ctx)); }
-        dropCachesLocked(ctx);
+        m_needsFullSave = true;
+        fz_try(ctx) { fn(ctx, m_pdf); }
+        fz_catch(ctx) { qWarning("%s failed: %s", name, fz_caught_message(ctx)); }
+        dropCachesLocked();   // we don't know which page changed
     }
     for (auto& v : m_versions) ++v;
     setModified(true);
@@ -753,7 +781,6 @@ bool Document::edit(int pageNo, const char* opName, const std::function<void(fz_
 {
     if (!m_pdf) return false;
     fz_context* ctx = MuContext::get();
-    char err[512] = {0};
     volatile bool ok = true;
     {
         std::lock_guard lk(m_mutex);
@@ -772,37 +799,23 @@ bool Document::edit(int pageNo, const char* opName, const std::function<void(fz_
         fz_catch(ctx)
         {
             if (began) pdf_abandon_operation(ctx, m_pdf);
-            std::snprintf(err, sizeof err, "%s", fz_caught_message(ctx));
+            m_lastError = QString::fromUtf8(fz_caught_message(ctx));
             ok = false;
         }
         // The page's display list, text and links are stale now.
-        if (auto it = m_lists.find(pageNo); it != m_lists.end()) {
-            fz_drop_display_list(ctx, it.value());
-            m_lists.erase(it);
-            m_listOrder.removeOne(pageNo);
-        }
-        if (auto it = m_texts.find(pageNo); it != m_texts.end()) {
-            fz_drop_stext_page(ctx, it.value());
-            m_texts.erase(it);
-            m_textOrder.removeOne(pageNo);
-        }
+        m_lists.remove(pageNo);
+        m_texts.remove(pageNo);
         m_links.remove(pageNo);
     }
     if (!ok) {
-        m_lastError = QString::fromUtf8(err);
-        qWarning("%s failed: %s", opName, err);
+        qWarning("%s failed: %s", opName, qUtf8Printable(m_lastError));
         return false;
     }
-    afterEdit(pageNo);
-    return true;
-}
-
-void Document::afterEdit(int page)
-{
-    if (page >= 0 && page < m_versions.size()) ++m_versions[page];
+    if (pageNo >= 0 && pageNo < m_versions.size()) ++m_versions[pageNo];
     setModified(true);
-    emit pageChanged(page);
+    emit pageChanged(pageNo);
     emit undoStateChanged();
+    return true;
 }
 
 void Document::setModified(bool m)
@@ -812,9 +825,8 @@ void Document::setModified(bool m)
     emit modifiedChanged(m);
 }
 
-bool Document::addMarkup(int page, MarkupKind kind, const QVector<QuadF>& quads, const QColor& color)
+bool Document::addMarkup(int page, MarkupKind kind, const QVector<QuadF>& quads, const QColor& color, bool replaceLast)
 {
-    if (quads.isEmpty()) return false;
     std::vector<fz_quad> q;
     for (const QuadF& x : quads) q.push_back(toFz(x));
     float rgb[3];
@@ -825,6 +837,11 @@ bool Document::addMarkup(int page, MarkupKind kind, const QVector<QuadF>& quads,
     const char* name = kind == MarkupKind::Highlight ? "Highlight"
                      : kind == MarkupKind::Underline ? "Underline" : "Strike-out";
     return edit(page, name, [&](fz_context* ctx, pdf_page* pp) {
+        if (replaceLast) {
+            pdf_annot* last = pdf_first_annot(ctx, pp);
+            while (last && pdf_next_annot(ctx, last)) last = pdf_next_annot(ctx, last);
+            if (last) pdf_delete_annot(ctx, pp, last);
+        }
         pdf_annot* an = pdf_create_annot(ctx, pp, type);
         pdf_set_annot_quad_points(ctx, an, int(q.size()), q.data());
         pdf_set_annot_color(ctx, an, 3, rgb);
@@ -870,11 +887,9 @@ bool Document::addInk(int page, const QVector<QVector<QPointF>>& strokes, float 
     std::vector<int> counts;
     std::vector<fz_point> pts;
     for (const auto& s : strokes) {
-        if (s.isEmpty()) continue;
         counts.push_back(int(s.size()));
         for (const QPointF& p : s) pts.push_back(toFz(p));
     }
-    if (counts.empty()) return false;
     float rgb[3];
     colorToFloats(color, rgb);
     return edit(page, "Ink", [&](fz_context* ctx, pdf_page* pp) {
@@ -890,10 +905,9 @@ bool Document::addInk(int page, const QVector<QVector<QPointF>>& strokes, float 
 QVector<AnnotInfo> Document::annotations(int page, bool withText)
 {
     QVector<AnnotInfo> out;
-    if (!m_pdf) return out;
     fz_context* ctx = MuContext::get();
     std::lock_guard lk(m_mutex);
-    if (!m_pdf) return out;   // a reload failed while we waited
+    if (!m_pdf) return out;   // the file was replaced by another format while we waited
     fz_page* volatile fp = nullptr;
     fz_stext_page* volatile st = nullptr;
     fz_try(ctx)
@@ -901,9 +915,9 @@ QVector<AnnotInfo> Document::annotations(int page, bool withText)
         fp = fz_load_page(ctx, m_doc, page);
         pdf_page* pp = pdf_page_from_fz_page(ctx, fp);
         int i = 0;
+        // MuPDF leaves links, popups and form fields out of this list.
         for (pdf_annot* a = pdf_first_annot(ctx, pp); a; a = pdf_next_annot(ctx, a), ++i) {
             const int type = pdf_annot_type(ctx, a);
-            if (!isUserAnnot(type)) continue;
             out.append(AnnotInfo{});
             out.last().index = i;
             out.last().type = type;
@@ -941,7 +955,7 @@ int Document::annotationAt(int page, QPointF pt, float tolerance)
         pdf_page* pp = pdf_page_from_fz_page(ctx, fp);
         int i = 0;
         for (pdf_annot* a = pdf_first_annot(ctx, pp); a; a = pdf_next_annot(ctx, a), ++i)
-            if (isUserAnnot(pdf_annot_type(ctx, a)) && annotHit(ctx, a, p, tolerance))
+            if (annotHit(ctx, a, p, tolerance))
                 hit = i;   // keep going: the last one is drawn on top
     }
     fz_always(ctx) { fz_drop_page(ctx, fp); }
@@ -1009,10 +1023,15 @@ bool Document::setAnnotColor(int page, int index, const QColor& color)
     return edit(page, "Change color", [&](fz_context* ctx, pdf_page* pp) {
         pdf_annot* a = nthAnnot(ctx, pp, index);
         if (!a) return;
-        if (pdf_annot_type(ctx, a) == PDF_ANNOT_FREE_TEXT)   // /C is the box; the text color is in /DA
-            pdf_set_annot_default_appearance(ctx, a, "Helv", annotFontSize(ctx, a), 3, rgb);
-        else
+        if (pdf_annot_type(ctx, a) == PDF_ANNOT_FREE_TEXT) {   // /C is the box; the text color is in /DA
+            const char* font = nullptr;
+            float size = 0, old[4];
+            int n = 0;
+            pdf_annot_default_appearance(ctx, a, &font, &size, &n, old);
+            pdf_set_annot_default_appearance(ctx, a, font, size, 3, rgb);
+        } else {
             pdf_set_annot_color(ctx, a, 3, rgb);
+        }
         pdf_update_annot(ctx, a);
     });
 }
@@ -1036,14 +1055,13 @@ bool Document::setAnnotFontSize(int page, int index, float size)
         float old = 0, color[4] = {0, 0, 0, 0};
         int n = 0;
         pdf_annot_default_appearance(ctx, a, &font, &old, &n, color);
-        pdf_set_annot_default_appearance(ctx, a, "Helv", size, n, color);
+        pdf_set_annot_default_appearance(ctx, a, font, size, n, color);
         pdf_update_annot(ctx, a);
     });
 }
 
 bool Document::hasSignatures()
 {
-    if (!m_pdf) return false;
     fz_context* ctx = MuContext::get();
     std::lock_guard lk(m_mutex);
     if (!m_pdf) return false;
@@ -1059,11 +1077,51 @@ bool Document::saveBreaksSignatures()
     if (!hasSignatures()) return false;
     fz_context* ctx = MuContext::get();
     std::lock_guard lk(m_mutex);
-    if (m_usedUndo) return true;
+    if (m_needsFullSave) return true;
     volatile int incremental = 0;
     fz_try(ctx) { incremental = pdf_can_be_saved_incrementally(ctx, m_pdf); }
     fz_catch(ctx) { incremental = 0; }
     return !incremental;
+}
+
+bool Document::changedOnDisk()
+{
+    std::lock_guard lk(m_mutex);
+    struct stat now;
+    if (stat(QFile::encodeName(m_path).constData(), &now) != 0) return false;   // gone: nothing to lose
+    if (now.st_dev == m_fileId.st_dev && now.st_ino == m_fileId.st_ino && now.st_size == m_fileId.st_size &&
+        now.st_mtim.tv_sec == m_fileId.st_mtim.tv_sec && now.st_mtim.tv_nsec == m_fileId.st_mtim.tv_nsec)
+        return false;
+    if (now.st_size != qint64(m_file->len)) return true;
+    // The same bytes with a new time or inode are no change. Sync tools and
+    // network mounts do that.
+    QFile f(m_path);
+    return !f.open(QIODevice::ReadOnly) ||
+           f.readAll() != QByteArrayView(reinterpret_cast<const char*>(m_file->data), qsizetype(m_file->len));
+}
+
+// Writes the document over `path` and reopens it from there.
+void Document::writeLocked(fz_context* ctx, const QString& path, bool incremental)
+{
+    ReplacementFile out(path);
+    const QByteArray temp = QFile::encodeName(out.path());
+    pdf_write_options o = pdf_default_write_options;
+    if (incremental) {
+        // MuPDF writes the bytes it was opened from, then appends the changes.
+        // Fast, and keeps signatures valid.
+        o.do_incremental = 1;
+    } else {
+        o.do_garbage = 1;
+        o.do_compress = 1;
+    }
+    // Saving changes MuPDF's own state, so a second incremental save from the
+    // same open document writes a broken file. Hence the reopening below, and
+    // a full rewrite next time if this save fails.
+    m_needsFullSave = true;
+    MU_TRY(ctx, pdf_save_document(ctx, m_pdf, temp.constData(), &o));
+    // Before reopening: if this fails, the open document still holds the edits.
+    out.commit();
+    openLocked(ctx, path);
 }
 
 void Document::save()
@@ -1072,87 +1130,30 @@ void Document::save()
     fz_context* ctx = MuContext::get();
     {
         std::lock_guard lk(m_mutex);
-        const QString target = writeTarget(m_path);
-        requireWritable(target);
-        const QByteArray target8 = QFile::encodeName(target);
-        const QString tmp = target + QStringLiteral(".waddle-tmp");
-        const QByteArray tmp8 = QFile::encodeName(tmp);
         volatile int incremental = 0;
         MU_TRY(ctx, incremental = pdf_can_be_saved_incrementally(ctx, m_pdf));
         // MuPDF 1.26 can drop redone changes from an incremental save, so
-        // after any undo/redo we rewrite the whole file instead.
-        if (m_usedUndo) incremental = 0;
-        pdf_write_options o = pdf_default_write_options;
-        // Never write over the file MuPDF is reading from. Write a temp file
-        // next to it, atomically rename it over the original, then reopen.
-        // (MuPDF's in-memory state doesn't follow its own appends, so a second
-        // incremental save into the same open file would corrupt it.)
-        QFile::remove(tmp);
-        if (incremental) {
-            // Incremental: append the changes to a copy. Fast, keeps signatures valid.
-            if (!QFile::copy(target, tmp)) throw MuError("Cannot write next to the original file");
-            o.do_incremental = 1;
-        } else {
-            o.do_garbage = 1;
-            o.do_compress = 1;
-        }
-        fz_try(ctx) { pdf_save_document(ctx, m_pdf, tmp8.constData(), &o); }
-        fz_catch(ctx)
-        {
-            QFile::remove(tmp);
-            throw MuError(fz_caught_message(ctx));
-        }
-        copyPermissions(target, tmp);
-        // Rename before closing: the open document keeps reading the old file
-        // through its handle, and it still holds the edits if the rename fails.
-        if (std::rename(tmp8.constData(), target8.constData()) != 0) {
-            QFile::remove(tmp);
-            m_usedUndo = true;   // MuPDF has seen this save, so the next one must be a full rewrite
-            throw MuError("Cannot replace the original file");
-        }
-        closeLocked(ctx);
-        openLocked(ctx);
+        // after any undo/redo the whole file is rewritten instead.
+        writeLocked(ctx, m_path, incremental && !m_needsFullSave);
     }
-    // The page versions stay: the pages look the same as before the save, so
-    // the images already rendered are still right.
-    setModified(false);
-    emit pageChanged(-1);
-    emit undoStateChanged();
+    afterSave();
 }
 
 void Document::saveAs(const QString& newPath)
 {
     const QString abs = QFileInfo(newPath).absoluteFilePath();
-    const QString target = writeTarget(abs);
-    if (target == writeTarget(m_path)) return save();
+    if (ReplacementFile::resolve(abs) == ReplacementFile::resolve(m_path)) return save();
     if (!m_pdf) throw MuError("Only PDF documents can be saved");
-    requireWritable(target);
     fz_context* ctx = MuContext::get();
     {
         std::lock_guard lk(m_mutex);
-        const QByteArray target8 = QFile::encodeName(target);
-        const QString tmp = target + QStringLiteral(".waddle-tmp");
-        const QByteArray tmp8 = QFile::encodeName(tmp);
-        pdf_write_options o = pdf_default_write_options;
-        o.do_garbage = 1;
-        o.do_compress = 1;
-        QFile::remove(tmp);
-        // A temp file here too: a failed save must not damage a file being replaced.
-        fz_try(ctx) { pdf_save_document(ctx, m_pdf, tmp8.constData(), &o); }
-        fz_catch(ctx)
-        {
-            QFile::remove(tmp);
-            throw MuError(fz_caught_message(ctx));
-        }
-        copyPermissions(target, tmp);
-        if (std::rename(tmp8.constData(), target8.constData()) != 0) {
-            QFile::remove(tmp);
-            throw MuError("Cannot write the new file");
-        }
-        closeLocked(ctx);
-        m_path = abs;
-        openLocked(ctx);
+        writeLocked(ctx, abs, false);
     }
+    afterSave();
+}
+
+void Document::afterSave()
+{
     // The page versions stay: the pages look the same as before the save, so
     // the images already rendered are still right.
     setModified(false);
@@ -1165,8 +1166,7 @@ void Document::reload()
     fz_context* ctx = MuContext::get();
     {
         std::lock_guard lk(m_mutex);
-        closeLocked(ctx);
-        openLocked(ctx);
+        openLocked(ctx, m_path);   // if this throws, nothing has changed
     }
     measurePages();
     setModified(false);

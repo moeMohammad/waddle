@@ -75,7 +75,7 @@ public class PageLayoutTests
         PageBounds[] pages = [s_letter, new(0, 0, 306, 396)];
         var first = PageLayout.FitZoom(pages, ZoomMode.FitPage, 0, false, 800, 800, 0);
         var second = PageLayout.FitZoom(pages, ZoomMode.FitPage, 0, false, 800, 800, 1);
-        Assert.NotEqual(first, second);
+        Assert.Equal(2 * first, second, 6);   // half the size in both directions
     }
 
     [Fact]
@@ -120,6 +120,8 @@ public class PageLayoutTests
     {
         var layout = PageLayout.Compute([s_letter, s_landscape, s_letter, s_landscape], 1, 0, twoPage: true);
         Assert.Equal((2, 3), layout.VisibleRange(layout[2].Y + 1, layout[2].Y + 2));
+        // Below the short landscape page, but still beside the letter page.
+        Assert.Equal((0, 1), layout.VisibleRange(900, 1000));
     }
 
     [Fact]
@@ -134,6 +136,20 @@ public class PageLayoutTests
         var scroll = before.KeepPosition(before, tiny, (0, 0), full);
 
         Assert.Equal(0, scroll.Y);
+    }
+
+    [Theory]
+    [InlineData(20, 5)]   // pages were added
+    [InlineData(3, 2)]    // the page is gone
+    public void ChangingTheNumberOfPagesKeepsTheSpot(int count, int page)
+    {
+        var viewport = new Size(1000, 800);
+        var before = PageLayout.Compute(Letters(10), 1, 0, twoPage: false);
+        var after = PageLayout.Compute(Letters(count), 1, 0, twoPage: false);
+
+        var scroll = after.KeepPosition(before, viewport, (0, before[5].Y + 100), viewport);
+
+        Assert.Equal(after[page].Y + 100, scroll.Y, 6);
     }
 
     [Fact]
@@ -151,6 +167,8 @@ public class PageLayoutTests
         var page = before.FirstPageAt(cursor.Y + scroll.Y);
         var fraction = (cursor.Y + scroll.Y - before[page].Y) / before[page].Height;
         Assert.Equal(fraction, (cursor.Y + kept.Y - after[page].Y) / after[page].Height, 6);
+        // The centred 816 DIP page starts at 92, so the cursor is 308 into it. Zoomed that is 462, plus the margin of 12.
+        Assert.Equal(462 + 12 - 400, kept.X, 6);
     }
 
     [Fact]

@@ -1,6 +1,4 @@
 using System.Diagnostics;
-using Microsoft.Graphics.Canvas.UI.Xaml;
-using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -15,7 +13,8 @@ namespace Waddle;
 /// <summary>
 /// One document's pages. This draws a viewport-sized canvas and does its own scrolling, like
 /// DocumentView in the Linux app, because a canvas as big as the whole document wouldn't fit in a
-/// GPU surface at high zoom. Everything here runs on the UI thread except the render jobs.
+/// GPU surface at high zoom. Everything here runs on the UI thread except the render and
+/// link-loading jobs.
 /// This file is layout and scrolling; drawing, input and annotations are in the other partial files.
 /// </summary>
 public sealed partial class DocumentView : UserControl, IDisposable
@@ -56,7 +55,7 @@ public sealed partial class DocumentView : UserControl, IDisposable
         _versions = new long[pages.Length];
         Array.Fill(_versions, _nextVersion = 1);
         IsPdf = isPdf;
-        _dispatcher = DispatcherQueue;   // kept because workers can't read the property
+        _dispatcher = DispatcherQueue;
         InitializeComponent();
         ActualThemeChanged += (_, _) => UpdateBackground();
         UpdateBackground();
@@ -67,6 +66,9 @@ public sealed partial class DocumentView : UserControl, IDisposable
 
     /// <summary>The page, zoom or view options changed, so the window should update its controls.</summary>
     public event Action? StateChanged;
+
+    /// <summary>There are new page sizes, and perhaps another number of pages.</summary>
+    public event Action? PagesChanged;
 
     /// <summary>A page's annotations changed. -1 means every page.</summary>
     public event Action<int>? AnnotationsChanged;
@@ -81,10 +83,9 @@ public sealed partial class DocumentView : UserControl, IDisposable
     public PdfDocument Document => _document;
     public DocumentSearch Search { get; }
     public bool IsPdf { get; }
-    public int PageCount => _pages.Length;
+    internal PageBounds[] Pages => _pages;   // internal, or the XAML compiler tries to generate setters for it
     public int CurrentPage { get; private set; }
     public double Zoom => _zoom;
-    public ZoomMode ZoomMode => _zoomMode;
     public bool TwoPage => _twoPage;
     public bool DarkPages => _dark;
     public bool CanGoBack => _history.CanGoBack;
@@ -131,7 +132,7 @@ public sealed partial class DocumentView : UserControl, IDisposable
 
     public void StoreState(FileState state)
     {
-        state.Page = CurrentPage;
+        state.Page = _pendingPage >= 0 ? _pendingPage : CurrentPage;   // a tab may close before it was ever laid out
         state.ZoomMode = _zoomMode;
         state.Zoom = _zoom;
         state.Rotation = _rotation;
@@ -152,24 +153,23 @@ public sealed partial class DocumentView : UserControl, IDisposable
             _pendingPage = page;
             return;
         }
-        ScrollTo(_scrollX, _layout[Math.Clamp(page, 0, _pages.Length - 1)].Y - PageLayout.Gap / 2);
+        page = Math.Clamp(page, 0, _pages.Length - 1);
+        ScrollTo(_scrollX, _layout[page].Y - PageLayout.Gap / 2, page);
     }
 
     /// <summary>Puts a spot of a page at the top of the view. A NaN coordinate means "wherever".</summary>
     public void GoToLocation(int page, float x, float y)
     {
-        if (_layout == null || page < 0 || page >= _pages.Length) return;
-        var rect = _layout[page];
-        var scrollX = _scrollX;
-        var scrollY = rect.Y - PageLayout.Gap / 2;
-        if (!float.IsNaN(y)) {
-            var bounds = _pages[page];
-            var transform = new PageTransform(bounds, _rotation, rect.X, rect.Y, rect.Width, rect.Height);
-            var at = transform.ToView(new PagePoint(float.IsNaN(x) ? bounds.X0 : x, y));
-            scrollY = at.Y - PageLayout.Gap;
-            if (!float.IsNaN(x)) scrollX = at.X - PageLayout.Gap;
+        if (page < 0 || page >= _pages.Length) return;
+        if (_layout == null || float.IsNaN(y)) {
+            GoToPage(page);
+            return;
         }
-        ScrollTo(scrollX, scrollY);
+        var rect = _layout[page];
+        var bounds = _pages[page];
+        var transform = new PageTransform(bounds, _rotation, rect.X, rect.Y, rect.Width, rect.Height);
+        var at = transform.ToView(new PagePoint(float.IsNaN(x) ? bounds.X0 : x, y));
+        ScrollTo(float.IsNaN(x) ? _scrollX : at.X - PageLayout.Gap, at.Y - PageLayout.Gap);
     }
 
     public void GoToFirstPage() => JumpToPage(0);
@@ -222,16 +222,27 @@ public sealed partial class DocumentView : UserControl, IDisposable
     {
         if (_disposed) return;
         if (pages.Length != _pages.Length) {
-            var versions = new long[pages.Length];
-            Array.Copy(_versions, versions, Math.Min(_versions.Length, versions.Length));
-            _versions = versions;
-            _links.Clear();
+            _versions = new long[pages.Length];
+            if (ViewportWidth <= 0 || ViewportHeight <= 0) _layout = null;   // Relayout can't replace it yet
         }
         _pages = pages;
         CurrentPage = Math.Clamp(CurrentPage, 0, pages.Length - 1);
         AllPagesChanged();
-        if (_layout != null && _layout.PageCount != pages.Length) _layout = null;
         ViewOptionsChanged();
+        PagesChanged?.Invoke();
+    }
+
+    /// <summary>The file was read again. The view stays where it is, but nothing selected may point into the old pages.</summary>
+    public void DocumentReloaded(PageBounds[] pages)
+    {
+        ClearSelections();
+        UpdatePageSizes(pages);
+    }
+
+    public void ClearSelections()
+    {
+        ClearSelection();
+        ClearAnnotationSelection();
     }
 
     /// <summary>Everything on the pages may have changed, as after undo, saving or a reload.</summary>
@@ -263,13 +274,11 @@ public sealed partial class DocumentView : UserControl, IDisposable
         _document.Dispose();
     }
 
-    private void ViewOptionsChanged()
+    private void ViewOptionsChanged(Point? anchor = null)
     {
         _generation.Advance();
         _failed.Clear();
-        Relayout();
-        PositionTextEditor();
-        PageCanvas.Invalidate();
+        Relayout(anchor);
     }
 
     private void SetZoomMode(ZoomMode mode)
@@ -282,10 +291,7 @@ public sealed partial class DocumentView : UserControl, IDisposable
     {
         _zoomMode = ZoomMode.Custom;
         _zoom = Math.Clamp(zoom, PageLayout.MinZoom, PageLayout.MaxZoom);
-        _generation.Advance();
-        Relayout(anchor);
-        PositionTextEditor();
-        PageCanvas.Invalidate();
+        ViewOptionsChanged(anchor);
     }
 
     private double ViewportWidth => PageCanvas.ActualWidth;
@@ -310,17 +316,21 @@ public sealed partial class DocumentView : UserControl, IDisposable
             : _layout.KeepPosition(before, _layoutViewport, (_scrollX, _scrollY), Viewport,
                                    anchor is { } point ? (point.X, point.Y) : null);
         _layoutViewport = Viewport;
-        ScrollTo(scroll.X, scroll.Y);
+        // After GoToPage a short page is current without being in the middle. It stays current while it's in view.
+        var (first, last) = _layout.VisibleRange(scroll.Y - OffsetY, scroll.Y - OffsetY + ViewportHeight);
+        var keepPage = anchor == null && CurrentPage >= first && CurrentPage <= last;
+        ScrollTo(scroll.X, scroll.Y, keepPage ? CurrentPage : null);
         UpdateBars();
         if (before == null) ShowPendingPage();
         NotifyState();
     }
 
     /// <summary>Jumps straight there. Use <see cref="GlideBy"/> for wheel and key scrolling.</summary>
-    private void ScrollTo(double x, double y)
+    /// <param name="page">Becomes the current page. The default is the one in the middle of the view.</param>
+    private void ScrollTo(double x, double y, int? page = null)
     {
         StopGliding();
-        SetScroll(x, y);
+        SetScroll(x, y, page);
     }
 
     /// <summary>Moves the view smoothly. Further calls while it moves just extend the trip.</summary>
@@ -356,7 +366,7 @@ public sealed partial class DocumentView : UserControl, IDisposable
         CompositionTarget.Rendering -= OnGlideFrame;
     }
 
-    private void SetScroll(double x, double y)
+    private void SetScroll(double x, double y, int? currentPage = null)
     {
         if (_layout == null) return;
         (_scrollX, _scrollY) = _layout.ClampScroll((x, y), Viewport);
@@ -368,7 +378,7 @@ public sealed partial class DocumentView : UserControl, IDisposable
         _updatingBars = false;
         PositionTextEditor();
 
-        var page = _layout.PageAtCentre(_scrollY - OffsetY, ViewportHeight);
+        var page = currentPage ?? _layout.PageAtCentre(_scrollY - OffsetY, ViewportHeight);
         if (page != CurrentPage) {
             CurrentPage = page;
             NotifyState();
@@ -378,9 +388,8 @@ public sealed partial class DocumentView : UserControl, IDisposable
 
     private void UpdateBars()
     {
-        if (_layout == null) return;
         _updatingBars = true;
-        Configure(VerticalBar, _layout.ContentHeight, ViewportHeight, _scrollY);
+        Configure(VerticalBar, _layout!.ContentHeight, ViewportHeight, _scrollY);
         Configure(HorizontalBar, _layout.ContentWidth, ViewportWidth, _scrollX);
         _updatingBars = false;
     }
@@ -428,14 +437,11 @@ public sealed partial class DocumentView : UserControl, IDisposable
         // Only scroll when the match isn't already comfortably on screen.
         if (y < LineStep || y > ViewportHeight - LineStep || x < 0 || x > ViewportWidth)
             ScrollTo(_scrollX + Math.Min(0, x - LineStep) + Math.Max(0, x + LineStep - ViewportWidth), _scrollY + y - ViewportHeight / 3);
-        PageCanvas.Invalidate();
     }
 
-    private static Color ToColor(string hex, byte alpha = 255)
+    internal static Color ToColor(string hex)
     {
         var color = RgbColor.Parse(hex);
-        return Color.FromArgb(alpha, (byte)(color.R * 255), (byte)(color.G * 255), (byte)(color.B * 255));
+        return Color.FromArgb(255, (byte)(color.R * 255), (byte)(color.G * 255), (byte)(color.B * 255));
     }
-
-    private static readonly Color s_pageWhite = Colors.White;
 }

@@ -6,8 +6,8 @@ final class PresentationController {
     private let view = PresentationPDFView()
     private var window: PresentationWindow?
     private var activity: NSObjectProtocol?
-    private var stopped = false
-    var onExit: ((PDFPage?) -> Void)?
+    /// Called with the number of the page the presentation ended on.
+    var onExit: ((Int?) -> Void)?
 
     /// The screen with this localized name, or nil for "same screen as the window"
     /// (also when that screen is no longer connected).
@@ -25,10 +25,6 @@ final class PresentationController {
         w.collectionBehavior = [.fullScreenAuxiliary, .canJoinAllSpaces]
         w.backgroundColor = .black
         w.isReleasedWhenClosed = false
-        w.hasShadow = false
-        w.setFrame(screen.frame, display: false)
-        view.frame = NSRect(origin: .zero, size: screen.frame.size)
-        view.autoresizingMask = [.width, .height]
         w.contentView = view
 
         view.document = document
@@ -37,7 +33,6 @@ final class PresentationController {
         view.pageShadowsEnabled = false
         view.autoScales = true                    // fit the whole page on screen
         view.backgroundColor = .black
-        view.hideScrollers()
         view.go(to: page)
         view.onExit = { [weak self] in self?.stop() }
 
@@ -51,18 +46,12 @@ final class PresentationController {
     }
 
     func stop() {
-        guard !stopped else { return }
-        stopped = true
-        let page = view.currentPage
+        let page = view.currentPage.flatMap { view.document?.index(for: $0) }
         view.onExit = nil
-        window?.orderOut(nil)
         window?.close()
         view.document = nil
-        window = nil
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
-        activity = nil
         onExit?(page)                             // the tab jumps to the page you ended on
-        onExit = nil
     }
 }
 

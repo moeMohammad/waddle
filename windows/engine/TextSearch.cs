@@ -13,43 +13,37 @@ public static class TextSearch
         var matches = new List<Quad[]>();
         if (needle.Length == 0) return matches;
 
-        // One entry per UTF-16 unit of the text. A line break reads as a space, with no character behind it.
+        // One entry per UTF-16 unit of the text. A line break reads as a space, and has a null entry.
         var text = new StringBuilder();
         var units = new List<PageChar?>();
-        var lines = new List<int>();
         for (var i = 0; i < chars.Length; ++i) {
-            var unit = char.ConvertFromUtf32(ValidCodePoint(chars[i].CodePoint));
+            // MuPDF reports characters it couldn't map as negative or surrogate values.
+            var unit = (Rune.TryCreate(chars[i].CodePoint, out var rune) ? rune : Rune.ReplacementChar).ToString();
             text.Append(unit);
-            foreach (var _ in unit) {
-                units.Add(chars[i]);
-                lines.Add(chars[i].Line);
-            }
+            foreach (var _ in unit) units.Add(chars[i]);
             if (i + 1 == chars.Length || chars[i + 1].Line != chars[i].Line) {
                 text.Append(' ');
                 units.Add(null);
-                lines.Add(chars[i].Line);
             }
         }
 
         var haystack = text.ToString();
         var comparison = options.MatchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
         bool InWord(int i) => i >= 0 && i < haystack.Length && char.IsLetterOrDigit(haystack[i]);
+        bool SplitsWord(int i) => InWord(i - 1) && InWord(i);
 
         for (var position = haystack.IndexOf(needle, comparison); position >= 0;
-             position = position + 1 < haystack.Length ? haystack.IndexOf(needle, position + 1, comparison) : -1) {
+             position = haystack.IndexOf(needle, position + 1, comparison)) {
             var end = position + needle.Length;
-            if (options.WholeWord && (InWord(position - 1) || InWord(end))) continue;
-            var quads = QuadsFor(units, lines, position, end);
+            if (options.WholeWord && (SplitsWord(position) || SplitsWord(end))) continue;
+            var quads = QuadsFor(units, position, end);
             if (quads.Length > 0) matches.Add(quads);
         }
         return matches;
     }
 
-    // MuPDF reports characters it couldn't map as negative or surrogate values.
-    private static int ValidCodePoint(int codePoint) =>
-        codePoint is < 0 or > 0x10FFFF or (>= 0xD800 and <= 0xDFFF) ? 0xFFFD : codePoint;
-
-    private static Quad[] QuadsFor(List<PageChar?> units, List<int> lines, int start, int end)
+    // One quad for each line the match touches.
+    private static Quad[] QuadsFor(List<PageChar?> units, int start, int end)
     {
         var quads = new List<Quad>();
         PageChar? first = null, last = null;
@@ -62,10 +56,12 @@ public static class TextSearch
         }
 
         for (var i = start; i < end; ++i) {
-            if (first != null && lines[i] != lines[i - 1]) Flush();
-            if (units[i] is not { } unit) continue;
-            first ??= unit;
-            last = unit;
+            if (units[i] is { } unit) {
+                first ??= unit;
+                last = unit;
+            } else {
+                Flush();
+            }
         }
         Flush();
         return [.. quads];
