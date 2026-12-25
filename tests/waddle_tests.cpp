@@ -182,6 +182,7 @@ private slots:
     void signatureDetection();
     void searchOptions();
     void annotationDetailsAndEdits();
+    void eraserSkipsLinksPopupsAndForms();
     void annotationPaneUpdatesEditedPages();
     void annotationMarkdown();
     void bookmarkToggling();
@@ -1321,6 +1322,59 @@ void WaddleTests::annotationDetailsAndEdits()
     QCOMPARE(saved[1].lineWidth, 6.0f);
     QCOMPARE(saved[2].color, QColor(255, 0, 0));
     QCOMPARE(saved[2].fontSize, 18.0f);
+}
+
+void WaddleTests::eraserSkipsLinksPopupsAndForms()
+{
+    // One row of 20 pt squares, 30 pt apart. The last two widgets spell their subtype in odd but legal ways.
+    const QStringList subtypes{QStringLiteral("/Link"), QStringLiteral("/Text"), QStringLiteral("/Popup"),
+                               QStringLiteral("/Widget"), QStringLiteral("/Square"), QStringLiteral("/W#69dget"),
+                               QStringLiteral("4 0 R")};
+    QStringList objects{QStringLiteral("<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [] >> >>"),
+                        QStringLiteral("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+                        QStringLiteral("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 240 200] "
+                                       "/Annots [5 0 R 6 0 R 7 0 R 8 0 R 9 0 R 10 0 R 11 0 R] >>"),
+                        QStringLiteral("/Widget")};
+    for (int i = 0; i < subtypes.size(); ++i)
+        objects << QStringLiteral("<< /Type /Annot /Subtype %1 /Rect [%2 170 %3 190] /FT /Tx /T (field%4) "
+                                  "/A << /S /URI /URI (https://example.org) >> >>")
+                       .arg(subtypes[i]).arg(10 + 30 * i).arg(30 + 30 * i).arg(i);
+    const QString path = writeRawPdf(QStringLiteral("form.pdf"), objects);
+    const auto savedSubtypes = [&] {
+        fz_context* ctx = MuContext::get();
+        pdf_document* pdf = pdf_open_document(ctx, QFile::encodeName(path).constData());
+        pdf_obj* list = pdf_dict_get(ctx, pdf_lookup_page_obj(ctx, pdf, 0), PDF_NAME(Annots));
+        QStringList out;
+        for (int i = 0; i < pdf_array_len(ctx, list); ++i)
+            out << QString::fromUtf8(pdf_to_name(ctx, pdf_dict_get(ctx, pdf_array_get(ctx, list, i), PDF_NAME(Subtype))));
+        pdf_drop_document(ctx, pdf);
+        return out;
+    };
+    QCOMPARE(savedSubtypes().size(), 7);
+
+    QScopedPointer<DocumentTab> tab(DocumentTab::open(path, nullptr));
+    QVERIFY(tab);
+    Document* doc = tab->document();
+    const auto listed = [&] {
+        QVector<int> types;
+        for (const AnnotInfo& a : doc->annotations(0, true)) types << a.type;
+        return types;
+    };
+    QCOMPARE(listed(), QVector<int>({PDF_ANNOT_TEXT, PDF_ANNOT_SQUARE}));
+    QVERIFY(doc->addNote(0, QPointF(100, 100), QStringLiteral("note"), Qt::yellow));
+    doc->undo();
+    QCOMPARE(listed(), QVector<int>({PDF_ANNOT_TEXT, PDF_ANNOT_SQUARE}));
+
+    const auto sweep = [&] {
+        for (int x = 0; x < 240; x += 5) tab->view()->annotations()->eraseAt(0, QPointF(x, 20), 4);
+    };
+    sweep();
+    QCOMPARE(listed(), QVector<int>());
+    sweep();   // nothing left that it may erase
+    doc->save();
+    QCOMPARE(savedSubtypes(), QStringList({QStringLiteral("Link"), QStringLiteral("Popup"), QStringLiteral("Widget"),
+                                           QStringLiteral("Widget"), QStringLiteral("Widget")}));
+    QCOMPARE(doc->links(0).size(), 1);
 }
 
 void WaddleTests::annotationPaneUpdatesEditedPages()

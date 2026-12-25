@@ -128,11 +128,6 @@ pdf_annot* nthAnnot(fz_context* ctx, pdf_page* pp, int idx)
     return nullptr;
 }
 
-bool isUserAnnot(int type)
-{
-    return type != PDF_ANNOT_POPUP && type != PDF_ANNOT_LINK && type != PDF_ANNOT_WIDGET;
-}
-
 bool isMovable(int type)
 {
     switch (type) {
@@ -844,9 +839,9 @@ QVector<AnnotInfo> Document::annotations(int page, bool withText)
         fp = fz_load_page(ctx, m_doc, page);
         pdf_page* pp = pdf_page_from_fz_page(ctx, fp);
         int i = 0;
+        // MuPDF leaves links, popups and form fields out of this list.
         for (pdf_annot* a = pdf_first_annot(ctx, pp); a; a = pdf_next_annot(ctx, a), ++i) {
             const int type = pdf_annot_type(ctx, a);
-            if (!isUserAnnot(type)) continue;
             out.append(AnnotInfo{});
             out.last().index = i;
             out.last().type = type;
@@ -884,7 +879,7 @@ int Document::annotationAt(int page, QPointF pt, float tolerance)
         pdf_page* pp = pdf_page_from_fz_page(ctx, fp);
         int i = 0;
         for (pdf_annot* a = pdf_first_annot(ctx, pp); a; a = pdf_next_annot(ctx, a), ++i)
-            if (isUserAnnot(pdf_annot_type(ctx, a)) && annotHit(ctx, a, p, tolerance))
+            if (annotHit(ctx, a, p, tolerance))
                 hit = i;   // keep going: the last one is drawn on top
     }
     fz_always(ctx) { fz_drop_page(ctx, fp); }
