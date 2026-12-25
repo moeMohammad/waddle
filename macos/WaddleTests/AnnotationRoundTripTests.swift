@@ -303,13 +303,10 @@ final class AnnotationRoundTripTests: XCTestCase {
         for a in saved.prefix(3) { assertQuadPointsCoverBounds(a) }
     }
 
-    /// Annotations made by MuPDF (the Linux app's engine) can be found, erased and moved.
-    /// Needs `mupdf-annots.pdf` in the test's temp directory (made with `mutool run`); skipped otherwise.
+    /// Annotations made by MuPDF (the engine of the Linux and Windows apps) can be found, erased and moved.
     @MainActor func testMuPDFAnnotationsAreEditable() throws {
-        let dir = FileManager.default.temporaryDirectory
-        let url = dir.appendingPathComponent("mupdf-annots.pdf")
-        guard let data = try? Data(contentsOf: url) else { throw XCTSkip("no MuPDF sample") }
-        let doc = try XCTUnwrap(PDFDocument(data: data))
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "mupdf-annots", withExtension: "pdf"))
+        let doc = try XCTUnwrap(PDFDocument(data: Data(contentsOf: url)))
         let page = try XCTUnwrap(doc.page(at: 0))
         let editable = page.annotations.filter(AnnotationFactory.isEditable)
         XCTAssertEqual(Set(editable.map(AnnotationFactory.subtype)), ["Ink", "Highlight", "Text", "FreeText"])
@@ -319,6 +316,7 @@ final class AnnotationRoundTripTests: XCTestCase {
         XCTAssertTrue(AnnotationFactory.inkHit(ink, at: NSPoint(x: 200, y: 492), tolerance: 3))
         let hl = try XCTUnwrap(editable.first { AnnotationFactory.subtype($0) == "Highlight" })
         XCTAssertEqual(hl.quadrilateralPoints?.count, 4)
+        let inkColor = ink.color.hexString
 
         let editor = AnnotationEditor(pdfView: nil, undoManager: nil)
         editor.setBounds(ink, ink.bounds.offsetBy(dx: 50, dy: 0), from: ink.bounds, on: page)
@@ -338,6 +336,23 @@ final class AnnotationRoundTripTests: XCTestCase {
         XCTAssertFalse(page.annotations.contains { AnnotationFactory.subtype($0) == "Text" })
         XCTAssertFalse(page.annotations.contains { AnnotationFactory.subtype($0) == "Popup" },
                        "\(page.annotations.map { AnnotationFactory.subtype($0) })")
-        XCTAssertTrue(doc.write(to: dir.appendingPathComponent("mupdf-annots-edited.pdf")))
+
+        let back = try TestPDF.roundTrip(doc)
+        let savedPage = try XCTUnwrap(back.page(at: 0))
+        let saved = savedPage.annotations
+        XCTAssertEqual(saved.map(AnnotationFactory.subtype).sorted(), ["FreeText", "Highlight", "Ink"])
+        let savedInk = try XCTUnwrap(saved.first { AnnotationFactory.subtype($0) == "Ink" })
+        XCTAssertTrue(AnnotationFactory.inkHit(savedInk, at: NSPoint(x: 250, y: 492), tolerance: 3))
+        XCTAssertEqual(savedInk.color.hexString, inkColor)
+        // Also in the appearance, which other readers draw: PDFKit can leave the stroke grey there.
+        let image = savedPage.thumbnail(of: TestPDF.pageSize, for: .mediaBox)
+        let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(image.tiffRepresentation)))
+        let scale = CGFloat(rep.pixelsWide) / TestPDF.pageSize.width
+        let peak = (Int(250 * scale), Int((TestPDF.pageSize.height - 492) * scale))
+        let isRed = (-4...4).contains { dy in
+            rep.colorAt(x: peak.0, y: peak.1 + dy)?.usingColorSpace(.deviceRGB)
+                .map { $0.redComponent - $0.greenComponent > 0.3 } ?? false
+        }
+        XCTAssertTrue(isRed, "the moved stroke is drawn in its colour")
     }
 }

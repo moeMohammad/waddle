@@ -98,7 +98,8 @@ macos/
     AnnotationRoundTripTests.swift, FeatureTests.swift, ViewThreadingTests.swift
     SavingTests.swift                 saves through a document window: notes still open, signature warning
     UpdateTests.swift                 update logic, verification, swap script, settings migration
-    TestPDF.swift                     makes the test PDF
+    TestPDF.swift                     makes the test PDFs
+    Fixtures/                         mupdf-annots.pdf, annotated by MuPDF, and the mutool script that made it
 ```
 
 ---
