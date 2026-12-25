@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FileOps.h"
 #include "waddle_core.h"
 
 #include <mupdf/fitz.h>
@@ -113,6 +114,7 @@ public:
 
     bool hasSignatures();
     bool saveBreaksSignatures();
+    bool changedOnDisk();
     void save();
     void saveAs(const std::string& path);
     void reload();
@@ -128,6 +130,7 @@ private:
 
     std::mutex m_mutex;
     std::string m_path;
+    files::Stamp m_stamp;       // the file as it was last read or written here
     std::string m_password;
     bool m_ready = false;       // finishOpen() done
     bool m_needsFullSave = false;   // undo, redo or a failed save since (re)open: an incremental save would be damaged

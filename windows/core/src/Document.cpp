@@ -252,7 +252,7 @@ fz_matrix pageMatrix(const wdl_rect& b, double scale, int rotation, fz_irect* fu
 // ---- Opening -------------------------------------------------------------------------------
 
 Document::Document(const std::string& path)
-    : m_path(path), m_lists(kMaxCachedLists), m_texts(kMaxCachedTexts)
+    : m_path(path), m_stamp(files::stamp(path)), m_lists(kMaxCachedLists), m_texts(kMaxCachedTexts)
 {
     fz_context* ctx = muContext();
     m_doc = openFile(ctx, path);
@@ -949,6 +949,13 @@ bool Document::saveBreaksSignatures()
     return incremental == 0;
 }
 
+bool Document::changedOnDisk()
+{
+    std::lock_guard lock(m_mutex);
+    const files::Stamp now = files::stamp(m_path);
+    return now != files::Stamp{} && now != m_stamp;   // a missing file has nothing to lose
+}
+
 // Never writes over the target directly: a failed save must leave it untouched.
 void Document::writeAndReplace(fz_context* ctx, const std::string& target, bool incremental)
 {
@@ -994,6 +1001,7 @@ void Document::save()
     // MuPDF 1.26 can drop redone changes from an incremental save, so
     // after any undo/redo the whole file is rewritten instead.
     writeAndReplace(ctx, target, incremental != 0 && !m_needsFullSave);
+    m_stamp = files::stamp(target);   // even if reopening fails, what's there now is ours
     // MuPDF's state doesn't follow its own appends, so a second incremental
     // save into the same open document would corrupt the file. Reopen instead.
     adopt(ctx, openFile(ctx, m_path));
@@ -1008,15 +1016,20 @@ void Document::saveAs(const std::string& path)
     files::requireWritable(target);
     // A full save, because an incremental one needs the original bytes at the new path.
     writeAndReplace(ctx, target, false);
+    const files::Stamp stamp = files::stamp(target);
     adopt(ctx, openFile(ctx, path));
     m_path = path;
+    m_stamp = stamp;
 }
 
 void Document::reload()
 {
     fz_context* ctx = muContext();
     std::lock_guard lock(m_mutex);
+    // Before reading, so a change made meanwhile counts as one.
+    const files::Stamp stamp = files::stamp(m_path);
     adopt(ctx, openFile(ctx, m_path));
+    m_stamp = stamp;
 }
 
 } // namespace waddle

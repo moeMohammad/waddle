@@ -168,8 +168,12 @@ WDL_API wdl_status wdl_redo(wdl_document* doc);
 WDL_API wdl_status wdl_has_signatures(wdl_document* doc, int32_t* has);
 // Non-zero when wdl_save would rewrite the whole file, which invalidates signatures.
 WDL_API wdl_status wdl_save_breaks_signatures(wdl_document* doc, int32_t* breaks);
+// Non-zero when another program has written the file since this document last read or saved it,
+// so wdl_save would replace that version. Zero if the file is gone.
+WDL_API wdl_status wdl_changed_on_disk(wdl_document* doc, int32_t* changed);
 // Both write a temp file beside the target and swap it in, then reopen the document.
-// Undo history resets. If they fail, the file on disk and the open document are unchanged.
+// Undo history resets. If they fail, the open document is unchanged, and so is the
+// file on disk unless only the reopening failed.
 WDL_API wdl_status wdl_save(wdl_document* doc);
 WDL_API wdl_status wdl_save_as(wdl_document* doc, const char* utf8_path);
 // Discards unsaved changes and reads the file again.

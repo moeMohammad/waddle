@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 // Win32 file operations with UTF-8 paths. All throw MuError on failure.
@@ -12,6 +13,14 @@ std::wstring widen(const std::string& text);
 std::string finalPath(const std::string& path);
 
 bool exists(const std::string& path);
+// Tells whether another program has written a file since. Zero for a missing file.
+struct Stamp {
+    uint64_t size = 0;
+    uint64_t written = 0;
+    bool operator==(const Stamp&) const = default;
+};
+Stamp stamp(const std::string& path);
+
 bool same(const std::string& a, const std::string& b);
 void requireWritable(const std::string& path);
 void copy(const std::string& from, const std::string& to);

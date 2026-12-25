@@ -535,6 +535,7 @@ public class AnnotationTests : IDisposable
         Assert.Single(document.GetAnnotations(0));
 
         CreateJunction(link, folder);
+        Assert.False(document.ChangedOnDisk);   // the new file is this document's own
         document.Save();
         Assert.Equal(1, document.PageCount);
         using var reopened = Open(path);
@@ -548,6 +549,58 @@ public class AnnotationTests : IDisposable
         using var process = Process.Start(new ProcessStartInfo("cmd.exe", ["/c", "mklink", "/J", link, target]) { RedirectStandardOutput = true })!;
         process.WaitForExit();
         Assert.Equal(0, process.ExitCode);
+    }
+
+    [Fact]
+    public void ChangedOnDiskMeansByAnotherProgram()
+    {
+        var path = Sample();
+        using var document = Open(path);
+        document.AddNote(0, new PagePoint(50, 50), "Note", s_red);
+        Assert.False(document.ChangedOnDisk);
+
+        File.WriteAllBytes(path, TestPdf.CreateWithText(["Newer"]));
+        Assert.True(document.ChangedOnDisk);
+        document.Reload();
+        Assert.False(document.ChangedOnDisk);
+
+        document.AddNote(0, new PagePoint(50, 50), "Note", s_red);
+        document.Save();
+        Assert.False(document.ChangedOnDisk);
+
+        document.SaveAs(Path.Combine(_folder.Path, "copy.pdf"));
+        File.WriteAllBytes(path, TestPdf.CreateWithText(["Newest"]));
+        Assert.False(document.ChangedOnDisk);   // that's the old file
+
+        File.Delete(document.Path);
+        Assert.False(document.ChangedOnDisk);
+    }
+
+    [Fact]
+    public void AFailedReloadStillCountsAsChanged()
+    {
+        var path = Sample();
+        using var document = Open(path);
+        File.WriteAllText(path, "not a pdf");
+
+        Assert.Throws<EngineException>(document.Reload);
+
+        Assert.True(document.ChangedOnDisk);
+    }
+
+    [Fact]
+    public void SavingOverANewerFileWritesThisDocumentWhole()
+    {
+        var path = Sample();
+        using var document = Open(path);
+        document.AddNote(0, new PagePoint(50, 50), "Note", s_red);
+        File.WriteAllBytes(path, TestPdf.CreateWithText(["Newer"], ["with"], ["three pages"]));
+
+        document.Save();
+
+        using var reopened = Open(path);
+        Assert.Equal(1, reopened.PageCount);
+        Assert.Single(reopened.GetAnnotations(0));
     }
 
     [Fact]

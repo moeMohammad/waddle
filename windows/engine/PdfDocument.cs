@@ -300,7 +300,22 @@ public sealed unsafe class PdfDocument : IDisposable
         }
     }
 
-    /// <summary>Undo history resets. If this throws, the file and the open document are unchanged.</summary>
+    /// <summary>
+    /// True when another program has written the file since this document last read or saved it, so
+    /// <see cref="Save"/> would replace that version. False if the file is gone.
+    /// </summary>
+    public bool ChangedOnDisk
+    {
+        get {
+            NativeMethods.Check(NativeMethods.wdl_changed_on_disk(_handle, out var changed));
+            return changed != 0;
+        }
+    }
+
+    /// <summary>
+    /// Undo history resets. If this throws, the open document is unchanged, and so is the file
+    /// unless only reading it back failed.
+    /// </summary>
     public void Save() => NativeMethods.Check(NativeMethods.wdl_save(_handle));
 
     public void SaveAs(string path)

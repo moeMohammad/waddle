@@ -172,6 +172,9 @@ internal static unsafe partial class NativeMethods
     public static partial Status wdl_save_breaks_signatures(DocumentHandle document, out int breaks);
 
     [LibraryImport(Library)]
+    public static partial Status wdl_changed_on_disk(DocumentHandle document, out int changed);
+
+    [LibraryImport(Library)]
     public static partial Status wdl_save(DocumentHandle document);
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]

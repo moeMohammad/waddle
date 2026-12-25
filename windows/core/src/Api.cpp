@@ -282,6 +282,11 @@ wdl_status wdl_save_breaks_signatures(wdl_document* doc, int32_t* breaks)
     return call(doc, breaks != nullptr, [&](Document& d) { *breaks = d.saveBreaksSignatures() ? 1 : 0; });
 }
 
+wdl_status wdl_changed_on_disk(wdl_document* doc, int32_t* changed)
+{
+    return call(doc, changed != nullptr, [&](Document& d) { *changed = d.changedOnDisk() ? 1 : 0; });
+}
+
 wdl_status wdl_save(wdl_document* doc)
 {
     return call(doc, true, [&](Document& d) { d.save(); });
