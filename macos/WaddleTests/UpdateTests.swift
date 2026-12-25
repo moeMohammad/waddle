@@ -301,24 +301,24 @@ final class UpdateTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let plist = dir.appendingPathComponent("old.plist")
-        XCTAssertEqual(SettingsMigration.migrate(from: plist, into: defaults, domain: suite), [], "no old settings")
-        XCTAssertFalse(defaults.bool(forKey: SettingsMigration.flagKey))
+        SettingsMigration.migrate(from: plist, into: defaults, domain: suite)
+        XCTAssertFalse(defaults.bool(forKey: SettingsMigration.flagKey), "no old settings")
 
         let old: [String: Any] = ["highlightColor": "#00FF00", "penWidth": 3.5,
                                   "bookmarks": ["/a.pdf": [1, 4]]]
         try PropertyListSerialization.data(fromPropertyList: old, format: .binary, options: 0).write(to: plist)
         defaults.set("#000000", forKey: "highlightColor")
 
-        XCTAssertEqual(SettingsMigration.migrate(from: plist, into: defaults, domain: suite), ["bookmarks", "penWidth"])
+        SettingsMigration.migrate(from: plist, into: defaults, domain: suite)
         XCTAssertEqual(defaults.string(forKey: "highlightColor"), "#000000", "existing keys are kept")
         XCTAssertEqual(defaults.double(forKey: "penWidth"), 3.5)
         XCTAssertEqual((defaults.dictionary(forKey: "bookmarks") as? [String: [Int]])?["/a.pdf"], [1, 4])
         XCTAssertTrue(defaults.bool(forKey: SettingsMigration.flagKey))
 
         defaults.removeObject(forKey: "penWidth")
-        XCTAssertEqual(SettingsMigration.migrate(from: plist, into: defaults, domain: suite), [], "runs only once")
+        SettingsMigration.migrate(from: plist, into: defaults, domain: suite)
         // object(forKey:) would also see the app's registered defaults, so check what's stored.
-        XCTAssertNil(defaults.persistentDomain(forName: suite)?["penWidth"])
+        XCTAssertNil(defaults.persistentDomain(forName: suite)?["penWidth"], "runs only once")
     }
 
     @MainActor func testContainerPreferencesPath() {

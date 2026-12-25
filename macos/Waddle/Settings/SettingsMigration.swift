@@ -15,23 +15,16 @@ nonisolated enum SettingsMigration {
 
     /// Copies every key of the old plist that `domain` doesn't have yet into `defaults`, then sets
     /// the flag so it never runs again. Does nothing when the flag is set or the plist is missing.
-    /// Returns the copied keys, sorted.
-    @discardableResult
-    static func migrate(from plist: URL, into defaults: UserDefaults, domain: String) -> [String] {
-        guard !defaults.bool(forKey: flagKey), FileManager.default.fileExists(atPath: plist.path) else { return [] }
+    static func migrate(from plist: URL, into defaults: UserDefaults, domain: String) {
+        guard !defaults.bool(forKey: flagKey), FileManager.default.fileExists(atPath: plist.path) else { return }
         // Set the flag even when the file can't be read (macOS may refuse access to the
         // container), so a refusal isn't asked again on every launch.
         defer { defaults.set(true, forKey: flagKey) }
         guard let data = try? Data(contentsOf: plist),
               let old = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
-        else { return [] }
+        else { return }
         let existing = defaults.persistentDomain(forName: domain) ?? [:]
-        var copied: [String] = []
-        for (key, value) in old where existing[key] == nil && key != flagKey {
-            defaults.set(value, forKey: key)
-            copied.append(key)
-        }
-        return copied.sorted()
+        for (key, value) in old where existing[key] == nil { defaults.set(value, forKey: key) }
     }
 
     /// Runs the migration for the real app. Call it before anything reads the settings.
