@@ -171,17 +171,13 @@ bool parsePageRange(const QString& spec, int pageCount, QVector<int>& outPages, 
     return true;
 }
 
-PagePlacement computePageLayout(const QRectF& pageBoundsPt, const QSizeF& basePaperPt, const QMarginsF& marginsPt,
-                                OrientationMode orientation, ScaleMode scaleMode,
-                                QPageLayout::Orientation paperOrientation)
+PagePlacement computePageLayout(const QRectF& pageBoundsPt, const QSizeF& paperPt, const QMarginsF& marginsPt,
+                                OrientationMode orientation, ScaleMode scaleMode)
 {
     PagePlacement out;
-    const double minSide = std::min(basePaperPt.width(), basePaperPt.height());
-    const double maxSide = std::max(basePaperPt.width(), basePaperPt.height());
-
-    out.paperPt = paperOrientation == QPageLayout::Landscape ? QSizeF(maxSide, minSide) : QSizeF(minSide, maxSide);
-    const double availW = std::max(1.0, out.paperPt.width() - marginsPt.left() - marginsPt.right());
-    const double availH = std::max(1.0, out.paperPt.height() - marginsPt.top() - marginsPt.bottom());
+    out.paperPt = paperPt;
+    const double availW = std::max(1.0, paperPt.width() - marginsPt.left() - marginsPt.right());
+    const double availH = std::max(1.0, paperPt.height() - marginsPt.top() - marginsPt.bottom());
     out.printablePt = QRectF(marginsPt.left(), marginsPt.top(), availW, availH);
 
     const double pageW = pageBoundsPt.width();
@@ -291,7 +287,6 @@ static bool paintPages(Document* doc, QPrinter& printer, const QVector<int>& pag
     const int dpi = std::max(1, printer.resolution());
     const double renderDpi = std::min(kMaxRenderDpi, double(dpi));
     const double pxPerPt = double(dpi) / kPointsPerInch;
-    const QPageLayout::Orientation paperOrient = printer.pageLayout().orientation();
 
     for (int i = 0; i < total; ++i) {
         if (onProgress && !onProgress(i, total)) {
@@ -311,7 +306,7 @@ static bool paintPages(Document* doc, QPrinter& printer, const QVector<int>& pag
 
         const QSizeF areaPt(area.width() * kPointsPerInch / dpi, area.height() * kPointsPerInch / dpi);
         const PagePlacement place =
-            computePageLayout(bounds, areaPt, QMarginsF(0, 0, 0, 0), options.orientation, options.scale, paperOrient);
+            computePageLayout(bounds, areaPt, QMarginsF(0, 0, 0, 0), options.orientation, options.scale);
 
         const double scale = place.scale * renderDpi / kPointsPerInch;
 

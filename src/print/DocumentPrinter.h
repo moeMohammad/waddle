@@ -1,7 +1,6 @@
 #pragma once
 
 #include <QMarginsF>
-#include <QPageLayout>
 #include <QPageSize>
 #include <QPrinter>
 #include <QPrinterInfo>
@@ -14,6 +13,7 @@
 #include <memory>
 
 class Document;
+class QPageLayout;
 class QWidget;
 
 namespace DocumentPrinter {
@@ -31,7 +31,7 @@ struct PrintOptions {
 };
 
 struct PagePlacement {
-    QSizeF paperPt;       // full sheet size in points after orientation
+    QSizeF paperPt;       // full sheet size in points
     QRectF printablePt;   // printable area in sheet points
     QRectF destPt;        // destination rect in sheet points (may extend past printablePt in ActualSize)
     int rotation = 0;     // 0 or 90 degrees clockwise
@@ -61,11 +61,10 @@ QVector<int> repeatPages(const QVector<int>& pages, int copies, bool collate);
 // Returns false and fills `error` if the specification is empty or invalid.
 bool parsePageRange(const QString& spec, int pageCount, QVector<int>& outPages, QString* error);
 
-// Pure layout math shared by both live preview and actual printing. The sheet is laid out as
-// `paperOrientation`; with OrientationMode::Auto, pages turn to fit it.
-PagePlacement computePageLayout(const QRectF& pageBoundsPt, const QSizeF& basePaperPt, const QMarginsF& marginsPt,
-                                OrientationMode orientation, ScaleMode scaleMode,
-                                QPageLayout::Orientation paperOrientation = QPageLayout::Portrait);
+// Pure layout math shared by both live preview and actual printing. `paperPt` is the sheet as it
+// is printed, already turned to its orientation; with OrientationMode::Auto, pages turn to fit it.
+PagePlacement computePageLayout(const QRectF& pageBoundsPt, const QSizeF& paperPt, const QMarginsF& marginsPt,
+                                OrientationMode orientation, ScaleMode scaleMode);
 
 // Returns cached CUPS printers (empty until the first async discovery completes).
 QVector<PrinterEntry> cachedPrinters();

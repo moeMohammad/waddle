@@ -47,6 +47,7 @@ private:
     void updateSelectedPages(bool keepCurrentDocPage);
     void updatePreview();
     void updateNavigationUi();
+    void updateSheetInfo();
     void onPrintClicked();
     void onSystemDialogClicked();
 
@@ -56,18 +57,20 @@ private:
     QMarginsF currentMarginsPt() const;
     DocumentPrinter::OrientationMode currentOrientation() const;
     DocumentPrinter::ScaleMode currentScaleMode() const;
-    QPageLayout::Orientation effectivePaperOrientation() const;
+    QPageLayout::Orientation paperOrientation() const;
     DocumentPrinter::PrintOptions currentOptions() const;
     QVector<int> buildPrintPageSequence(bool supportsNativeCopies) const;
+    QSizeF currentSheetPt() const;
     void applyPrinterLayout(QPrinter& printer) const;
 
     std::shared_ptr<Document> m_doc;
     int m_initialPage = 0;
     QString m_title;
-    QPageLayout::Orientation m_autoBaseOrient = QPageLayout::Portrait;
+    bool m_autoLandscape = false;   // the first page is wider than tall
 
     QVector<DocumentPrinter::PrinterEntry> m_printers;
     bool m_userPickedDestination = false;
+    bool m_userPickedPaper = false;
     bool m_syncing = false;
 
     QVector<int> m_selectedPages;   // 0-based document page indices to preview & print

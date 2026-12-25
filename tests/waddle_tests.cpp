@@ -200,6 +200,8 @@ private slots:
     void printDocument();
     void printPreview();
     void savedPdfReplacesTargetOnlyWhenDone();
+    void printSheetCount();
+    void printLayoutOnWidePaper();
     void updateFeedParsing();
     void updateDownloadVerifiesChecksum();
     void updateReplacesAppImage();
@@ -1948,8 +1950,7 @@ void WaddleTests::printPreview()
         const QSizeF a4(595.0, 842.0);
         const QMarginsF m(18.0, 18.0, 18.0, 18.0);
         const auto pAuto = DocumentPrinter::computePageLayout(
-            QRectF(0, 0, 800, 500), a4, m, DocumentPrinter::OrientationMode::Auto, DocumentPrinter::ScaleMode::Fit,
-            QPageLayout::Portrait);
+            QRectF(0, 0, 800, 500), a4, m, DocumentPrinter::OrientationMode::Auto, DocumentPrinter::ScaleMode::Fit);
         QCOMPARE(pAuto.rotation, 90);
 
         const auto pPortrait = DocumentPrinter::computePageLayout(
@@ -2080,6 +2081,30 @@ void WaddleTests::savedPdfReplacesTargetOnlyWhenDone()
         blank.fill(Qt::white);
         QVERIFY2(img != blank, qPrintable(QStringLiteral("page %1 is blank").arg(i + 1)));
     }
+}
+
+void WaddleTests::printSheetCount()
+{
+    PrintDialog dlg(openDoc(makePdf(QStringLiteral("print-sheets.pdf"), 3)), 0, QStringLiteral("print-sheets.pdf"));
+    const auto sheets = [&](const QString& text) {
+        const auto labels = dlg.findChildren<QLabel*>();
+        return std::any_of(labels.cbegin(), labels.cend(), [&](const QLabel* l) { return l->text().endsWith(text); });
+    };
+    QVERIFY(sheets(QStringLiteral("· 3 sheets")));
+    for (QSpinBox* spin : dlg.findChildren<QSpinBox*>())
+        if (spin->maximum() == 999) spin->setValue(2);   // copies
+    QVERIFY(sheets(QStringLiteral("· 6 sheets")));
+}
+
+void WaddleTests::printLayoutOnWidePaper()
+{
+    // Ledger is 17 × 11 in even in portrait.
+    const QSizeF sheet = QPageLayout(QPageSize(QPageSize::Ledger), QPageLayout::Portrait, {}).fullRectPoints().size();
+    const auto place = DocumentPrinter::computePageLayout(QRectF(0, 0, 1224, 792), sheet, {},
+                                                          DocumentPrinter::OrientationMode::Portrait,
+                                                          DocumentPrinter::ScaleMode::Fit);
+    QCOMPARE(place.paperPt, QSizeF(1224, 792));
+    QCOMPARE(place.destPt, QRectF(0, 0, 1224, 792));
 }
 
 void WaddleTests::zoomShortcutsAndBox()
