@@ -18,7 +18,6 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
-#include <memory>
 
 namespace {
 constexpr int kStartupDelayMs = 5000;
@@ -105,12 +104,12 @@ void UpdateManager::check(bool manual, QWidget* parent)
                 }
                 if (!manual && busyForPrompt()) return;   // ask at the next hourly run
                 Settings::setLastUpdateCheck(QDateTime::currentDateTimeUtc());
-                offer(release, manual, parent);
+                offer(release, parent);
             });
     checker->start();
 }
 
-void UpdateManager::offer(const Update::Release& release, bool /*manual*/, QWidget* parent)
+void UpdateManager::offer(const Update::Release& release, QWidget* parent)
 {
     const QString appImage = Update::runningAppImage();
     QString reason = Update::cannotSelfUpdateReason(appImage);
@@ -174,23 +173,19 @@ void UpdateManager::install(const Update::Release& release, QWidget* parent)
     progress->setAutoReset(false);
     progress->setMinimumDuration(0);
     progress->setValue(0);
-    auto cancelled = std::make_shared<bool>(false);
-    connect(progress, &QProgressDialog::canceled, downloader, [downloader, cancelled] {
-        *cancelled = true;
-        downloader->cancel();
-    });
+    connect(progress, &QProgressDialog::canceled, downloader, &UpdateDownloader::cancel);
     connect(downloader, &UpdateDownloader::progress, progress, [progress](qint64 received, qint64 total) {
         if (total > 0) progress->setValue(int(received * 100 / total));
     });
     QPointer<QWidget> guard(parent);
     connect(downloader, &UpdateDownloader::finished, this,
-            [this, downloader, progress, cancelled, release, part, target, guard](const QString& error) {
+            [this, downloader, progress, release, part, target, guard](const QString& error) {
                 downloader->deleteLater();
                 progress->deleteLater();
                 m_busy = false;
                 QWidget* parent = dialogParent(guard);
                 if (!error.isEmpty()) {
-                    if (!*cancelled) QMessageBox::warning(parent, tr("Update Failed"), error);
+                    if (!progress->wasCanceled()) QMessageBox::warning(parent, tr("Update Failed"), error);
                     return;
                 }
                 QString replaceError;

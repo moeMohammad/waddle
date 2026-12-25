@@ -28,7 +28,7 @@ private:
     explicit UpdateManager(QObject* parent = nullptr);
     void automaticCheck();
     void check(bool manual, QWidget* parent);
-    void offer(const Update::Release& release, bool manual, QWidget* parent);
+    void offer(const Update::Release& release, QWidget* parent);
     void install(const Update::Release& release, QWidget* parent);
 
     QTimer m_timer;

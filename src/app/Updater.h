@@ -55,13 +55,11 @@ bool replaceFile(const QString& downloaded, const QString& target, QString* erro
 
 }
 
-Q_DECLARE_METATYPE(Update::Release)
-
 // Fetches the feed once.
 class UpdateChecker : public QObject {
     Q_OBJECT
 public:
-    explicit UpdateChecker(const QUrl& feed = Update::defaultFeed(), QObject* parent = nullptr);
+    explicit UpdateChecker(const QUrl& feed, QObject* parent = nullptr);
     void start();
 
 signals:
