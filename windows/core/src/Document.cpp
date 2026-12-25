@@ -952,8 +952,9 @@ void Document::writeAndReplace(fz_context* ctx, const std::string& target, bool 
     files::remove(temp);
     pdf_write_options options = pdf_default_write_options;
     if (incremental) {
-        // Append the changes to a copy. Fast, and keeps signatures valid.
-        files::copy(target, temp);
+        // Append the changes to a copy. Fast, and keeps signatures valid. If the file is gone,
+        // MuPDF writes the bytes it was opened from first.
+        if (files::exists(target)) files::copy(target, temp);
         options.do_incremental = 1;
     } else {
         options.do_garbage = 1;

@@ -541,6 +541,32 @@ public class AnnotationTests : IDisposable
     }
 
     [Fact]
+    public void ALockedFileIsBlamedOnTheOtherProgram()
+    {
+        var path = Sample();
+        using var document = Open(path);
+        document.AddNote(0, new PagePoint(50, 50), "Note", s_red);
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            Assert.Contains("Another program", Assert.Throws<EngineException>(document.Save).Message);
+    }
+
+    [Fact]
+    public void SavingBringsBackADeletedFile()
+    {
+        var path = Sample();
+        using var document = Open(path);
+        document.AddNote(0, new PagePoint(50, 50), "Note", s_red);
+        File.Delete(path);
+
+        document.Save();
+
+        Assert.Equal([path], Directory.GetFiles(_folder.Path));
+        using var reopened = Open(path);
+        Assert.Equal("Hello world", reopened.CopySelection(0, new PagePoint(0, TestPdf.LineY(0)), new PagePoint(612, TestPdf.LineY(0))));
+        Assert.Single(reopened.GetAnnotations(0));
+    }
+
+    [Fact]
     public async Task ASaveThatFailsAfterTheSwapCanBeRepeated()
     {
         // The document is open through a link that disappears while it saves, so the new file is
