@@ -3,8 +3,6 @@ import PDFKit
 
 /// Thumbnails, outline, bookmarks and annotations, switched by a segmented control.
 final class SidebarViewController: NSViewController {
-    private enum Pane: Int { case thumbnails, outline, bookmarks, annotations }
-
     private unowned let pdfView: WaddlePDFView
     private unowned let document: WaddleDocument
     private let thumbnails: ThumbnailViewController
@@ -38,7 +36,6 @@ final class SidebarViewController: NSViewController {
         let segments = [("square.grid.2x2", "Thumbnails"), ("list.bullet.indent", "Outline"),
                         ("bookmark", "Bookmarks"), ("highlighter", "Annotations")]
         picker.segmentCount = segments.count
-        picker.trackingMode = .selectOne
         for (i, (symbol, title)) in segments.enumerated() {
             picker.setImage(NSImage(systemSymbolName: symbol, accessibilityDescription: title), forSegment: i)
             picker.setToolTip(title, forSegment: i)
@@ -90,7 +87,7 @@ final class SidebarViewController: NSViewController {
         annotations.show([])
         annotationsChanged()
         // No table of contents: default to thumbnails.
-        if !outline.hasOutline, picker.selectedSegment == Pane.outline.rawValue { picker.selectedSegment = 0 }
+        if !outline.hasOutline, !outline.view.isHidden { picker.selectedSegment = 0 }
         switchPane(picker)
     }
 

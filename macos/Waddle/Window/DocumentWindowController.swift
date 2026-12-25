@@ -22,7 +22,6 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
         window.tabbingIdentifier = "WaddleDocumentWindow"
         window.tabbingMode = Preferences.openInTabs ? .preferred : .automatic
         window.toolbarStyle = .unified
-        window.titlebarSeparatorStyle = .automatic
         window.minSize = NSSize(width: 480, height: 360)
         split = DocumentSplitViewController(document: document)
         waddleDocument = document
@@ -111,7 +110,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
     func saveReadingState() { reader.saveState() }
 
     func updateSubtitle() {
-        let parts = [fileNote, search?.status ?? "", reader.pageStatus].filter { !$0.isEmpty }
+        let parts = [fileNote, search.status, reader.pageStatus].filter { !$0.isEmpty }
         window?.subtitle = parts.joined(separator: " · ")
     }
 
@@ -237,7 +236,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
     @objc func presentFromStart(_ sender: Any?) { present(fromStart: true) }
 
     private func present(fromStart: Bool) {
-        guard presentation == nil, let window, let pdf = pdfView.document, pdf.pageCount > 0,
+        guard presentation == nil, let window, let pdf = pdfView.document,
               let page = fromStart ? pdf.page(at: 0) : (pdfView.currentPage ?? pdf.page(at: 0))
         else { return }
         let screen = PresentationController.screen(named: Preferences.presentationScreen)
