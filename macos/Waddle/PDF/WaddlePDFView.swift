@@ -126,11 +126,7 @@ final class WaddlePDFView: PDFView {
 
     /// Recomputes the selection outline in view coordinates (after scrolling, zooming or moving).
     func refreshOverlay() {
-        if let s = selected, tool == .select {
-            overlay.selectionRect = convert(s.annotation.bounds, from: s.page)
-        } else {
-            overlay.selectionRect = nil
-        }
+        overlay.selectionRect = selected.map { convert($0.annotation.bounds, from: $0.page) }
     }
 
     // MARK: Zoom
@@ -373,7 +369,7 @@ final class WaddlePDFView: PDFView {
         case .note:
             placeOrEditNote(at: p)
         case .textBox:
-            beginTextBox(at: p, event: e)
+            beginTextBox(at: p)
         case .pen:
             beginStroke(at: p, event: e)
         case .eraser:
@@ -401,15 +397,14 @@ final class WaddlePDFView: PDFView {
     }
 
     override func mouseUp(with e: NSEvent) {
-        let p = convert(e.locationInWindow, from: nil)
         switch tool {
         case .select:
-            if drag != nil { endAnnotationDrag(event: e) } else { super.mouseUp(with: e) }
+            if drag != nil { endAnnotationDrag() } else { super.mouseUp(with: e) }
         case .highlight, .underline, .strikeOut:
             super.mouseUp(with: e)
             commitMarkup()
         case .textBox:
-            endBand(at: p)
+            endBand()
         case .pen:
             endStroke()
         case .eraser:

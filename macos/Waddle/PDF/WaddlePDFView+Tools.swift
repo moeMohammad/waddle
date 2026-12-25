@@ -52,7 +52,7 @@ extension WaddlePDFView {
         refreshOverlay()
     }
 
-    func endAnnotationDrag(event e: NSEvent) {
+    func endAnnotationDrag() {
         guard let d = drag, let s = selected else { drag = nil; return }
         drag = nil
         if d.moved {
@@ -165,8 +165,7 @@ extension WaddlePDFView {
     func commitMarkup() {
         guard markupPending else { return }
         markupPending = false
-        guard commentingAllowed, let sel = currentSelection,
-              let type = AnnotationFactory.markupType(for: tool) else { return }
+        guard let sel = currentSelection, let type = AnnotationFactory.markupType(for: tool) else { return }
         let items = AnnotationFactory.markup(for: sel, type: type, color: Preferences.color(for: tool))
         guard !items.isEmpty else { return }
         // groupsByEvent: all lines of one selection undo as one step.
@@ -191,7 +190,7 @@ extension WaddlePDFView {
 
     // MARK: Text boxes
 
-    func beginTextBox(at p: NSPoint, event e: NSEvent) {
+    func beginTextBox(at p: NSPoint) {
         if let hit = editableAnnotation(at: p), AnnotationFactory.subtype(hit.annotation) == "FreeText" {
             editTextBox(hit.annotation, on: hit.page)
             return
@@ -207,7 +206,7 @@ extension WaddlePDFView {
                                     width: abs(p.x - b.start.x), height: abs(p.y - b.start.y))
     }
 
-    func endBand(at p: NSPoint) {
+    func endBand() {
         guard let b = band else { return }
         band = nil
         let viewRect = overlay.rubberBand ?? .zero
