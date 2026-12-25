@@ -18,7 +18,7 @@ QStringList toLocalPaths(const QStringList& args)
     QStringList out;
     for (const QString& a : args) {
         const QUrl url(a);
-        out << (url.isLocalFile() ? url.toLocalFile() : QFileInfo(a).absoluteFilePath());
+        out << QFileInfo(url.isLocalFile() ? url.toLocalFile() : a).absoluteFilePath();
     }
     return out;
 }
