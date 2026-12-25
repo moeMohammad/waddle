@@ -60,7 +60,7 @@ Only when the user asks for a release. Committing and pushing are part of it, so
    git tag vX.Y.Z
    git push origin main vX.Y.Z
    ```
-6. **Watch the Release workflow** (`gh run watch`). The tag starts it. It runs the same tests as CI first and won't build the downloads if any fail. Then it builds the three apps and drafts a GitHub release, using the `## [X.Y.Z]` section of `CHANGELOG.md` as the notes. If the workflow doesn't start (this can happen when the same push also changes the workflow file), run `gh workflow run release.yml --ref vX.Y.Z`.
+6. **Watch the Release workflow** (`gh run watch`). The tag starts it. It runs the same tests as CI and builds the three apps at the same time. If everything passes, it drafts a GitHub release, using the `## [X.Y.Z]` section of `CHANGELOG.md` as the notes. If the workflow doesn't start (this can happen when the same push also changes the workflow file), run `gh workflow run release.yml --ref vX.Y.Z`.
 7. **Check the draft:** `gh release view vX.Y.Z`. It should list every file in the table below, and the notes should match the changelog.
 8. **Publish only if the user asked to publish:** `gh release edit vX.Y.Z --draft=false`. Otherwise tell them the draft is ready to check. Publishing is what makes every installed copy offer the update within a day: the apps read GitHub's "latest release", which skips drafts and pre-releases.
 
@@ -72,7 +72,7 @@ To test the builds without making a release, open **Actions → Release → Run 
 
 Separately from releases, [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) builds and tests the apps a push affects, on every branch. `.github/scripts/affected-platforms.sh` picks them by comparing the push with the newest earlier commit that passed CI, so a change whose run failed or was cancelled still gets tested by the next push. A change it can't place, such as one to the workflow itself, builds all three. So do a release and a run started by hand (`gh workflow run ci.yml --ref <branch>`). Pull requests from a fork are tested too; those from this repository rely on their branch's push run. Changes that only touch Markdown files are skipped.
 
-GitHub Actions builds the downloads for all three apps and attaches them to a GitHub release ([`.github/workflows/release.yml`](../.github/workflows/release.yml)). No Mac or Windows PC is needed: each app builds on a GitHub runner for its own OS. The workflow's first job runs `packaging/check-version.sh` and stops if the tag doesn't match all four build files. Then it runs the same tests as CI, and builds nothing if they fail.
+GitHub Actions builds the downloads for all three apps and attaches them to a GitHub release ([`.github/workflows/release.yml`](../.github/workflows/release.yml)). No Mac or Windows PC is needed: each app builds on a GitHub runner for its own OS. The workflow's first job runs `packaging/check-version.sh` and stops if the tag doesn't match all four build files. Then it runs the same tests as CI next to the builds, and drafts no release if any of them fail.
 
 | File | Platform | Built by |
 |---|---|---|
@@ -91,7 +91,7 @@ Every download includes `LICENSE.txt`, `THIRD_PARTY_NOTICES.md`, `SOURCE.txt` an
 - **Windows** runs on `windows-2025-vs2026`, the only GitHub image with the v145 C++ toolset. `package.ps1` runs `build.ps1`, copies the Visual C++ runtime DLLs next to `waddle_core.dll` (clean PCs don't have them), zips the folder, and builds the installer. The installer mirrors `install.ps1`: `%LOCALAPPDATA%\Programs\Waddle`, a Start menu entry and "Open with" entries, no admin rights, and never the default app.
 - **macOS** runs on `macos-latest` (Apple silicon) with XcodeGen from Homebrew. The app is ad-hoc signed, as in local builds.
 
-MuPDF builds and the Windows NuGet packages are cached. A tag can only reuse caches saved on `main`, and the release's MuPDF builds use other keys than CI. So for a warm cache, run the Release workflow on `main` first. Otherwise MuPDF is rebuilt, which takes a few extra minutes.
+MuPDF builds and the Windows NuGet packages are cached. Only runs on `main` save them, so branches can't fill GitHub's 10 GB cache limit and push `main`'s copies out. Branches and tags reuse `main`'s copies. A branch that changes a cache key, such as the MuPDF version, rebuilds on every push until it's merged. The release's MuPDF builds use other keys than CI. So for a warm cache, run the Release workflow on `main` first. Otherwise MuPDF is rebuilt, which takes a few extra minutes.
 
 `mupdf-version.txt` sets the MuPDF version for the Linux and Windows builds, their caches and the source attached to a release.
 

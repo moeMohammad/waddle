@@ -1,8 +1,9 @@
 # Builds the downloads for all three apps and attaches them to a GitHub release.
 #
-#   Push a tag vX.Y.Z  -> runs the CI tests (ci.yml), builds, then creates a DRAFT release
-#                         with every file and SHA256SUMS, using the version's section of
-#                         CHANGELOG.md as notes. Check it, then press Publish on GitHub.
+#   Push a tag vX.Y.Z  -> runs the CI tests (ci.yml) and the builds side by side. If all of
+#                         them pass, it creates a DRAFT release with every file and
+#                         SHA256SUMS, using the version's section of CHANGELOG.md as notes.
+#                         Check it, then press Publish on GitHub.
 #   Run it by hand     -> (Actions tab -> Release -> Run workflow) on a branch, builds only:
 #                         the files appear as artifacts on the run, with no release made.
 #                         On a tag, the same as pushing the tag.
@@ -42,7 +43,8 @@ jobs:
           fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
-  # The same build and test jobs as on every push. Nothing is packaged unless they pass.
+  # The same build and test jobs as on every push. They run next to the builds below, to save
+  # time, and the release job waits for both: no release is drafted unless they pass.
   tests:
     name: Tests
     needs: version
@@ -53,7 +55,7 @@ jobs:
 
   linux:
     name: Linux AppImage (x86_64)
-    needs: [version, tests]
+    needs: version
     # The oldest supported Ubuntu, so the AppImage runs on glibc 2.35 and newer.
     runs-on: ubuntu-22.04
     steps:
@@ -74,8 +76,9 @@ jobs:
           version: '6.8.3'
           cache: true
 
-      - name: Cache MuPDF
-        uses: actions/cache@v6
+      - name: Restore MuPDF
+        id: mupdf
+        uses: actions/cache/restore@v6
         with:
           path: third_party/mupdf
           key: mupdf-${{ hashFiles('mupdf-version.txt') }}-ubuntu-22.04
@@ -86,6 +89,13 @@ jobs:
           export CMAKE_ARGS="-DCMAKE_PREFIX_PATH=$QT_ROOT_DIR"
           ./packaging/build-appimage.sh
 
+      - name: Save MuPDF
+        if: github.ref == 'refs/heads/main' && steps.mupdf.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: third_party/mupdf
+          key: ${{ steps.mupdf.outputs.cache-primary-key }}
+
       - uses: actions/upload-artifact@v7
         with:
           name: linux
@@ -94,7 +104,7 @@ jobs:
 
   windows:
     name: Windows (x64)
-    needs: [version, tests]
+    needs: version
     # The only image with Visual Studio 2026 (toolset v145), which windows/ requires.
     runs-on: windows-2025-vs2026
     steps:
@@ -108,21 +118,40 @@ jobs:
       # The Windows App SDK and the self-contained .NET runtime. The runtime's version follows
       # the SDK's, so that is in the key too. No restore-keys: package.ps1 collects license
       # files from this folder, so it must hold only what the build uses.
-      - name: Cache NuGet packages
-        uses: actions/cache@v6
+      # Directory.Build.props isn't in the key, or every version bump would empty the cache:
+      # keep package versions in the project files.
+      - name: Restore NuGet packages
+        id: nuget
+        uses: actions/cache/restore@v6
         with:
           path: ~/.nuget/packages
-          key: nuget-${{ steps.dotnet.outputs.dotnet-version }}-${{ hashFiles('windows/**/*.csproj', 'windows/Directory.Build.props') }}
+          key: nuget-${{ steps.dotnet.outputs.dotnet-version }}-${{ hashFiles('windows/**/*.csproj') }}
 
-      - name: Cache MuPDF
-        uses: actions/cache@v6
+      - name: Restore MuPDF
+        id: mupdf
+        uses: actions/cache/restore@v6
         with:
           path: third_party/mupdf-win
-          key: mupdf-${{ hashFiles('mupdf-version.txt') }}-win-x64-v145
+          # -ltcg: never CI's build without link-time code generation (see ci.yml's key).
+          key: mupdf-${{ hashFiles('mupdf-version.txt') }}-win-x64-v145-ltcg
 
       - name: Build zip and installer
         shell: pwsh
         run: windows\scripts\package.ps1
+
+      - name: Save MuPDF
+        if: github.ref == 'refs/heads/main' && steps.mupdf.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: third_party/mupdf-win
+          key: ${{ steps.mupdf.outputs.cache-primary-key }}
+
+      - name: Save NuGet packages
+        if: github.ref == 'refs/heads/main' && steps.nuget.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.nuget/packages
+          key: ${{ steps.nuget.outputs.cache-primary-key }}
 
       - uses: actions/upload-artifact@v7
         with:
@@ -134,7 +163,7 @@ jobs:
 
   macos:
     name: macOS (Apple silicon)
-    needs: [version, tests]
+    needs: version
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -160,7 +189,7 @@ jobs:
   release:
     name: Draft GitHub release
     if: github.ref_type == 'tag'
-    needs: [version, linux, windows, macos]
+    needs: [version, tests, linux, windows, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write

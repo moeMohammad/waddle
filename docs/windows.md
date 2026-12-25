@@ -16,7 +16,7 @@ windows\scripts\build.ps1     # builds everything into windows\build\app
 windows\scripts\install.ps1   # builds, then installs for this user
 ```
 
-- The first build downloads and builds MuPDF into `third_party\mupdf-win`. It takes a few minutes, so allow at least 10. After that, builds take seconds. Leave `WADDLE_MUPDF_NO_LTCG` unset: it's for CI, where it makes linking faster but rendering about 25% slower.
+- The first build downloads and builds MuPDF into `third_party\mupdf-win`. It takes a few minutes, so allow at least 10. After that, builds take seconds. Leave `WADDLE_MUPDF_NO_LTCG` unset: it's for CI, where it makes linking faster but rendering about 25% slower. `third_party\mupdf-win\waddle-build-kind.txt` records which kind was built, and `build-mupdf.ps1` rebuilds MuPDF if it's the other kind or the file is missing. So a MuPDF built before that file was introduced is rebuilt once.
 - `windows\scripts\package.ps1` builds the release downloads into `dist\`: a portable zip and a per-user installer. It needs Inno Setup 6 (`winget install JRSoftware.InnoSetup`). The release workflow runs it. See [releasing.md](releasing.md).
 - `make-icons.ps1` packs the PNGs from `data/icons` into `windows\app\Assets\waddle.ico`. Rerun it if the logo changes.
 - To try a build without installing or disturbing a running copy:

@@ -1,6 +1,10 @@
 # Builds the apps a push affects and runs their tests (see .github/scripts/affected-platforms.sh).
-# release.yml also calls it, and then it always builds all three, so a release is only built
+# release.yml also calls it, and then it always builds all three, so a release is only drafted
 # after everything passes. To test everything by hand: Actions tab -> CI -> Run workflow.
+#
+# MuPDF and the NuGet packages are cached, but only runs on main save them. Other branches can
+# read main's caches, not each other's. When every branch saved its own copies, they filled
+# GitHub's 10 GB limit and pushed main's out, so most new branches rebuilt MuPDF.
 name: CI
 
 on:
@@ -66,8 +70,9 @@ jobs:
           version: '6.8.3'
           cache: true
 
-      - name: Cache MuPDF
-        uses: actions/cache@v6
+      - name: Restore MuPDF
+        id: mupdf
+        uses: actions/cache/restore@v6
         with:
           path: third_party/mupdf
           key: mupdf-${{ hashFiles('mupdf-version.txt') }}-ubuntu-24.04
@@ -92,6 +97,13 @@ jobs:
           cmake --build build -j"$(nproc)"
           ccache --show-stats
 
+      - name: Save MuPDF
+        if: github.ref == 'refs/heads/main' && steps.mupdf.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: third_party/mupdf
+          key: ${{ steps.mupdf.outputs.cache-primary-key }}
+
       - name: Test
         run: cd build && ctest --output-on-failure
 
@@ -113,25 +125,45 @@ jobs:
       # The Windows App SDK and the self-contained .NET runtime. The runtime's version follows
       # the SDK's, so that is in the key too. No restore-keys: package.ps1 collects license
       # files from this folder, so it must hold only what the build uses.
-      - name: Cache NuGet packages
-        uses: actions/cache@v6
+      # Directory.Build.props isn't in the key, or every version bump would empty the cache:
+      # keep package versions in the project files.
+      - name: Restore NuGet packages
+        id: nuget
+        uses: actions/cache/restore@v6
         with:
           path: ~/.nuget/packages
-          key: nuget-${{ steps.dotnet.outputs.dotnet-version }}-${{ hashFiles('windows/**/*.csproj', 'windows/Directory.Build.props') }}
+          key: nuget-${{ steps.dotnet.outputs.dotnet-version }}-${{ hashFiles('windows/**/*.csproj') }}
 
-      - name: Cache MuPDF
-        uses: actions/cache@v6
+      - name: Restore MuPDF
+        id: mupdf
+        uses: actions/cache/restore@v6
         with:
           path: third_party/mupdf-win
-          key: mupdf-${{ hashFiles('mupdf-version.txt') }}-win-x64-v145-noltcg
+          # A lookup also accepts a longer key that starts with this one, so neither this key nor
+          # the one in release.yml (-ltcg) may be the start of the other.
+          key: mupdf-${{ hashFiles('mupdf-version.txt') }}-win-x64-v145-no-ltcg
 
       - name: Test
         shell: pwsh
         run: windows\scripts\test.ps1
 
+      - name: Save MuPDF
+        if: github.ref == 'refs/heads/main' && steps.mupdf.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: third_party/mupdf-win
+          key: ${{ steps.mupdf.outputs.cache-primary-key }}
+
       - name: Build app
         shell: pwsh
         run: windows\scripts\build.ps1
+
+      - name: Save NuGet packages
+        if: github.ref == 'refs/heads/main' && steps.nuget.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.nuget/packages
+          key: ${{ steps.nuget.outputs.cache-primary-key }}
 
   macos:
     name: macOS (build + tests)

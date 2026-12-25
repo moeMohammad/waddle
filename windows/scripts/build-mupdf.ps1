@@ -8,8 +8,13 @@ $Version = (Get-Content (Join-Path $RepoRoot 'mupdf-version.txt') -Raw).Trim()
 $dest = Join-Path $RepoRoot 'third_party\mupdf-win'
 $lib = Join-Path $dest 'platform\win32\x64\Release\libmupdf.lib'
 $header = Join-Path $dest 'include\mupdf\fitz\version.h'
-if ((Test-Path $lib) -and (Select-String -Quiet -SimpleMatch "#define FZ_VERSION `"$Version`"" $header)) {
-    Write-Host "MuPDF $Version already built in third_party\mupdf-win"
+# Which of the two builds this is (see WADDLE_MUPDF_NO_LTCG below). It's written next to the
+# libraries, so the slower one is never taken for the one people run. No file means unknown: rebuild.
+$kind = if ($env:WADDLE_MUPDF_NO_LTCG) { 'no-ltcg' } else { 'ltcg' }
+$kindFile = Join-Path $dest 'waddle-build-kind.txt'
+if ((Test-Path $lib) -and (Select-String -Quiet -SimpleMatch "#define FZ_VERSION `"$Version`"" $header) -and
+    (Test-Path $kindFile) -and (Get-Content $kindFile -Raw).Trim() -eq $kind) {
+    Write-Host "MuPDF $Version ($kind) already built in third_party\mupdf-win"
     exit 0
 }
 
@@ -67,4 +72,5 @@ if ($env:WADDLE_MUPDF_NO_LTCG) { $options += '/p:WholeProgramOptimization=false'
 Invoke-MSBuild (Join-Path $dest 'platform\win32\mupdf.sln') $options
 
 if (-not (Test-Path $lib)) { throw "MuPDF built, but $lib is missing" }
-Write-Host "MuPDF $Version built."
+Set-Content $kindFile $kind
+Write-Host "MuPDF $Version ($kind) built."
