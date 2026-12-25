@@ -227,6 +227,7 @@ private slots:
     void thumbnailCells();
     void thumbnailKeepsCurrentPage();
     void annotationPaneIgnoresOutdatedRows();
+    void saveAsShowsItsOwnBookmarks();
     void twoPageLayout();
     void tryLinksDoesNotBlock();
     void wheelZoomWithCtrlAndSuper();
@@ -2202,6 +2203,45 @@ void WaddleTests::annotationPaneIgnoresOutdatedRows()
     QTest::qWait(500);   // listed again
     click(1);
     QCOMPARE(activated.count(), 3);
+}
+
+// While it exists, answers file dialogs with `path`, replaces an existing file and closes other message boxes.
+class FileDialogAnswer {
+public:
+    explicit FileDialogAnswer(const QString& path)
+    {
+        QObject::connect(&m_timer, &QTimer::timeout, [path] {
+            QWidget* dialog = QApplication::activeModalWidget();
+            if (auto* files = qobject_cast<QFileDialog*>(dialog)) {
+                files->findChild<QLineEdit*>()->setText(path);
+                // Queued: the timer doesn't fire again inside its own slot, where the next question would open.
+                QMetaObject::invokeMethod(files, "accept", Qt::QueuedConnection);
+            } else if (auto* box = qobject_cast<QMessageBox*>(dialog)) {
+                if (QAbstractButton* yes = box->button(QMessageBox::Yes)) yes->click();
+                else box->reject();
+            }
+        });
+        m_timer.start(20);
+    }
+
+private:
+    QTimer m_timer;
+};
+
+void WaddleTests::saveAsShowsItsOwnBookmarks()
+{
+    const QString path = makePdf(QStringLiteral("own-marks.pdf"), 3);
+    Settings::setBookmarks(path, {0, 2});
+    std::unique_ptr<DocumentTab> tab(DocumentTab::open(path, nullptr));
+    auto* bookmarks = qobject_cast<QListWidget*>(tab->findChild<QTabWidget*>()->widget(2));
+    QCOMPARE(bookmarks->count(), 2);
+    const QString copy = m_dir.filePath(QStringLiteral("own-marks-copy.pdf"));
+    FileDialogAnswer answer(copy);
+    QVERIFY(tab->saveAs());
+    QCOMPARE(tab->path(), copy);
+    QCOMPARE(bookmarks->count(), 1);
+    QCOMPARE(bookmarks->item(0)->data(Qt::UserRole).toInt(), -1);   // the hint
+    QCOMPARE(Settings::bookmarks(path), QVector<int>({0, 2}));
 }
 
 void WaddleTests::twoPageLayout()

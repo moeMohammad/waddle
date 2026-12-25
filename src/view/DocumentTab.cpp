@@ -218,6 +218,7 @@ bool DocumentTab::saveAs()
     }
     watchFile();
     emit titleChanged();
+    m_sidebar->reloadBookmarks();   // they belong to the path
     Settings::addRecentFile(m_doc->path());
     return true;
 }
