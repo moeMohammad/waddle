@@ -124,12 +124,9 @@ final class WaddleDocument: NSDocument {
         addWindowController(DocumentWindowController(document: self))
     }
 
-    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
-        if item.action == #selector(printDocument(_:)) || item.action == #selector(runPageLayout(_:)) {
-            guard let pdf else { return false }
-            return !pdf.isLocked && pdf.pageCount > 0
-        }
-        return super.validateUserInterfaceItem(item)
+    var canPrint: Bool {
+        guard let pdf else { return false }
+        return !pdf.isLocked && pdf.pageCount > 0
     }
 
     override func runPageLayout(_ sender: Any?) {
@@ -139,7 +136,7 @@ final class WaddleDocument: NSDocument {
 
     override func printOperation(withSettings printSettings: [NSPrintInfo.AttributeKey: Any]) throws -> NSPrintOperation {
         commitEditing()
-        guard let pdf, !pdf.isLocked, pdf.pageCount > 0 else {
+        guard let pdf, canPrint else {
             throw CocoaError(.featureUnsupported)
         }
         configureDefaultPrintOrientationIfNeeded()

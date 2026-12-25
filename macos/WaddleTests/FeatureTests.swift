@@ -400,12 +400,7 @@ final class FeatureTests: XCTestCase {
     }
 
     @MainActor func testPrintValidationForLockedDocument() throws {
-        let printItem = NSMenuItem(title: "Print…", action: #selector(NSDocument.printDocument(_:)), keyEquivalent: "p")
-        let setupItem = NSMenuItem(title: "Page Setup…", action: #selector(NSDocument.runPageLayout(_:)), keyEquivalent: "p")
-
-        let empty = WaddleDocument()
-        XCTAssertFalse(empty.validateUserInterfaceItem(printItem))
-        XCTAssertFalse(empty.validateUserInterfaceItem(setupItem))
+        XCTAssertFalse(WaddleDocument().canPrint)
 
         let url = TestPDF.tempURL("locked-print")
         defer { try? FileManager.default.removeItem(at: url) }
@@ -413,12 +408,10 @@ final class FeatureTests: XCTestCase {
         let locked = WaddleDocument()
         try locked.read(from: Data(contentsOf: url), ofType: "com.adobe.pdf")
         XCTAssertEqual(locked.pdf?.isLocked, true)
-        XCTAssertFalse(locked.validateUserInterfaceItem(printItem))
-        XCTAssertFalse(locked.validateUserInterfaceItem(setupItem))
+        XCTAssertFalse(locked.canPrint)
 
         XCTAssertEqual(locked.pdf?.unlock(withPassword: "duck"), true)
-        XCTAssertTrue(locked.validateUserInterfaceItem(printItem))
-        XCTAssertTrue(locked.validateUserInterfaceItem(setupItem))
+        XCTAssertTrue(locked.canPrint)
     }
 
     @MainActor func testPrintOrientationAndOptions() throws {

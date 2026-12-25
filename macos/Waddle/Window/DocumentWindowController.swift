@@ -298,8 +298,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
             item.state = search.wholeWord ? .on : .off
             return true
         case #selector(printCurrentDocument(_:)), #selector(pageSetup(_:)):
-            guard let pdf = waddleDocument.pdf else { return false }
-            return !pdf.isLocked && pdf.pageCount > 0
+            return waddleDocument.canPrint
         default:
             return hasPDF
         }
