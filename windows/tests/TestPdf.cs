@@ -66,6 +66,16 @@ internal static class TestPdf
         return writer.Finish(4 + pages.Length * 2, false);
     }
 
+    /// <summary>One empty page and a form marked as signed. The signature itself is missing, which Waddle never checks.</summary>
+    public static byte[] CreateSigned()
+    {
+        var writer = new Writer(null);
+        writer.Add(1, "<< /Type /Catalog /Pages 2 0 R /AcroForm << /SigFlags 3 /Fields [] >> >>");
+        writer.Add(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+        writer.Add(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> >>");
+        return writer.Finish(4, false);
+    }
+
     /// <summary>The start of a PDF that is still being written: a page, but no catalog yet. MuPDF opens it with 0 pages.</summary>
     public static byte[] CreateUnfinished() => Encoding.ASCII.GetBytes(
         "%PDF-1.4\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> >>\nendobj\n");

@@ -189,6 +189,7 @@ public class AnnotationTests : IDisposable
         document.AddNote(0, new PagePoint(100, 100), "A note", s_red);
         document.AddFreeText(0, new PageBounds(100, 200, 300, 240), "Boxed text", 14, s_blue);
         document.AddInk(0, [new PagePoint(50, 300), new PagePoint(100, 320), new PagePoint(150, 300)], 3, s_red);
+        document.AddMarkup(0, MarkupKind.StrikeOut, Line(document), s_blue);
     }
 
     [Theory]
@@ -212,10 +213,15 @@ public class AnnotationTests : IDisposable
     {
         using var document = Open(Sample());
         AddOneOfEach(document);
+        AssertOneOfEach(document);
+    }
 
+    private static void AssertOneOfEach(PdfDocument document)
+    {
         var items = document.GetAnnotations(0, withText: true);
 
-        Assert.Equal([AnnotationType.Highlight, AnnotationType.Underline, AnnotationType.Text, AnnotationType.FreeText, AnnotationType.Ink],
+        Assert.Equal([AnnotationType.Highlight, AnnotationType.Underline, AnnotationType.Text, AnnotationType.FreeText, AnnotationType.Ink,
+                      AnnotationType.StrikeOut],
                      items.Select(item => item.Type));
         Assert.Equal("#FF0000", items[0].Color);
         Assert.Equal("Hello world", items[0].Quoted.Trim());
@@ -223,6 +229,7 @@ public class AnnotationTests : IDisposable
         Assert.Equal("#0000FF", items[3].Color);   // the text colour, not the box's
         Assert.Equal(14, items[3].FontSize);
         Assert.Equal(3, items[4].LineWidth);
+        Assert.Equal("Hello world", items[5].Quoted.Trim());
         Assert.All(items, item => Assert.True(item.Movable));
     }
 
@@ -257,10 +264,10 @@ public class AnnotationTests : IDisposable
         using (var document = Open(path)) {
             AddOneOfEach(document);
             document.Save();
-            Assert.Equal(5, document.GetAnnotations(0).Length);   // the reopened document
+            AssertOneOfEach(document);   // the reopened document
         }
         using var reopened = Open(path);
-        Assert.Equal(5, reopened.GetAnnotations(0).Length);
+        AssertOneOfEach(reopened);
     }
 
     [Fact]
@@ -421,6 +428,8 @@ public class AnnotationTests : IDisposable
 
         var items = document.GetAnnotations(0);
         Assert.Equal(ink.X0 + 10, items[0].Rect.X0, 1);
+        Assert.Equal(ink.Y0 + 10, items[0].Rect.Y0, 1);
+        Assert.Equal(box.X0 - 10, items[1].Rect.X0, 1);
         Assert.Equal(box.Y0 + 5, items[1].Rect.Y0, 1);
     }
 
@@ -490,24 +499,26 @@ public class AnnotationTests : IDisposable
         }
     }
 
-    [Fact]
-    public void AFailedSaveLeavesTheFileAndTheEditsAlone()
+    [Theory]
+    [InlineData(FileShare.None)]   // the original can't even be read, so nothing is written
+    [InlineData(FileShare.Read)]   // the new file is written, but can't be swapped in
+    public void AFailedSaveLeavesTheFileAndTheEditsAlone(FileShare share)
     {
         var path = Sample();
         var original = File.ReadAllBytes(path);
         using var document = Open(path);
         document.AddNote(0, new PagePoint(50, 50), "Note", s_red);
 
-        // Another program holding the file open without sharing makes the swap fail.
-        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None)) {
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, share)) {   // another program has it open
             Assert.Throws<EngineException>(document.Save);
         }
 
         Assert.Equal(original, File.ReadAllBytes(path));
         Assert.Single(document.GetAnnotations(0));
-        Assert.Empty(Directory.GetFiles(_folder.Path, "*.waddle-tmp"));
+        Assert.Equal([path], Directory.GetFiles(_folder.Path));   // no temp file or backup
 
         document.Save();   // works once the file is free, and keeps the note
+        Assert.Equal([path], Directory.GetFiles(_folder.Path));
         using var reopened = Open(path);
         Assert.Single(reopened.GetAnnotations(0));
     }
@@ -677,9 +688,10 @@ public class AnnotationTests : IDisposable
     public void BadIndexIsIgnoredNotACrash()
     {
         using var document = Open(Sample());
+        document.AddNote(0, new PagePoint(50, 50), "Note", s_red);
         document.DeleteAnnotation(0, 99);
         document.SetAnnotationContents(0, 99, "x");
-        Assert.Empty(document.GetAnnotations(0));
+        Assert.Equal("Note", Assert.Single(document.GetAnnotations(0)).Contents);
     }
 
     [Fact]
@@ -688,6 +700,15 @@ public class AnnotationTests : IDisposable
         using var document = Open(Sample());
         Assert.False(document.HasSignatures);
         Assert.False(document.SaveBreaksSignatures);
+
+        using var signed = Open(_folder.Write("signed.pdf", TestPdf.CreateSigned()));
+        Assert.True(signed.HasSignatures);
+        Assert.False(signed.SaveBreaksSignatures);   // an incremental save keeps them valid
+        signed.AddNote(0, new PagePoint(50, 50), "Note", s_red);
+        Assert.False(signed.SaveBreaksSignatures);
+        signed.Undo();
+        signed.Redo();
+        Assert.True(signed.SaveBreaksSignatures);
     }
 
     [Fact]
@@ -817,6 +838,8 @@ public class SettingsTests : IDisposable
         var settings = new AppSettings();
         for (var i = 0; i < 510; ++i) settings.FileStateFor($@"C:\{i}.pdf");
         Assert.Equal(500, settings.Files.Count);
+        Assert.NotNull(settings.GetFileState(@"C:\509.pdf"));
+        Assert.Null(settings.GetFileState(@"C:\0.pdf"));   // the oldest go first
     }
 }
 
@@ -878,7 +901,14 @@ public class InkSmoothingTests
     [Fact]
     public void ASinglePointBecomesADot()
     {
-        Assert.Equal(2, InkSmoothing.Smooth([new PagePoint(5, 5)]).Length);
+        var tap = new PagePoint(5, 5);
+        var dot = InkSmoothing.Smooth([tap]);
+
+        Assert.Equal(2, dot.Length);
+        Assert.Equal(tap, dot[0]);
+        Assert.NotEqual(tap, dot[1]);   // a line without any length wouldn't show
+        Assert.Equal(tap.X, dot[1].X, 0.5f);
+        Assert.Equal(tap.Y, dot[1].Y, 0.5f);
     }
 
     [Fact]
@@ -979,7 +1009,7 @@ public class SmoothScrollerTests
         var position = scroller.Step((0, 0), Frame);
         scroller.Start((0, 900));
         Assert.True(scroller.Active);
-        Assert.True(scroller.Step(position, Frame).Y > position.Y);
+        Assert.InRange(scroller.Step(position, Frame).Y, 100, 900);   // already past the first target
     }
 }
 
@@ -991,10 +1021,14 @@ public class PrintingTests : IDisposable
 
     public void Dispose() => _folder.Dispose();
 
-    private static bool HasPdfPrinter()
+    /// <summary>Skips the test on machines without the optional PDF printer.</summary>
+    private sealed class PdfPrinterFactAttribute : FactAttribute
     {
-        using var printers = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Print\Printers");
-        return printers?.OpenSubKey(PdfPrinter) != null;
+        public PdfPrinterFactAttribute()
+        {
+            using var printer = Microsoft.Win32.Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Control\Print\Printers\{PdfPrinter}");
+            if (printer == null) Skip = $"There is no {PdfPrinter} printer";
+        }
     }
 
     private string Print(PdfDocument document, int pages, int first = -1, int last = -1)
@@ -1005,10 +1039,9 @@ public class PrintingTests : IDisposable
         return output;
     }
 
-    [Fact]
+    [PdfPrinterFact]
     public void PrintsEveryPage()
     {
-        if (!HasPdfPrinter()) return;
         using var document = PdfDocument.Open(_folder.Write("a.pdf", TestPdf.Create([(400, 300), (612, 792), (612, 792)])));
 
         using var printed = PdfDocument.Open(Print(document, 3));
@@ -1016,10 +1049,9 @@ public class PrintingTests : IDisposable
         Assert.Equal(3, printed.PageCount);
     }
 
-    [Fact]
+    [PdfPrinterFact]
     public void PrintsARange()
     {
-        if (!HasPdfPrinter()) return;
         using var document = PdfDocument.Open(_folder.Write("a.pdf", TestPdf.Create([(612, 792), (612, 792), (612, 792), (612, 792)])));
 
         using var printed = PdfDocument.Open(Print(document, 4, 1, 2));
@@ -1027,10 +1059,9 @@ public class PrintingTests : IDisposable
         Assert.Equal(2, printed.PageCount);
     }
 
-    [Fact]
+    [PdfPrinterFact]
     public void ThePrintedPageHasTheContent()
     {
-        if (!HasPdfPrinter()) return;
         using var document = PdfDocument.Open(_folder.Write("a.pdf", TestPdf.Create([(612, 792)])));
 
         using var printed = PdfDocument.Open(Print(document, 1));
@@ -1042,10 +1073,9 @@ public class PrintingTests : IDisposable
         Assert.True(hasRed);
     }
 
-    [Fact]
+    [PdfPrinterFact]
     public void AnnotationsPrint()
     {
-        if (!HasPdfPrinter()) return;
         using var plain = PdfDocument.Open(_folder.Write("plain.pdf", TestPdf.CreateWithText(["Hello world"])));
         using var marked = PdfDocument.Open(_folder.Write("marked.pdf", TestPdf.CreateWithText(["Hello world"])));
         marked.FinishOpen();
@@ -1196,9 +1226,11 @@ public class DocumentSearchTests : IDisposable
 
     private async Task Finish(DocumentSearch search)
     {
+        var waited = Stopwatch.StartNew();
         while (true) {
             lock (_ui) if (!search.Running) return;
-            await Task.Delay(5).WaitAsync(s_timeout);
+            Assert.True(waited.Elapsed < s_timeout, "The search didn't finish");
+            await Task.Delay(5);
         }
     }
 
@@ -1261,7 +1293,7 @@ public class DocumentSearchTests : IDisposable
     [Fact]
     public async Task ANewSearchReplacesTheOld()
     {
-        using var document = Open(["apple pear"]);
+        using var document = Open(["apple apple pear"]);
         using var search = new DocumentSearch(document, () => 1, Post);
 
         lock (_ui) {
@@ -1274,10 +1306,14 @@ public class DocumentSearchTests : IDisposable
     }
 
     [Fact]
-    public void ABlankNeedleClears()
+    public async Task ABlankNeedleClears()
     {
         using var document = Open(["apple"]);
         using var search = new DocumentSearch(document, () => 1, Post);
+        lock (_ui) search.Start("apple", 0, default);
+        await Finish(search);
+        Assert.Single(search.Matches);
+
         lock (_ui) search.Start("   ", 0, default);
         Assert.Empty(search.Matches);
         Assert.False(search.Running);
