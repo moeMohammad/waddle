@@ -33,6 +33,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
@@ -206,6 +207,7 @@ private slots:
     void settingsReachEveryWindow();
     void filesFromLauncher();
     void sidebarActionFollowsRestoredState();
+    void ampersandsAndRecentFiles();
     void mainWindowScreenshot();
     void updateInstallAndRestart();   // last: it quits every window
 
@@ -2182,6 +2184,26 @@ void WaddleTests::sidebarActionFollowsRestoredState()
     QVERIFY(!action->isChecked());
     action->trigger();
     QVERIFY(tab->sidebarVisible());
+}
+
+void WaddleTests::ampersandsAndRecentFiles()
+{
+    const QString path = makePdf(QStringLiteral("R&D.pdf"), 1);
+    MainWindow w;
+    w.show();
+    QVERIFY(w.openFile(path));
+    auto* tabs = w.findChild<QTabWidget*>();
+    QCOMPARE(tabs->tabText(0), QStringLiteral("R&&D.pdf"));
+    QVERIFY(w.windowTitle().contains(QStringLiteral("R&D.pdf")));
+
+    QMenu* recent = nullptr;
+    for (QMenu* m : w.findChildren<QMenu*>())
+        if (m->title() == QStringLiteral("Open &Recent")) recent = m;
+    QVERIFY(recent);
+    emit recent->aboutToShow();
+    QCOMPARE(recent->actions().first()->text(), QStringLiteral("R&&D.pdf"));
+    QCOMPARE(recent->actions().first()->toolTip(), path);
+    QVERIFY(recent->toolTipsVisible());
 }
 
 void WaddleTests::mainWindowScreenshot()

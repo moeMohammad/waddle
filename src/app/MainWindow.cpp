@@ -49,6 +49,9 @@ QIcon themeIcon(std::initializer_list<const char*> names)
     return {};
 }
 
+// Tab and menu texts use & to mark a shortcut letter.
+QString escapeAmpersands(QString text) { return text.replace(QLatin1String("&"), QLatin1String("&&")); }
+
 const char* kOpenFilter = QT_TRANSLATE_NOOP("MainWindow",
     "Documents (*.pdf *.epub *.xps *.oxps *.cbz *.fb2 *.mobi *.svg);;PDF documents (*.pdf);;All files (*)");
 }
@@ -282,6 +285,7 @@ void MainWindow::createMenus()
     QMenu* file = menuBar()->addMenu(tr("&File"));
     file->addAction(m_open);
     m_recentMenu = file->addMenu(themeIcon({"document-open-recent"}), tr("Open &Recent"));
+    m_recentMenu->setToolTipsVisible(true);   // the full path
     connect(m_recentMenu, &QMenu::aboutToShow, this, &MainWindow::updateRecentMenu);
     file->addSeparator();
     file->addAction(m_save);
@@ -523,7 +527,7 @@ bool MainWindow::openFile(const QString& path, const Settings::FileState& state)
     DocumentView* v = tab->view();
     v->setDarkMode(m_dark->isChecked());
 
-    const int idx = m_tabs->addTab(tab, tab->displayName());
+    const int idx = m_tabs->addTab(tab, escapeAmpersands(tab->displayName()));
     connect(tab, &DocumentTab::titleChanged, this, [this, tab] {
         updateTabTitle(tab);
         updateActions();
@@ -585,7 +589,7 @@ void MainWindow::updateTabTitle(DocumentTab* tab)
     const int i = m_tabs->indexOf(tab);
     if (i < 0) return;
     const QString name = tab->displayName();
-    m_tabs->setTabText(i, (tab->isModified() ? QStringLiteral("• ") : QString()) + name);
+    m_tabs->setTabText(i, (tab->isModified() ? QStringLiteral("• ") : QString()) + escapeAmpersands(name));
     m_tabs->setTabToolTip(i, tab->path());
     if (tab == currentTab()) {
         const QString title = tab->document()->title();
@@ -672,7 +676,8 @@ void MainWindow::updateRecentMenu()
     m_recentMenu->clear();
     const QStringList files = Settings::recentFiles();
     for (const QString& f : files) {
-        QAction* a = m_recentMenu->addAction(QFileInfo(f).fileName(), this, [this, f] { openFile(f); });
+        QAction* a = m_recentMenu->addAction(escapeAmpersands(QFileInfo(f).fileName()), this,
+                                             [this, f] { openFile(f); });
         a->setToolTip(f);
         a->setEnabled(QFileInfo::exists(f));
     }
