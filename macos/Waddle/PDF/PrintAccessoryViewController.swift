@@ -18,7 +18,9 @@ final class PrintAccessoryViewController: NSViewController, NSPrintPanelAccessor
     private var fitEntireRadio: NSButton!
     private var fillPaperRadio: NSButton!
     private var copiesPopup: NSPopUpButton!
-    private var printInfoObserver: NSKeyValueObservation?
+    private var printInfoObservers: [NSKeyValueObservation] = []
+    /// The choice under Scale to Fit, which stays the same while Scale is selected.
+    private var fitMode = PrintOptions.ScalingMode.scaleToFit
 
     init(document: PDFDocument) {
         self.pdf = document
@@ -40,13 +42,18 @@ final class PrintAccessoryViewController: NSViewController, NSPrintPanelAccessor
 
     override var representedObject: Any? {
         didSet {
-            printInfoObserver = nil
+            printInfoObservers = []
             guard let info = printInfo else { return }
             if isViewLoaded { syncControls() }
             // Keep the displayed fit % current when the user changes Paper Size or Orientation.
-            printInfoObserver = info.observe(\.paperSize, options: [.new]) { [weak self] _, _ in
-                MainActor.assumeIsolated { self?.updateScaleFieldDisplay() }
-            }
+            printInfoObservers = [
+                info.observe(\.paperSize) { [weak self] _, _ in
+                    MainActor.assumeIsolated { self?.updateScaleFieldDisplay() }
+                },
+                info.observe(\.orientation) { [weak self] _, _ in
+                    MainActor.assumeIsolated { self?.updateScaleFieldDisplay() }
+                },
+            ]
         }
     }
 
@@ -122,12 +129,13 @@ final class PrintAccessoryViewController: NSViewController, NSPrintPanelAccessor
     private func syncControls() {
         let options = self.options
         let mode = options.scalingMode
+        if mode != .scale { fitMode = mode }
         autoRotateCheck.state = options.autoRotate ? .on : .off
         showAnnotationsCheck.state = options.showAnnotations ? .on : .off
         scaleRadio.state = mode == .scale ? .on : .off
         scaleToFitRadio.state = mode != .scale ? .on : .off
-        fitEntireRadio.state = mode != .scaleToFill ? .on : .off
-        fillPaperRadio.state = mode == .scaleToFill ? .on : .off
+        fitEntireRadio.state = fitMode == .scaleToFit ? .on : .off
+        fillPaperRadio.state = fitMode == .scaleToFill ? .on : .off
         fitEntireRadio.isEnabled = mode != .scale
         fillPaperRadio.isEnabled = mode != .scale
         scaleField.isEnabled = mode == .scale
@@ -139,12 +147,15 @@ final class PrintAccessoryViewController: NSViewController, NSPrintPanelAccessor
         guard isViewLoaded else { return }
         let options = self.options
         if options.scalingMode == .scale {
-            scaleField.stringValue = "\(Int(round(options.scalePercent)))%"
+            scaleField.stringValue = Self.percent(options.scalePercent)
         } else if let info = printInfo, let page = pdf.page(at: 0) {
             let pct = PrintOptions.effectiveScalePercent(for: page, info: info, options: options)
             scaleField.stringValue = "\(Int(round(pct)))%"
         }
     }
+
+    /// With up to two decimals: ending an edit can read the field twice, so it must show what was typed.
+    private static func percent(_ value: Double) -> String { String(format: "%g%%", (value * 100).rounded() / 100) }
 
     // MARK: Actions
 
@@ -165,7 +176,7 @@ final class PrintAccessoryViewController: NSViewController, NSPrintPanelAccessor
             }
             opts.scalingMode = .scale
         } else {
-            opts.scalingMode = fillPaperRadio.state == .on ? .scaleToFill : .scaleToFit
+            opts.scalingMode = fitMode
         }
         options = opts
         syncControls()
@@ -203,7 +214,7 @@ final class PrintAccessoryViewController: NSViewController, NSPrintPanelAccessor
         let options = self.options
         let scaleSummary: String
         switch options.scalingMode {
-        case .scale: scaleSummary = "\(Int(round(options.scalePercent)))%"
+        case .scale: scaleSummary = Self.percent(options.scalePercent)
         case .scaleToFit: scaleSummary = "Scale to Fit (Print Entire Image)"
         case .scaleToFill: scaleSummary = "Scale to Fit (Fill Entire Paper)"
         }

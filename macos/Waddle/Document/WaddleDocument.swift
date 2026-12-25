@@ -188,7 +188,14 @@ final class WaddleDocument: NSDocument {
         info.rightMargin = 0
         info.topMargin = 0
         info.bottomMargin = 0
-        info.scalingFactor = 1
+        // Page Setup's Scale. PrintView does the scaling, from the options in the print sheet.
+        if info.scalingFactor != 1 {
+            var options = PrintOptions.read(from: info)
+            options.scalingMode = .scale
+            options.scalePercent = info.scalingFactor * 100
+            options.write(to: info)
+            info.scalingFactor = 1
+        }
         info.horizontalPagination = .clip
         info.verticalPagination = .clip
         info.dictionary().addEntries(from: printSettings)
