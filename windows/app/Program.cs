@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.Windows.AppLifecycle;
+using Waddle.Engine;
 using Windows.ApplicationModel.Activation;
 
 namespace Waddle;
@@ -18,6 +19,7 @@ public static partial class Program
     private const string NewWindowFlag = "--new-window";
 
     public static bool Independent { get; private set; }
+    public static bool RestoreSession { get; private set; }
 
     /// <summary>Set once the first window can open files. Files from another launch wait for it.</summary>
     internal static TaskCompletionSource<App> Ready { get; } = new();
@@ -27,6 +29,7 @@ public static partial class Program
     {
         WinRT.ComWrappersSupport.InitializeComWrappers();
         Independent = args.Contains(NewWindowFlag);
+        RestoreSession = args.Contains(UpdateInstall.RestoreSessionArgument);
         var files = FilesIn(args);
 
         if (!Independent) {
@@ -63,7 +66,8 @@ public static partial class Program
         Task.Run(async () => await running.RedirectActivationToAsync(activation)).Wait();
     }
 
-    private static string[] FilesIn(IEnumerable<string> args) => args.Where(arg => arg is not ("" or NewWindowFlag)).ToArray();
+    private static string[] FilesIn(IEnumerable<string> args) =>
+        args.Where(arg => arg is not ("" or NewWindowFlag or UpdateInstall.RestoreSessionArgument)).ToArray();
 
     private static string[] FilesIn(AppActivationArguments activation)
     {

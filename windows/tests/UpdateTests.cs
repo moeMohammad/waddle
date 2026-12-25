@@ -527,8 +527,8 @@ public class UpdateInstallTests : IDisposable
         var setup = Path.Combine(download, "setup.cmd");
         if (installer != null) File.WriteAllText(setup, installer);
         var app = Path.Combine(HelperFolder, "waddle-test-app.cmd");
-        File.WriteAllText(app, "@mkdir \"%~dp0relaunched\" & exit");
-        var relaunched = Path.Combine(HelperFolder, "relaunched");
+        File.WriteAllText(app, "@mkdir \"%~dp0relaunched %~1\" & exit");
+        var relaunched = Path.Combine(HelperFolder, "relaunched " + UpdateInstall.RestoreSessionArgument);
         var message = Path.Combine(HelperFolder, "message");
 
         // Writes the message to a file instead of showing it. It waits for the relaunch, as a user might.
