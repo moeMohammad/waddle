@@ -239,11 +239,8 @@ final class UpdateController {
         pendingSwap = (staged, version)
         NSApp.terminate(nil)
         // terminate(_:) doesn't return when the app quits. Still here: something stopped it.
-        try? await Task.sleep(for: .seconds(2))
-        if pendingSwap != nil {
-            pendingSwap = nil
-            try? FileManager.default.removeItem(at: staged)
-        }
+        pendingSwap = nil
+        try? FileManager.default.removeItem(at: staged)
     }
 
     private static func canClose(_ document: NSDocument) async -> Bool {
