@@ -11,6 +11,8 @@ public sealed unsafe class PdfDocument : IDisposable
     private const int BytesPerPixel = 4;
     private const int MaxSelectionQuads = 1000;
     private const int FirstSearchQuads = 512;   // grows for a page with more
+    // The outline is the deepest: two levels for each of the core's kMaxOutlineDepth.
+    private static readonly JsonSerializerOptions s_jsonOptions = new() { MaxDepth = 256 };
     private static long s_nextUid;
 
     private readonly DocumentHandle _handle;
@@ -324,7 +326,7 @@ public sealed unsafe class PdfDocument : IDisposable
     public void Dispose() => _handle.Dispose();
 
     private static T Parse<T>(string json) =>
-        JsonSerializer.Deserialize<T>(json) ?? throw new EngineException("The core returned bad JSON");
+        JsonSerializer.Deserialize<T>(json, s_jsonOptions) ?? throw new EngineException("The core returned bad JSON");
 }
 
 /// <summary>A part of a page image, in physical pixels. A zero width means the whole page.</summary>

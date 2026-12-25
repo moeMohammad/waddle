@@ -17,6 +17,7 @@ constexpr float kFallbackWidth = 612;    // US Letter, for broken pages
 constexpr float kFallbackHeight = 792;
 constexpr float kNoteSize = 20;
 constexpr const char* kFreeTextFont = "Helv";
+constexpr int kMaxOutlineDepth = 100;    // PdfDocument.Parse allows for it, and it bounds the recursion
 const char* const kTempSuffix = ".waddle-tmp";
 
 // ---- JSON ----------------------------------------------------------------------------------
@@ -229,7 +230,7 @@ void appendOutline(fz_context* ctx, fz_document* doc, fz_outline* item, std::str
         out += ",\"y\":";
         appendNumber(out, item->y);
         out += ",\"children\":";
-        appendOutline(ctx, doc, item->down, out);
+        appendOutline(ctx, doc, depth < kMaxOutlineDepth ? item->down : nullptr, out, depth + 1);
         out += '}';
     }
     out += ']';

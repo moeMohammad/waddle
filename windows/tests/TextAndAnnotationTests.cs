@@ -150,6 +150,18 @@ public class TextTests : IDisposable
     }
 
     [Theory]
+    [InlineData(40, 40)]
+    [InlineData(5000, 100)]   // deeper levels are left out
+    public void ReadsADeepOutline(int depth, int expected)
+    {
+        using var document = PdfDocument.Open(_folder.Write("deep.pdf", TestPdf.CreateWithDeepOutline(depth)));
+
+        var levels = 0;
+        for (var items = document.GetOutline(); items.Length > 0; items = items[0].Children) ++levels;
+        Assert.Equal(expected, levels);
+    }
+
+    [Theory]
     [InlineData("https://example.com", true)]
     [InlineData("http://example.com", true)]
     [InlineData("mailto:a@example.com", true)]
