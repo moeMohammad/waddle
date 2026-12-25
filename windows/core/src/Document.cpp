@@ -285,22 +285,22 @@ fz_document* Document::openFile(fz_context* ctx, const std::string& path)
 // Swaps in a freshly opened document. The caller has already written its edits to disk.
 void Document::adopt(fz_context* ctx, fz_document* fresh)
 {
-    if (m_ready) {
+    volatile int ok = 1;
+    volatile int pages = 0;
+    fz_try(ctx)
+    {
         // Unlock with the password the user gave the first time.
-        volatile int ok = 1;
-        fz_try(ctx)
-        {
-            if (fz_needs_password(ctx, fresh)) ok = fz_authenticate_password(ctx, fresh, m_password.c_str());
-        }
-        fz_catch(ctx)
-        {
-            fz_drop_document(ctx, fresh);
-            throw MuError(fz_caught_message(ctx));
-        }
-        if (!ok) {
-            fz_drop_document(ctx, fresh);
-            throw MuError("The password for this document is no longer valid");
-        }
+        if (m_ready && fz_needs_password(ctx, fresh)) ok = fz_authenticate_password(ctx, fresh, m_password.c_str());
+        if (ok) pages = fz_count_pages(ctx, fresh);
+    }
+    fz_catch(ctx)
+    {
+        fz_drop_document(ctx, fresh);
+        throw MuError(fz_caught_message(ctx));
+    }
+    if (!ok || pages <= 0) {   // a PDF that another program is still writing can open with no pages
+        fz_drop_document(ctx, fresh);
+        throw MuError(ok ? "The document has no pages" : "The password for this document is no longer valid");
     }
     m_lists.clear(ctx);
     m_texts.clear(ctx);
