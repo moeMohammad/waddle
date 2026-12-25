@@ -19,7 +19,6 @@ final class NoteEditor: NSObject, NSPopoverDelegate {
         let editable = pdfView.commentingAllowed
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 240, height: 160))
         scroll.hasVerticalScroller = true
-        scroll.borderType = .noBorder
         scroll.drawsBackground = false
         let tv = NSTextView(frame: scroll.bounds)
         tv.autoresizingMask = [.width]

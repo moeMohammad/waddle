@@ -29,7 +29,6 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
         let tb = NSToolbar(identifier: "WaddleToolbar")
         tb.delegate = self
         tb.displayMode = .iconOnly
-        tb.allowsUserCustomization = false
         return tb
     }
 
