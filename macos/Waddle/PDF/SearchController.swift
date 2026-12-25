@@ -2,7 +2,7 @@ import AppKit
 import PDFKit
 
 /// Search from the toolbar field: all matches highlighted, Return / ⌘G next, ⇧Return / ⇧⌘G previous.
-final class SearchController: NSObject, NSSearchFieldDelegate, PDFDocumentDelegate {
+final class SearchController: NSObject, NSSearchFieldDelegate, NSMenuItemValidation, PDFDocumentDelegate {
     private unowned let pdfView: PDFView
     private unowned let field: NSSearchField
     var pdf: PDFDocument? {
@@ -46,7 +46,7 @@ final class SearchController: NSObject, NSSearchFieldDelegate, PDFDocumentDelega
         field.target = self
         field.action = #selector(fieldChanged(_:))
         field.sendsSearchStringImmediately = false
-        updateFieldMenu()
+        makeFieldMenu()
     }
 
     // MARK: Options
@@ -62,22 +62,25 @@ final class SearchController: NSObject, NSSearchFieldDelegate, PDFDocumentDelega
     }
 
     private func optionsChanged() {
-        updateFieldMenu()
         if !query.isEmpty { search(query) }
     }
 
     /// The menu behind the magnifying glass in the search field.
-    private func updateFieldMenu() {
+    private func makeFieldMenu() {
         let menu = NSMenu()
-        let items: [(String, Selector, Bool)] = [("Match Case", #selector(toggleMatchCase(_:)), matchCase),
-                                                 ("Whole Words", #selector(toggleWholeWord(_:)), wholeWord)]
-        for (title, action, on) in items {
+        for (title, action) in [("Match Case", #selector(toggleMatchCase(_:))),
+                                ("Whole Words", #selector(toggleWholeWord(_:)))] {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
-            item.state = on ? .on : .off
             menu.addItem(item)
         }
         (field.cell as? NSSearchFieldCell)?.searchMenuTemplate = menu
+    }
+
+    /// The options belong to the app, so another window may have changed them.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        item.state = (item.action == #selector(toggleMatchCase(_:)) ? matchCase : wholeWord) ? .on : .off
+        return true
     }
 
     @objc func toggleMatchCase(_ sender: Any?) { matchCase.toggle() }

@@ -10,6 +10,8 @@ final class TextBoxEditor: NSObject, NSTextViewDelegate {
     private let rect: NSRect
     private let textView: NSTextView
     private let original: String
+    /// The view's scale when the box was opened. A zoom commits the box when the view already has its new scale.
+    private let scale: CGFloat
     private var finished = false
 
     var hasChanges: Bool { textView.string != original }
@@ -17,17 +19,17 @@ final class TextBoxEditor: NSObject, NSTextViewDelegate {
     /// Called once: the text (nil when cancelled) and the box in page space, grown to fit the text.
     var onFinish: ((String?, NSRect) -> Void)?
 
-    init(pdfView: WaddlePDFView, page: PDFPage, rect: NSRect, text: String, color: NSColor) {
+    init(pdfView: WaddlePDFView, page: PDFPage, rect: NSRect, text: String, color: NSColor, fontSize: CGFloat) {
         self.pdfView = pdfView
         self.page = page
         self.rect = rect
         original = text
+        scale = pdfView.scaleFactor
         textView = NSTextView(frame: pdfView.convert(rect, from: page))
         super.init()
-        let scale = pdfView.scaleFactor
         textView.isRichText = false
         textView.allowsUndo = true
-        textView.font = NSFont(name: AnnotationFactory.textFontName, size: AnnotationFactory.textFontSize * scale)
+        textView.font = NSFont(name: AnnotationFactory.textFontName, size: fontSize * scale)
         textView.textColor = color
         textView.insertionPointColor = color
         textView.backgroundColor = NSColor.white.withAlphaComponent(0.92)
@@ -63,7 +65,7 @@ final class TextBoxEditor: NSObject, NSTextViewDelegate {
         // Grow the box downwards (page space: origin is at the bottom) if the text is taller.
         if let lm = textView.layoutManager, let tc = textView.textContainer {
             lm.ensureLayout(for: tc)
-            let needed = lm.usedRect(for: tc).height / pdfView.scaleFactor + 4
+            let needed = lm.usedRect(for: tc).height / scale + 4
             if needed > final.height {
                 final.origin.y = final.maxY - needed
                 final.size.height = needed
@@ -86,8 +88,9 @@ final class TextBoxEditor: NSObject, NSTextViewDelegate {
             cancel()
             return true
         }
-        if sel == #selector(NSResponder.insertNewline(_:)) || sel == Selector(("noop:")),
-           NSApp.currentEvent?.modifierFlags.contains(.command) == true {
+        // ⌘Return arrives as noop:, and so does every other ⌘ shortcut nobody handles.
+        if let e = NSApp.currentEvent, e.type == .keyDown, e.modifierFlags.contains(.command),
+           e.specialKey == .carriageReturn || e.specialKey == .enter {
             commit()
             return true
         }

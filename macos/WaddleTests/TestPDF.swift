@@ -38,6 +38,15 @@ enum TestPDF {
         return PDFDocument(data: data as Data)!
     }
 
+    /// A PDF that needs a password. The owner password lifts the ban on copying.
+    static func encrypted(user: String, owner: String, permissions: PDFAccessPermissions = .allowsCommenting,
+                          _ pdf: PDFDocument = withText(["Secret"])) -> Data {
+        pdf.dataRepresentation(options: [
+            PDFDocumentWriteOption.userPasswordOption: user, PDFDocumentWriteOption.ownerPasswordOption: owner,
+            PDFDocumentWriteOption.accessPermissionsOption: permissions.rawValue,
+        ])!
+    }
+
     /// Four blank pages whose printed numbers are "i", "ii", "1" and an empty one.
     static func withPageLabels() -> PDFDocument {
         fromObjects([
@@ -69,6 +78,29 @@ enum TestPDF {
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>",
             "<< /Type /Annot /Subtype /Ink /Rect [50 50 450 450] /InkList [\(list)] /C [1 0 0] /P 3 0 R >>",
         ])
+    }
+
+    /// One blank page with a text box, as another PDF tool could write it.
+    static func withTextBox(defaultAppearance: String) -> PDFDocument {
+        fromObjects([
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>",
+            "<< /Type /Annot /Subtype /FreeText /Rect [72 500 272 540] /Contents (Text) /DA (\(defaultAppearance)) /P 3 0 R >>",
+        ])
+    }
+
+    /// Each outline item is the only child of the one before.
+    static func withNestedOutline(levels: Int) -> PDFDocument {
+        fromObjects([
+            "<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+            "<< /Type /Outlines /First 5 0 R /Last 5 0 R /Count 1 >>",
+        ] + (0..<levels).map { level in
+            let child = level + 1 < levels ? "/First \(level + 6) 0 R /Last \(level + 6) 0 R /Count 1 " : ""
+            return "<< /Title (Level) /Parent \(level + 4) 0 R \(child)/Dest [3 0 R /Fit] >>"
+        })
     }
 
     private static func fromObjects(_ objects: [String]) -> PDFDocument {
@@ -133,5 +165,34 @@ enum TestPDF {
         XCTAssertTrue(doc.write(to: url, withOptions: options))
         // Load from data, like WaddleDocument does.
         return try XCTUnwrap(PDFDocument(data: Data(contentsOf: url)))
+    }
+}
+
+extension XCTestCase {
+    /// Opens a copy of `pdf` from a temporary file. The window stays off screen.
+    @MainActor func open(_ pdf: PDFDocument) throws -> (doc: WaddleDocument, view: WaddlePDFView, url: URL) {
+        try open(XCTUnwrap(pdf.dataRepresentation()))
+    }
+
+    @MainActor func open(_ data: Data, password: String? = nil) throws
+        -> (doc: WaddleDocument, view: WaddlePDFView, url: URL) {
+        let url = TestPDF.tempURL()
+        try data.write(to: url)
+        let doc = try WaddleDocument(contentsOf: url, ofType: "com.adobe.pdf")
+        if let password {
+            XCTAssertEqual(doc.pdf?.unlock(withPassword: password), true)
+            doc.password = password
+        }
+        doc.makeWindowControllers()
+        addTeardownBlock { @MainActor in
+            doc.close()
+            try FileManager.default.removeItem(at: url)
+        }
+        return (doc, try XCTUnwrap(doc.windowControllers.first as? DocumentWindowController).pdfView, url)
+    }
+
+    @MainActor func wait(for condition: () -> Bool) {
+        let deadline = Date(timeIntervalSinceNow: 5)
+        while !condition(), Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
     }
 }

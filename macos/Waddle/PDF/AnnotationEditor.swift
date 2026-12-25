@@ -97,12 +97,22 @@ final class AnnotationEditor {
         a.color = color
     }
 
-    func setContents(_ a: PDFAnnotation, _ text: String, on page: PDFPage, name: String = "Edit Note") {
+    func setContents(_ a: PDFAnnotation, _ text: String, on page: PDFPage) {
         let old = a.contents ?? ""
         a.contents = text
         refresh(page)
-        undoManager?.registerUndo(withTarget: self) { $0.setContents(a, old, on: page, name: name) }
-        undoManager?.setActionName(name)
+        undoManager?.registerUndo(withTarget: self) { $0.setContents(a, old, on: page) }
+        undoManager?.setActionName("Edit Note")
+    }
+
+    /// Changes the text of a text box, and its bounds to fit the text.
+    func setText(_ a: PDFAnnotation, _ text: String, bounds: NSRect, on page: PDFPage) {
+        let old = (text: a.contents ?? "", bounds: a.bounds)
+        a.contents = text
+        a.bounds = bounds
+        refresh(page)
+        undoManager?.registerUndo(withTarget: self) { $0.setText(a, old.text, bounds: old.bounds, on: page) }
+        undoManager?.setActionName("Edit Text")
     }
 
     func setColor(_ a: PDFAnnotation, _ color: NSColor, on page: PDFPage) {
@@ -115,19 +125,28 @@ final class AnnotationEditor {
     }
 
     func setLineWidth(_ a: PDFAnnotation, _ width: CGFloat, on page: PDFPage) {
-        let old = AnnotationFactory.lineWidth(of: a)
+        setLineWidth(a, width, bounds: AnnotationFactory.inkBounds(of: a, width: width), on: page)
+    }
+
+    private func setLineWidth(_ a: PDFAnnotation, _ width: CGFloat, bounds: NSRect, on page: PDFPage) {
+        let old = (width: AnnotationFactory.lineWidth(of: a), bounds: a.bounds)
         AnnotationFactory.setLineWidth(width, on: a)
+        AnnotationFactory.setInkBounds(bounds, on: a)
         Self.refreshAfterMove(a)
         refresh(page)
-        undoManager?.registerUndo(withTarget: self) { $0.setLineWidth(a, old, on: page) }
+        undoManager?.registerUndo(withTarget: self) { $0.setLineWidth(a, old.width, bounds: old.bounds, on: page) }
         undoManager?.setActionName("Change Line Width")
     }
 
     func setFontSize(_ a: PDFAnnotation, _ size: CGFloat, on page: PDFPage) {
-        let old = AnnotationFactory.fontSize(of: a)
-        AnnotationFactory.setFontSize(size, on: a)
+        setFont(a, NSFont(name: AnnotationFactory.textFontName, size: size), on: page)
+    }
+
+    private func setFont(_ a: PDFAnnotation, _ font: NSFont?, on page: PDFPage) {
+        let old = a.font
+        AnnotationFactory.setFont(font, on: a)
         refresh(page)
-        undoManager?.registerUndo(withTarget: self) { $0.setFontSize(a, old, on: page) }
+        undoManager?.registerUndo(withTarget: self) { $0.setFont(a, old, on: page) }
         undoManager?.setActionName("Change Font Size")
     }
 }

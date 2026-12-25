@@ -78,28 +78,36 @@ enum AnnotationFactory {
         // treats any value starting with "/" as a name, so put the colour operator first.
         // macOS 26 ignores this value and writes a proper string of its own instead
         // ("/Helvetica 12 Tf 0 0 1 rg"), which MuPDF reads the same way.
-        a.setValue(defaultAppearance(color: color) as NSString, forAnnotationKey: .defaultAppearance)
+        setDefaultAppearance(color: color, on: a)
         return a
     }
 
-    static func defaultAppearance(color: NSColor, size: CGFloat = textFontSize) -> String {
+    /// Uses the annotation's font.
+    private static func setDefaultAppearance(color: NSColor, on a: PDFAnnotation) {
         let c = color.usingColorSpace(.sRGB) ?? .black
-        return String(format: "%.3f %.3f %.3f rg /Helv %g Tf",
-                      c.redComponent, c.greenComponent, c.blueComponent, size)
+        let font = a.font.map(\.fontName) ?? textFontName
+        let value = String(format: "%.3f %.3f %.3f rg /%@ %g Tf", c.redComponent, c.greenComponent, c.blueComponent,
+                           font == textFontName ? "Helv" : font, fontSize(of: a))
+        a.setValue(value as NSString, forAnnotationKey: .defaultAppearance)
     }
 
     // MARK: Editing existing annotations
 
     static func color(of a: PDFAnnotation) -> NSColor {
-        subtype(a) == "FreeText" ? (a.fontColor ?? .black) : a.color
+        guard subtype(a) == "FreeText" else { return a.color }
+        guard let color = a.fontColor else { return .black }
+        // PDFKit returns the numbers in /DA as Generic RGB or grey. They are sRGB, so converting would shift them.
+        var parts = [CGFloat](repeating: 0, count: color.numberOfComponents)
+        color.getComponents(&parts)
+        let isRGB = parts.count > 2                             // the last one is the alpha
+        return NSColor(srgbRed: parts[0], green: parts[isRGB ? 1 : 0], blue: parts[isRGB ? 2 : 0], alpha: 1)
     }
 
     static func setColor(_ color: NSColor, on a: PDFAnnotation) {
         switch subtype(a) {
         case "FreeText":
             a.fontColor = color
-            a.setValue(defaultAppearance(color: color, size: fontSize(of: a)) as NSString,
-                       forAnnotationKey: .defaultAppearance)
+            setDefaultAppearance(color: color, on: a)
         case "Highlight":
             a.color = color.withAlphaComponent(0.5)
         default:
@@ -109,11 +117,10 @@ enum AnnotationFactory {
 
     static func fontSize(of a: PDFAnnotation) -> CGFloat { a.font?.pointSize ?? textFontSize }
 
-    static func setFontSize(_ size: CGFloat, on a: PDFAnnotation) {
-        let color = a.fontColor ?? .black
-        a.font = NSFont(name: textFontName, size: size)
-        a.fontColor = color
-        a.setValue(defaultAppearance(color: color, size: size) as NSString, forAnnotationKey: .defaultAppearance)
+    static func setFont(_ font: NSFont?, on a: PDFAnnotation) {
+        let color = color(of: a)
+        a.font = font
+        setColor(color, on: a)
     }
 
     static func lineWidth(of a: PDFAnnotation) -> CGFloat { a.border?.lineWidth ?? 1 }
@@ -123,6 +130,20 @@ enum AnnotationFactory {
         border.lineWidth = width
         a.border = border
         for path in a.paths ?? [] { path.lineWidth = width }
+    }
+
+    /// The bounds an ink annotation needs at this line width. PDFKit clips the drawing to them.
+    static func inkBounds(of a: PDFAnnotation, width: CGFloat) -> NSRect {
+        (a.paths ?? []).reduce(a.bounds) { bounds, path in
+            bounds.union(path.bounds.offsetBy(dx: a.bounds.minX, dy: a.bounds.minY).insetBy(dx: -width * 2, dy: -width * 2))
+        }
+    }
+
+    /// Changes the bounds of an ink annotation without moving its strokes on the page.
+    static func setInkBounds(_ bounds: NSRect, on a: PDFAnnotation) {
+        let shift = AffineTransform(translationByX: a.bounds.minX - bounds.minX, byY: a.bounds.minY - bounds.minY)
+        for path in a.paths ?? [] { path.transform(using: shift) }
+        a.bounds = bounds
     }
 
     /// `points` are in page space. Ink paths are stored relative to the annotation's bounds origin.

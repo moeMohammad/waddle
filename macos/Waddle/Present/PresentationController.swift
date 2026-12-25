@@ -6,7 +6,8 @@ final class PresentationController {
     private let view = PresentationPDFView()
     private var window: PresentationWindow?
     private var activity: NSObjectProtocol?
-    var onExit: ((PDFPage?) -> Void)?
+    /// Called with the number of the page the presentation ended on.
+    var onExit: ((Int?) -> Void)?
 
     /// The screen with this localized name, or nil for "same screen as the window"
     /// (also when that screen is no longer connected).
@@ -45,7 +46,7 @@ final class PresentationController {
     }
 
     func stop() {
-        let page = view.currentPage
+        let page = view.currentPage.flatMap { view.document?.index(for: $0) }
         view.onExit = nil
         window?.close()
         view.document = nil

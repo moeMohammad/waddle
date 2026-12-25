@@ -8,10 +8,13 @@ final class OutlineViewController: NSViewController, NSOutlineViewDataSource, NS
         let label: String
         let outline: PDFOutline
         let children: [Node]
-        init(_ o: PDFOutline) {
+        /// Stops at 100 levels: a crafted file can have enough of them to run out of stack.
+        init(_ o: PDFOutline, level: Int = 0) {
             outline = o
             label = o.label ?? ""
-            children = (0..<o.numberOfChildren).compactMap { o.child(at: $0).map(Node.init) }
+            children = level == 100 ? [] : (0..<o.numberOfChildren).compactMap {
+                o.child(at: $0).map { Node($0, level: level + 1) }
+            }
         }
     }
 

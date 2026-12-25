@@ -53,14 +53,26 @@ extension WaddlePDFView {
     }
 
     func endAnnotationDrag() {
-        guard let d = drag, let s = selected else { drag = nil; return }
-        drag = nil
+        defer { drag = nil }
+        guard let d = drag, let s = selected else { return }
         if d.moved {
-            editor.setBounds(s.annotation, s.annotation.bounds, from: d.original, on: s.page)
-            refreshOverlay()
+            registerMove()
         } else if AnnotationFactory.subtype(s.annotation) == "Text" {
             noteEditor.show(s.annotation, on: s.page, isNew: false)
         }
+    }
+
+    private func registerMove() {
+        guard let d = drag, d.moved, let s = selected else { return }
+        drag?.moved = false
+        editor.setBounds(s.annotation, s.annotation.bounds, from: d.original, on: s.page)
+        refreshOverlay()
+    }
+
+    /// A key can end a move or an erase before the mouse button is up. What it did so far becomes the undo step.
+    func registerInterruptedGesture() {
+        registerMove()
+        endErase()
     }
 
     // MARK: Changing an existing annotation
@@ -180,7 +192,7 @@ extension WaddlePDFView {
             noteEditor.show(hit.annotation, on: hit.page, isNew: false)
             return
         }
-        guard let page = page(for: p, nearest: true) else { return }
+        guard let page = page(for: p, nearest: false) else { return }
         let a = AnnotationFactory.note(at: convert(p, to: page), color: Preferences.color(for: .note))
         // Added without undo: the undo step is registered when the note gets text (NoteEditor).
         page.addAnnotation(a)
@@ -230,9 +242,10 @@ extension WaddlePDFView {
 
     private func openTextBoxEditor(rect: NSRect, page: PDFPage, existing: PDFAnnotation?) {
         textBoxEditor?.commit()
-        let color = existing?.fontColor ?? Preferences.color(for: .textBox)
+        let color = existing.map(AnnotationFactory.color(of:)) ?? Preferences.color(for: .textBox)
         let ed = TextBoxEditor(pdfView: self, page: page, rect: rect, text: existing?.contents ?? "",
-                               color: color)
+                               color: color,
+                               fontSize: existing.map(AnnotationFactory.fontSize(of:)) ?? AnnotationFactory.textFontSize)
         ed.onFinish = { [weak self] text, finalRect in
             guard let self else { return }
             self.textBoxEditor = nil
@@ -243,7 +256,7 @@ extension WaddlePDFView {
                     self.selected = nil
                     self.editor.remove(a, from: page, name: "Delete")
                 } else if text != (a.contents ?? "") {
-                    self.editor.setContents(a, text, on: page, name: "Edit Text")
+                    self.editor.setText(a, text, bounds: finalRect, on: page)
                 }
             } else if !trimmed.isEmpty {
                 let a = AnnotationFactory.freeText(text, in: finalRect, color: color)

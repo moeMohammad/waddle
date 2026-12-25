@@ -115,7 +115,8 @@ final class SidebarViewController: NSViewController {
 
     private func removeBookmark(_ row: Int) {
         guard let path = document.fileURL?.path else { return }
-        Preferences.setBookmarks(Preferences.toggled(bookmarkedPages[row], in: bookmarkedPages), for: path)
+        Preferences.setBookmarks(Preferences.toggled(bookmarkedPages[row], in: Preferences.bookmarks(for: path)),
+                                 for: path)
         reloadBookmarks()
     }
 
@@ -143,6 +144,7 @@ final class SidebarViewController: NSViewController {
     }
 
     private func removeAnnotation(_ row: Int) {
+        guard pdfView.commentingAllowed else { NSSound.beep(); return }
         let item = annotationItems[row]
         if pdfView.selected?.annotation === item.annotation { pdfView.selected = nil }
         pdfView.editor.remove(item.annotation, from: item.page, name: "Delete")

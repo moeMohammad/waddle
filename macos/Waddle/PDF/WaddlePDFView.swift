@@ -8,9 +8,14 @@ final class WaddlePDFView: PDFView {
 
     var tool: ToolMode = .select {
         didSet {
-            if !commentingAllowed, tool.editsAnnotations { tool = .select }
+            if !commentingAllowed, tool.editsAnnotations {
+                tool = .select
+                onSelectionChanged?()                       // the toolbar already shows the refused tool
+            }
             guard tool != oldValue else { return }
             endEditing()
+            registerInterruptedGesture()
+            drag = nil
             overlay.reset()
             selected = nil
             window?.invalidateCursorRects(for: self)
@@ -118,8 +123,9 @@ final class WaddlePDFView: PDFView {
     }
 
     @objc private func undoChanged(_ note: Notification) {
-        if let s = selected, !s.page.annotations.contains(where: { $0 === s.annotation }) { selected = nil }
-        refreshOverlay()
+        guard let s = selected else { return }
+        // Setting it also shows the colour the annotation has now.
+        selected = s.page.annotations.contains { $0 === s.annotation } ? s : nil
     }
 
     /// Recomputes the selection outline in view coordinates (after scrolling, zooming or moving).
@@ -299,6 +305,7 @@ final class WaddlePDFView: PDFView {
             .subtracting([.capsLock, .numericPad, .function])
         if mods.isEmpty {
             if e.keyCode == 53 {                                           // Esc
+                registerInterruptedGesture()
                 if selected != nil { selected = nil } else { tool = .select }
                 return
             }
@@ -315,7 +322,8 @@ final class WaddlePDFView: PDFView {
 
     @discardableResult
     func deleteSelectedAnnotation() -> Bool {
-        guard let s = selected else { return false }
+        guard commentingAllowed, let s = selected else { return false }
+        registerInterruptedGesture()
         selected = nil
         editor.remove(s.annotation, from: s.page, name: "Delete")
         return true
@@ -408,10 +416,26 @@ final class WaddlePDFView: PDFView {
     override func menu(for event: NSEvent) -> NSMenu? {
         let p = convert(event.locationInWindow, from: nil)
         guard tool == .select, commentingAllowed, let hit = editableAnnotation(at: p) else {
-            return super.menu(for: event)
+            return pageMenu(super.menu(for: event))
         }
         selected = hit
         return annotationMenu(for: hit.annotation)
+    }
+
+    /// PDFKit's menu for a page sets its own zoom and layout, behind `zoomMode` and `twoUp`. The items the app
+    /// has too call the app's own actions, and the layouts it doesn't have go.
+    private func pageMenu(_ menu: NSMenu?) -> NSMenu? {
+        for item in menu?.items ?? [] {
+            switch item.action.map(NSStringFromSelector) {
+            case "_setAutoSize:": item.action = #selector(DocumentWindowController.zoomFitWidth(_:))
+            case "_setActualSize:": item.action = #selector(DocumentWindowController.zoomActualSize(_:))
+            case "_setDoublePageScrolling:": item.action = #selector(DocumentWindowController.toggleTwoPages(_:))
+            case "_setSinglePage:", "_setSinglePageScrolling:", "_setDoublePage:": menu?.removeItem(item); continue
+            default: continue
+            }
+            item.target = nil
+        }
+        return menu
     }
 
     /// A text box or note that is open has text that isn't in the document yet.
