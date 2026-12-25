@@ -77,7 +77,7 @@ public:
     int pageCount() const { return m_bounds.size(); }
     QString pageLabel(int page) const;             // printed number, such as "iv"
     int pageForLabel(const QString& text) const;   // a label, else a position; -1 if neither
-    QRectF pageBounds(int page) const;   // PDF points; origin may be non-zero (CropBox)
+    QRectF pageBounds(int page) const;   // PDF points; starts at 0,0 except in malformed files, so use its origin
     quint64 pageVersion(int page) const;
 
     // Returns a kept reference (drop with fz_drop_display_list) or nullptr.
@@ -152,7 +152,8 @@ private:
     QVector<LinkInfo> linksLocked(fz_context* ctx, int page);
     QVector<QVector<QuadF>> searchExact(int page, const QString& needle, SearchOptions options);
     bool edit(int page, const char* opName, const std::function<void(fz_context*, pdf_page*)>& fn);
-    void afterEdit(int page);
+    bool canStep(int (*can)(fz_context*, pdf_document*));
+    void step(void (*fn)(fz_context*, pdf_document*), const char* name);   // undo or redo
     void setModified(bool m);
 
     QString m_path;
@@ -167,7 +168,8 @@ private:
     fz_buffer* m_file = nullptr;   // the bytes m_doc was opened from
     struct stat m_fileId = {};     // what they were read from
 
-    // caches (guarded by m_mutex), small LRUs keyed by page
+    // caches by page (guarded by m_mutex); lists and texts are small LRUs,
+    // links are kept until the page changes
     QHash<int, fz_display_list*> m_lists;
     QVector<int> m_listOrder;
     QHash<int, fz_stext_page*> m_texts;

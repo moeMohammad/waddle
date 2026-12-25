@@ -155,7 +155,7 @@ To add a source file, list it in `add_library(waddle_core …)` in `CMakeLists.t
 - `++generation` (zoom, including a fit mode following a resize, rotation, dark mode, DPR change, scrolling far) makes queued jobs exit early. Change `m_zoom` only through `applyZoom()`, which does this. DPR changes arrive through `QEvent::DevicePixelRatioChange`, with a paint-time fallback check.
 
 ### Coordinates
-`DocumentView::pageTransform(page)` maps PDF page space (points, *including the CropBox origin*) to viewport pixels. It accounts for zoom, rotation, centering, scrolling and DPR snapping. Use `pageToView`, `viewToPageOn`, `viewToPage` and `pageRectToView`. Never hand-roll this math, because the tests check the round trips.
+`DocumentView::pageTransform(page)` maps PDF page space (points; its origin is 0,0 except in malformed files, so never assume it) to viewport pixels. It accounts for zoom, rotation, centering, scrolling and DPR snapping. Use `pageToView`, `viewToPageOn`, `viewToPage` and `pageRectToView`. Never hand-roll this math, because the tests check the round trips.
 
 ### Saving (non-obvious, don't "simplify")
 MuPDF reads pages when they're needed, so `Document` reads the whole file into memory and opens that copy (`m_file`, freed with the document). Another program can then rewrite the file in place without breaking the open document, and an incremental save starts from the bytes that were opened, not from whatever is on disk now. The cost is one file's size of memory per tab.
