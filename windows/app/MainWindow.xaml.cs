@@ -47,7 +47,6 @@ public sealed partial class MainWindow : Window
     private Button _presentButton = null!;
     private PresentationWindow? _presentation;
     private readonly DocumentPrinter _printer;
-    private bool _closeConfirmed;
 
     public MainWindow(string[] initialFiles)
     {
@@ -617,11 +616,10 @@ public sealed partial class MainWindow : Window
 
     private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        if (_closeConfirmed) return;
         args.Cancel = true;
         if (!await ConfirmCloseAsync()) return;
         SaveSession();
-        CloseConfirmed();
+        Close();   // doesn't raise Closing, so this can't ask again
     }
 
     /// <summary>The Save/Discard/Cancel prompt for each tab with unsaved annotations. False if the user cancelled.</summary>
@@ -636,13 +634,6 @@ public sealed partial class MainWindow : Window
             if (!await content.MaybeSaveAsync()) return false;
         }
         return true;
-    }
-
-    /// <summary>Closes without asking again. Call after <see cref="ConfirmCloseAsync"/> and saving the session.</summary>
-    internal void CloseConfirmed()
-    {
-        _closeConfirmed = true;
-        Close();
     }
 
     private void SaveSession()

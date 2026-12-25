@@ -80,7 +80,7 @@ public partial class App : Application
     /// <summary>Closes every window without asking. Call after <see cref="PrepareToQuitAsync"/>.</summary>
     public void QuitConfirmed()
     {
-        foreach (var window in _windows.ToArray()) window.CloseConfirmed();
+        foreach (var window in _windows.ToArray()) window.Close();
     }
 
     /// <summary>Runs on a thread-pool thread, because the launch comes from another process.</summary>
