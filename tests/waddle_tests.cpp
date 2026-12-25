@@ -36,6 +36,7 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPlainTextEdit>
 #include <QPdfWriter>
 #include <QPrinter>
 #include <QPushButton>
@@ -179,7 +180,10 @@ private slots:
     void thumbnailsKeepTheBiggerPlaceholder();
     void fileWatchSurvivesSlowRebuild();
     void failedReloadKeepsTheDocument();
+    void reloadKeepsThePlace();
     void reloadRepeatsTheSearch();
+    void reloadWaitsForTheUser();
+    void changeRightAfterSaveIsReloaded();
     void bookmarksFollowLateLabels();
     void saveCommitsOpenTextBox();
     void externalLinkSchemes();
@@ -1258,6 +1262,42 @@ void WaddleTests::failedReloadKeepsTheDocument()
     QCOMPARE(openDoc(path)->annotations(0).size(), 1);
 }
 
+void WaddleTests::reloadKeepsThePlace()
+{
+    const QString outlined = m_dir.filePath(QStringLiteral("place.pdf"));
+    const auto write = [&](int pages) {
+        QStringList objects{QStringLiteral("<< /Type /Catalog /Pages 2 0 R /Outlines 3 0 R >>"), QString(),
+                            QStringLiteral("<< /First 4 0 R /Last 4 0 R /Count 1 >>"),
+                            QStringLiteral("<< /Title (Chapter) /Parent 3 0 R /Dest [5 0 R /Fit] >>")};
+        QString kids;
+        for (int i = 0; i < pages; ++i) {
+            kids += QStringLiteral("%1 0 R ").arg(i + 5);
+            objects << QStringLiteral("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>");
+        }
+        objects[1] = QStringLiteral("<< /Type /Pages /Kids [%1] /Count %2 >>").arg(kids).arg(pages);
+        writeRawPdf(QStringLiteral("place.pdf"), objects);
+    };
+    write(5);
+    std::unique_ptr<DocumentTab> tab(DocumentTab::open(outlined, nullptr));
+    auto* sidebar = tab->findChild<QTabWidget*>();
+    QCOMPARE(sidebar->currentIndex(), 1);   // the outline, at first
+    sidebar->setCurrentIndex(0);
+    tab->resize(1000, 600);
+    tab->show();
+    QVERIFY(QTest::qWaitForWindowExposed(tab.get()));
+    tab->view()->goToPage(2);
+    QScrollBar* bar = tab->view()->verticalScrollBar();
+    bar->setValue(bar->value() + 300);
+    const int place = bar->value();
+    write(6);   // the tab notices
+    QTRY_COMPARE(tab->document()->pageCount(), 6);
+    QCOMPARE(bar->value(), place);
+    QCOMPARE(sidebar->currentIndex(), 0);
+    write(2);
+    QTRY_COMPARE(tab->document()->pageCount(), 2);
+    QCOMPARE(tab->view()->currentPage(), 1);   // page 3 is gone: the last one
+}
+
 void WaddleTests::reloadRepeatsTheSearch()
 {
     const QString path = makePdf(QStringLiteral("research.pdf"), 6);
@@ -1282,6 +1322,58 @@ void WaddleTests::reloadRepeatsTheSearch()
     search->clear();
     tab->document()->reload();
     QVERIFY(!search->isRunning());
+}
+
+void WaddleTests::reloadWaitsForTheUser()
+{
+    const QString path = makePdf(QStringLiteral("busy.pdf"), 1);
+    {
+        auto doc = openDoc(path);
+        QVERIFY(doc->addNote(0, QPointF(100, 100), QStringLiteral("old"), Qt::yellow));
+        doc->save();
+    }
+    std::unique_ptr<DocumentTab> tab(DocumentTab::open(path, nullptr));
+    AnnotationController* annots = tab->view()->annotations();
+
+    // A note is being edited while another program rewrites the file.
+    annots->selectAnnotation(0, 0);
+    QTimer::singleShot(0, this, [&] {
+        makePdf(QStringLiteral("busy.pdf"), 3);
+        QTest::qWait(1000);
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        dialog->findChild<QPlainTextEdit*>()->setPlainText(QStringLiteral("new"));
+        dialog->accept();
+    });
+    annots->editSelectedNote();
+    QTest::qWait(1000);   // modified now, so it isn't reloaded either
+    QCOMPARE(tab->document()->pageCount(), 1);
+    QCOMPARE(tab->document()->annotations(0)[0].contents, QStringLiteral("new"));
+
+    // A text box that is still open, then given up.
+    tab.reset(DocumentTab::open(path, nullptr));
+    annots = tab->view()->annotations();
+    annots->beginTextBox(0, QPointF(100, 100));
+    annots->endTextBox();
+    makePdf(QStringLiteral("busy.pdf"), 2);
+    QTest::qWait(1000);
+    QVERIFY(annots->isEditingTextBox());
+    QCOMPARE(tab->document()->pageCount(), 3);
+    annots->cancelTextBox();
+    QTRY_COMPARE(tab->document()->pageCount(), 2);
+}
+
+void WaddleTests::changeRightAfterSaveIsReloaded()
+{
+    const QString path = makePdf(QStringLiteral("quick.pdf"), 2);
+    const QByteArray newer = readFile(makePdf(QStringLiteral("quick-newer.pdf"), 5));
+    std::unique_ptr<DocumentTab> tab(DocumentTab::open(path, nullptr));
+    QSignalSpy reloaded(tab->document(), &Document::reloaded);
+    QVERIFY(tab->document()->addNote(0, QPointF(50, 50), QStringLiteral("note"), Qt::yellow));
+    QVERIFY(tab->save());
+    QTest::qWait(700);
+    QCOMPARE(reloaded.count(), 0);   // our own save is no reason to reload
+    rewriteInPlace(path, newer);
+    QTRY_COMPARE(tab->document()->pageCount(), 5);
 }
 
 void WaddleTests::bookmarksFollowLateLabels()

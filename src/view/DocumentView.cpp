@@ -176,7 +176,9 @@ void DocumentView::relayout(bool keepPosition)
     }
     updateScrollBars();
 
-    if (anchorPage >= 0 && !std::isnan(anchorPt.y())) {
+    if (anchorPage >= n) {   // the reloaded file is shorter
+        goToPage(n - 1);
+    } else if (anchorPage >= 0 && !std::isnan(anchorPt.y())) {
         const QPointF v = pageToView(anchorPage, anchorPt);
         verticalScrollBar()->setValue(verticalScrollBar()->value() + int(std::round(v.y())));
     }
@@ -1181,6 +1183,11 @@ void DocumentView::openExternalLink(const QString& uri)
         if (box.exec() != QMessageBox::Open) return;
     }
     QDesktopServices::openUrl(QUrl(uri));
+}
+
+bool DocumentView::isBusy() const
+{
+    return m_press != Press::None || m_annots->isEditingTextBox();
 }
 
 void DocumentView::copySelection()

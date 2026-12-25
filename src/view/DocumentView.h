@@ -76,6 +76,8 @@ public:
     int pageAt(QPointF viewPos) const;                           // -1 if between pages
     QRectF pageViewRect(int page) const;
 
+    bool isBusy() const;   // a mouse or pen drag is going on, or a text box is open
+
     void copySelection();
     void selectAll();
 
