@@ -187,7 +187,7 @@ Behaviour shared with the other apps is in [shared-spec.md](shared-spec.md#updat
 - Privacy: the check sends one request a day to `api.github.com`, with only `User-Agent: Waddle/<version>`. Preferences → "Check for updates automatically" turns it off.
 
 ### UI conventions
-- Every command is a `QAction` added to the main window, so shortcuts work in full screen. Tool letter shortcuts (S H U K N T P E) are safe because text fields swallow printable keys through ShortcutOverride.
+- Every command is a `QAction` added to the main window itself, not only to a menu or the toolbar. Tool letter shortcuts (S H U K N T P E) are safe because text fields swallow printable keys through ShortcutOverride.
 - Tab title prefix `• ` means unsaved changes. Closing a tab or window prompts Save/Discard/Cancel (`DocumentTab::maybeSave`), which commits a text box still being typed first.
 - The session is one flat list of tabs. Quit saves the tabs of every window; otherwise the last window to close saves its own. All of them come back as tabs of one window. Independent `--new-window` instances never save it.
 - Child controllers of `DocumentView` are disconnected in its destructor. Keep it that way: signals emitted during child destruction used to crash.

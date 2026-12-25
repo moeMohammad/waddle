@@ -53,7 +53,7 @@ private:
     DocumentTab* currentTab() const;
     DocumentTab* tabAt(int index) const;
     int findTab(const QString& path) const;
-    bool closeTab(int index);
+    void closeTab(int index);
     void reopenClosedTab();
     void onCurrentTabChanged();
     void updateTabTitle(DocumentTab* tab);

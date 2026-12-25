@@ -27,7 +27,6 @@
 #include <QPainter>
 #include <QScreen>
 #include <QStatusBar>
-#include <QTabBar>
 #include <QTabWidget>
 #include <QTimer>
 #include <QToolBar>
@@ -68,7 +67,6 @@ MainWindow::MainWindow()
     m_tabs->setMovable(true);
     m_tabs->setDocumentMode(true);
     m_tabs->setElideMode(Qt::ElideMiddle);
-    m_tabs->tabBar()->setExpanding(false);
     setCentralWidget(m_tabs);
 
     createActions();
@@ -89,7 +87,6 @@ MainWindow::MainWindow()
 MainWindow::~MainWindow()
 {
     g_windows.removeAll(this);
-    if (m_presentation) m_presentation->close();
 }
 
 // ---------------------------------------------------------------- actions & menus
@@ -99,9 +96,9 @@ void MainWindow::createActions()
     auto make = [this](const QString& text, std::initializer_list<const char*> icons, const QKeySequence& key,
                        auto slot) {
         auto* a = new QAction(themeIcon(icons), text, this);
-        if (!key.isEmpty()) a->setShortcut(key);
+        a->setShortcut(key);
         connect(a, &QAction::triggered, this, slot);
-        addAction(a);   // shortcuts work even when the menu bar is hidden (full screen)
+        addAction(a);
         return a;
     };
     auto withView = [this](auto fn) {
@@ -135,7 +132,7 @@ void MainWindow::createActions()
     m_undo = make(tr("&Undo"), {"edit-undo"}, QKeySequence::Undo, [this] {
         if (auto* t = currentTab()) t->document()->undo();
     });
-    m_redo = make(tr("&Redo"), {"edit-redo"}, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z), [this] {
+    m_redo = make(tr("&Redo"), {"edit-redo"}, QKeySequence(), [this] {
         if (auto* t = currentTab()) t->document()->redo();
     });
     m_redo->setShortcuts({QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z), QKeySequence(Qt::CTRL | Qt::Key_Y)});
@@ -154,7 +151,7 @@ void MainWindow::createActions()
     m_deleteAnnot = make(tr("&Delete Annotation"), {"edit-delete"}, QKeySequence(),
                          withView([](DocumentView* v) { v->annotations()->deleteSelected(); }));
 
-    m_zoomIn = make(tr("Zoom &In"), {"zoom-in"}, QKeySequence(Qt::CTRL | Qt::Key_Equal),
+    m_zoomIn = make(tr("Zoom &In"), {"zoom-in"}, QKeySequence(),
                     withView([](DocumentView* v) { v->zoomIn(); }));
     m_zoomIn->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Equal), QKeySequence(Qt::CTRL | Qt::Key_Plus),
                             QKeySequence::ZoomIn});
@@ -222,11 +219,11 @@ void MainWindow::createActions()
                        withView([](DocumentView* v) { v->jumpToPage(0); }));
     m_lastPage = make(tr("&Last Page"), {"go-last"}, QKeySequence(Qt::CTRL | Qt::Key_End),
                       withView([](DocumentView* v) { v->jumpToPage(v->document()->pageCount() - 1); }));
-    m_nextTab = make(tr("Next &Tab"), {}, QKeySequence(Qt::CTRL | Qt::Key_Tab), [this] {
+    m_nextTab = make(tr("Next &Tab"), {}, QKeySequence(), [this] {
         if (m_tabs->count()) m_tabs->setCurrentIndex((m_tabs->currentIndex() + 1) % m_tabs->count());
     });
     m_nextTab->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Tab), QKeySequence(Qt::CTRL | Qt::Key_PageDown)});
-    m_prevTab = make(tr("Previous T&ab"), {}, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab), [this] {
+    m_prevTab = make(tr("Previous T&ab"), {}, QKeySequence(), [this] {
         if (m_tabs->count()) m_tabs->setCurrentIndex((m_tabs->currentIndex() - 1 + m_tabs->count()) % m_tabs->count());
     });
     m_prevTab->setShortcuts({QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Backtab),
@@ -234,9 +231,7 @@ void MainWindow::createActions()
     for (int i = 1; i <= 9; ++i) {
         auto* a = new QAction(this);
         a->setShortcut(QKeySequence(Qt::ALT | Qt::Key(Qt::Key_0 + i)));
-        connect(a, &QAction::triggered, this, [this, i] {
-            if (i - 1 < m_tabs->count()) m_tabs->setCurrentIndex(i - 1);
-        });
+        connect(a, &QAction::triggered, this, [this, i] { m_tabs->setCurrentIndex(i - 1); });
         addAction(a);
     }
 
@@ -396,7 +391,7 @@ void MainWindow::createToolBar()
     m_zoomBox->setMinimumContentsLength(9);
     m_zoomBox->addItem(tr("Fit Width"), -1);
     m_zoomBox->addItem(tr("Fit Page"), -2);
-    for (int z : {50, 75, 100, 125, 150, 200, 300, 400}) m_zoomBox->addItem(QStringLiteral("%1%").arg(z), z);
+    for (int z : {50, 75, 100, 125, 150, 200, 300, 400}) m_zoomBox->addItem(QStringLiteral("%1%").arg(z));
     m_zoomBox->setToolTip(tr("Zoom"));
     auto applyZoom = [this] {
         auto* t = currentTab();
@@ -424,9 +419,7 @@ void MainWindow::createToolBar()
     tb->addAction(m_rotateCw);
     tb->addSeparator();
 
-    for (ToolMode m : {ToolMode::Browse, ToolMode::Select, ToolMode::Highlight, ToolMode::Underline,
-                       ToolMode::StrikeOut, ToolMode::Note, ToolMode::FreeText, ToolMode::Pen, ToolMode::Eraser})
-        tb->addAction(m_toolActions.value(int(m)));
+    tb->addActions(m_toolGroup->actions());
 
     m_colorButton = new QToolButton(tb);
     m_colorButton->setToolTip(tr("Annotation color"));
@@ -439,8 +432,7 @@ void MainWindow::createToolBar()
     m_widthBox->setDecimals(1);
     m_widthBox->setSuffix(tr(" pt"));
     connect(m_widthBox, &QDoubleSpinBox::valueChanged, this, [this](double v) {
-        const ToolMode tool = currentTool();
-        if (tool == ToolMode::FreeText) ToolOptions::instance().fontSize = v;
+        if (currentTool() == ToolMode::FreeText) ToolOptions::instance().fontSize = v;
         else ToolOptions::instance().penWidth = v;
         Settings::saveToolOptions();
     });
@@ -498,10 +490,8 @@ bool MainWindow::openFile(const QString& path, const Settings::FileState& state)
     if (!tab) return false;
     DocumentView* v = tab->view();
     v->setDarkMode(m_dark->isChecked());
-    v->setTool(currentTool());
 
     const int idx = m_tabs->addTab(tab, tab->displayName());
-    updateTabTitle(tab);
     connect(tab, &DocumentTab::titleChanged, this, [this, tab] {
         updateTabTitle(tab);
         updateActions();
@@ -537,18 +527,16 @@ bool MainWindow::openFile(const QString& path, const Settings::FileState& state)
     return true;
 }
 
-bool MainWindow::closeTab(int index)
+void MainWindow::closeTab(int index)
 {
     DocumentTab* tab = tabAt(index);
-    if (!tab) return true;
-    if (!tab->maybeSave()) return false;
+    if (!tab || !tab->maybeSave()) return;
     tab->saveState();
     m_closed.append({tab->path(), tab->state()});
     if (m_closed.size() > 20) m_closed.removeFirst();
     m_tabs->removeTab(index);
     tab->deleteLater();
     updateActions();
-    return true;
 }
 
 void MainWindow::reopenClosedTab()
@@ -591,7 +579,7 @@ void MainWindow::updateActions()
     DocumentTab* t = currentTab();
     const bool has = t != nullptr;
     const bool pdf = has && t->document()->isPdf();
-    for (QAction* a : {m_saveAs, m_closeTabAct, m_print, m_copy, m_selectAll, m_find, m_findNext, m_findPrev, m_zoomIn,
+    for (QAction* a : {m_closeTabAct, m_print, m_copy, m_selectAll, m_find, m_findNext, m_findPrev, m_zoomIn,
                        m_zoomOut, m_zoomReset, m_fitWidth, m_fitPage, m_rotateCw, m_rotateCcw, m_presentStart,
                        m_presentCurrent, m_goTo, m_nextPage, m_prevPage, m_firstPage, m_lastPage, m_sidebar,
                        m_twoPage, m_bookmark})
@@ -613,12 +601,8 @@ void MainWindow::updateActions()
     m_zoomBox->setEnabled(has);
     updatePageWidgets();
     updateZoomWidgets();
-    if (t) {
-        m_permanentStatus->setText(pdf ? QString() : tr("Read-only format"));
-        if (!pdf && toolNeedsPdf(t->view()->tool())) setTool(ToolMode::Select);
-    } else {
-        m_permanentStatus->clear();
-    }
+    m_permanentStatus->setText(has && !pdf ? tr("Read-only format") : QString());
+    if (has && !pdf && toolNeedsPdf(t->view()->tool())) setTool(ToolMode::Select);
 }
 
 void MainWindow::updatePageWidgets()
@@ -673,7 +657,7 @@ ToolMode MainWindow::currentTool() const
 
 void MainWindow::setTool(ToolMode tool)
 {
-    if (QAction* a = m_toolActions.value(int(tool))) a->setChecked(true);
+    m_toolActions.value(int(tool))->setChecked(true);
     if (auto* t = currentTab()) t->view()->setTool(tool);
     updateColorButton();
 }
@@ -744,12 +728,8 @@ void MainWindow::startPresentation(bool fromCurrent)
 
 void MainWindow::toggleFullScreen()
 {
-    if (isFullScreen()) {
-        showNormal();
-        menuBar()->show();
-    } else {
-        showFullScreen();
-    }
+    if (isFullScreen()) showNormal();
+    else showFullScreen();
     m_fullScreen->setChecked(isFullScreen());
 }
 
@@ -792,7 +772,7 @@ void MainWindow::restoreSession()
     int current = 0;
     const auto entries = Settings::session(&current);
     for (const auto& e : entries) openFile(e.path, e.state);
-    if (current >= 0 && current < m_tabs->count()) m_tabs->setCurrentIndex(current);
+    m_tabs->setCurrentIndex(current);
 }
 
 void MainWindow::saveSession()
