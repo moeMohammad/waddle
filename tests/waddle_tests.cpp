@@ -210,6 +210,7 @@ private slots:
     void ampersandsAndRecentFiles();
     void fullScreenKeepsMaximized();
     void sessionRestoresCurrentTab();
+    void unpluggedPresentationScreen();
     void mainWindowScreenshot();
     void updateInstallAndRestart();   // last: it quits every window
 
@@ -2240,6 +2241,15 @@ void WaddleTests::sessionRestoresCurrentTab()
     QCOMPARE(tabs->count(), 2);
     QCOMPARE(tabs->tabText(tabs->currentIndex()), QStringLiteral("session-b.pdf"));
     Settings::setSession({}, 0);
+}
+
+void WaddleTests::unpluggedPresentationScreen()
+{
+    Settings::setPresentationScreen(QStringLiteral("HDMI-9"));
+    PreferencesDialog dlg;
+    dlg.accept();
+    QCOMPARE(Settings::presentationScreen(), QStringLiteral("HDMI-9"));
+    Settings::setPresentationScreen(QString());
 }
 
 void WaddleTests::mainWindowScreenshot()
