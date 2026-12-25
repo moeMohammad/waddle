@@ -157,6 +157,24 @@ final class FeatureTests: XCTestCase {
             """)
     }
 
+    /// The Linux and Windows apps mark several lines with one annotation.
+    @MainActor func testMarkupOverSeveralLinesQuotesOnlyTheMarkedWords() throws {
+        let doc = TestPDF.withText(["one two three", "four five six", "seven eight nine"])
+        let page = try XCTUnwrap(doc.page(at: 0))
+        let lines = try ["three", "four five six", "seven"].map {
+            try XCTUnwrap(doc.findString($0, withOptions: []).first).bounds(for: page)
+        }
+        let bounds = lines.reduce(lines[0]) { $0.union($1) }
+        let a = AnnotationFactory.markup(bounds: bounds, type: .highlight, color: .yellow)
+        a.quadrilateralPoints = lines.map { $0.offsetBy(dx: -bounds.minX, dy: -bounds.minY) }.flatMap { r in
+            [NSPoint(x: r.minX, y: r.maxY), NSPoint(x: r.maxX, y: r.maxY),
+             NSPoint(x: r.minX, y: r.minY), NSPoint(x: r.maxX, y: r.minY)].map(NSValue.init(point:))
+        }
+        page.addAnnotation(a)
+        XCTAssertEqual(AnnotationIndex.items(in: doc).map(\.quoted), ["three four five six seven"])
+        XCTAssertEqual(AnnotationIndex.items(in: try TestPDF.roundTrip(doc)).map(\.quoted), ["three four five six seven"])
+    }
+
     /// The export must match the other apps byte for byte.
     @MainActor func testMarkdownFormat() throws {
         let page = try XCTUnwrap(TestPDF.blank(pages: 1).page(at: 0))

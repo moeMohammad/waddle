@@ -32,10 +32,21 @@ enum AnnotationIndex {
     private static func item(_ a: PDFAnnotation, on page: PDFPage, index: Int) -> AnnotationItem {
         let subtype = AnnotationFactory.subtype(a)
         let isMarkup = ["Highlight", "Underline", "StrikeOut"].contains(subtype)
-        let quoted = isMarkup ? page.selection(for: a.bounds)?.string ?? "" : ""
+        let quoted = isMarkup ? markedText(a, on: page)?.string ?? "" : ""
         return AnnotationItem(annotation: a, page: page, pageIndex: index,
                               pageName: PageLabels.name(of: page, index: index), kind: kinds[subtype] ?? subtype,
                               quoted: clean(quoted), note: clean(a.contents ?? ""))
+    }
+
+    /// The Linux and Windows apps mark several lines with one annotation that has a quad per line. Its bounds also
+    /// hold text the user didn't mark, before the start of the first line and after the end of the last one.
+    private static func markedText(_ a: PDFAnnotation, on page: PDFPage) -> PDFSelection? {
+        let points = (a.quadrilateralPoints ?? []).map(\.pointValue)
+        guard points.count > 4 else { return page.selection(for: a.bounds) }
+        let first = points.prefix(4), last = points.suffix(4)
+        let start = NSPoint(x: a.bounds.minX + first.map(\.x).min()!, y: a.bounds.minY + first.map(\.y).reduce(0, +) / 4)
+        let end = NSPoint(x: a.bounds.minX + last.map(\.x).max()!, y: a.bounds.minY + last.map(\.y).reduce(0, +) / 4)
+        return page.selection(from: start, to: end)
     }
 
     private static func clean(_ s: String) -> String {
