@@ -18,6 +18,7 @@
 #include "view/AnnotationPane.h"
 #include "view/DocumentTab.h"
 #include "view/DocumentView.h"
+#include "view/Sidebar.h"
 #include "view/SmoothScroller.h"
 
 #include <QApplication>
@@ -33,6 +34,7 @@
 #include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListView>
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
@@ -49,6 +51,7 @@
 #include <QTemporaryDir>
 #include <QTextEdit>
 #include <QScrollBar>
+#include <QTreeView>
 #include <QWheelEvent>
 #include <QtTest>
 
@@ -192,7 +195,7 @@ private slots:
     void reloadRepeatsTheSearch();
     void reloadWaitsForTheUser();
     void changeRightAfterSaveIsReloaded();
-    void bookmarksFollowLateLabels();
+    void sidebarFollowsLateLabels();
     void saveCommitsOpenTextBox();
     void leavingTextBoxKeepsTheNewFocus();
     void textBoxContextMenu();
@@ -221,6 +224,8 @@ private slots:
     void destinationsOnRotatedPages();
     void closingSearchBarStopsSearch();
     void previousMatchBeforeTheFirst();
+    void thumbnailCells();
+    void thumbnailKeepsCurrentPage();
     void twoPageLayout();
     void tryLinksDoesNotBlock();
     void wheelZoomWithCtrlAndSuper();
@@ -1394,10 +1399,11 @@ void WaddleTests::changeRightAfterSaveIsReloaded()
     QTRY_COMPARE(tab->document()->pageCount(), 5);
 }
 
-void WaddleTests::bookmarksFollowLateLabels()
+void WaddleTests::sidebarFollowsLateLabels()
 {
     // Over 300 pages, the labels are read in the background.
-    QStringList objects{QStringLiteral("<< /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [0 << /S /r >> 16 << /S /D >>] >> >>"),
+    QStringList objects{QStringLiteral("<< /Type /Catalog /Pages 2 0 R /Outlines 313 0 R "
+                                       "/PageLabels << /Nums [0 << /S /r >> 16 << /S /D >>] >> >>"),
                         QString()};
     QString kids;
     for (int i = 0; i < 310; ++i) {
@@ -1405,11 +1411,15 @@ void WaddleTests::bookmarksFollowLateLabels()
         objects << QStringLiteral("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>");
     }
     objects[1] = QStringLiteral("<< /Type /Pages /Kids [%1] /Count 310 >>").arg(kids);
+    objects << QStringLiteral("<< /First 314 0 R /Last 314 0 R /Count 1 >>")
+            << QStringLiteral("<< /Title (Intro) /Parent 313 0 R /Dest [19 0 R /Fit] >>");
     const QString path = writeRawPdf(QStringLiteral("late-labels.pdf"), objects);
     Settings::setBookmarks(path, {16});
     std::unique_ptr<DocumentTab> tab(DocumentTab::open(path, nullptr));
-    auto* bookmarks = qobject_cast<QListWidget*>(tab->findChild<QTabWidget*>()->widget(2));
-    QTRY_COMPARE(bookmarks->item(0)->text(), QStringLiteral("Page 1"));
+    auto* sidebar = tab->findChild<QTabWidget*>();
+    QTRY_COMPARE(qobject_cast<QListWidget*>(sidebar->widget(2))->item(0)->text(), QStringLiteral("Page 1"));
+    const QAbstractItemModel* outline = qobject_cast<QTreeView*>(sidebar->widget(1))->model();
+    QCOMPARE(outline->index(0, 0).data(Qt::ToolTipRole).toString(), QStringLiteral("Intro (page 1)"));
 }
 
 void WaddleTests::saveCommitsOpenTextBox()
@@ -2107,6 +2117,62 @@ void WaddleTests::previousMatchBeforeTheFirst()
     search.start(QStringLiteral("Hello Waddle"), 4);
     QTRY_VERIFY(!search.isRunning());
     QCOMPARE(picked, 2);
+}
+
+void WaddleTests::thumbnailCells()
+{
+    const auto open = [&](const QString& name, const QString& lastBox) {
+        const QString page = QStringLiteral("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>");
+        const QString path = writeRawPdf(name, {
+            QStringLiteral("<< /Type /Catalog /Pages 2 0 R >>"),
+            QStringLiteral("<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>"), page, page,
+            QStringLiteral("<< /Type /Page /Parent 2 0 R /MediaBox [%1] >>").arg(lastBox)});
+        std::unique_ptr<DocumentTab> tab(DocumentTab::open(path, nullptr));
+        tab->resize(1000, 700);
+        tab->show();
+        return tab;
+    };
+    const auto imageSize = [](QListView* list, int page) {
+        return list->model()->index(page, 0).data(Qt::DecorationRole).value<QPixmap>().deviceIndependentSize();
+    };
+    for (const char* lastBox : {"0 0 792 612", "0 0 612 792", "0 0 100 792"}) {
+        auto tab = open(QStringLiteral("cells.pdf"), QString::fromLatin1(lastBox));
+        QVERIFY(QTest::qWaitForWindowExposed(tab.get()));
+        auto* list = qobject_cast<QListView*>(tab->findChild<QTabWidget*>()->widget(0));
+        const QSize cell = list->visualRect(list->model()->index(0, 0)).size();
+        for (int page : {0, 2}) {
+            QVERIFY(imageSize(list, page).height() > 90);
+            QVERIFY(cell.width() >= imageSize(list, page).width());
+            QVERIFY(cell.height() >= imageSize(list, page).height() + list->fontMetrics().height());
+        }
+    }
+    auto tab = open(QStringLiteral("strip.pdf"), QStringLiteral("0 0 2 14400"));
+    auto* list = qobject_cast<QListView*>(tab->findChild<QTabWidget*>()->widget(0));
+    QVERIFY(imageSize(list, 2).height() > 100);
+    QVERIFY(imageSize(list, 2).height() <= ThumbnailModel::kMaxHeight + 1);
+}
+
+void WaddleTests::thumbnailKeepsCurrentPage()
+{
+    const QString path = makePdf(QStringLiteral("current.pdf"), 5);
+    std::unique_ptr<DocumentTab> tab(DocumentTab::open(path, nullptr));
+    tab->resize(1000, 700);
+    tab->show();
+    QVERIFY(QTest::qWaitForWindowExposed(tab.get()));
+    auto* list = qobject_cast<QListView*>(tab->findChild<QTabWidget*>()->widget(0));
+    const auto highlighted = [&] {
+        const QModelIndexList rows = list->selectionModel()->selectedIndexes();
+        return rows.size() == 1 ? rows[0].row() : -1;
+    };
+    tab->view()->goToPage(3);
+    QCOMPARE(highlighted(), 3);
+    QVERIFY(tab->document()->addNote(3, QPointF(50, 50), QStringLiteral("note"), Qt::yellow));
+    tab->document()->undo();
+    QCOMPARE(highlighted(), 3);
+    QVERIFY(tab->save());
+    QCOMPARE(highlighted(), 3);
+    tab->document()->reload();
+    QCOMPARE(highlighted(), 3);
 }
 
 void WaddleTests::twoPageLayout()

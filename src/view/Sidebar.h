@@ -21,10 +21,13 @@ public:
     int rowCount(const QModelIndex& parent = {}) const override;
     QVariant data(const QModelIndex& index, int role) const override;
     void reset();
+    int tallest() const;   // logical px
 
     static constexpr int kWidth = 120;   // logical px
+    static constexpr int kMaxHeight = 2 * kWidth;
 
 private:
+    double scale(int page) const;   // logical px per point
     std::shared_ptr<Document> m_doc;
     QWidget* m_view;
     std::shared_ptr<std::atomic<int>> m_generation;
@@ -53,4 +56,5 @@ private:
     QTreeView* m_outline;
     QStandardItemModel* m_outlineModel;
     QListWidget* m_bookmarks;
+    int m_currentPage = 0;
 };
