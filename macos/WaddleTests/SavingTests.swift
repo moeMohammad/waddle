@@ -5,33 +5,6 @@ import XCTest
 
 /// Saving through a real WaddleDocument and its window, the way the menus and close prompts do it.
 final class SavingTests: XCTestCase {
-    /// Opens a copy of `pdf` from a temporary file. The window stays off screen.
-    @MainActor private func open(_ pdf: PDFDocument) throws -> (doc: WaddleDocument, view: WaddlePDFView, url: URL) {
-        try open(XCTUnwrap(pdf.dataRepresentation()))
-    }
-
-    @MainActor private func open(_ data: Data, password: String? = nil) throws
-        -> (doc: WaddleDocument, view: WaddlePDFView, url: URL) {
-        let url = TestPDF.tempURL()
-        try data.write(to: url)
-        let doc = try WaddleDocument(contentsOf: url, ofType: "com.adobe.pdf")
-        if let password {
-            XCTAssertEqual(doc.pdf?.unlock(withPassword: password), true)
-            doc.password = password
-        }
-        doc.makeWindowControllers()
-        addTeardownBlock { @MainActor in
-            doc.close()
-            try FileManager.default.removeItem(at: url)
-        }
-        return (doc, try XCTUnwrap(doc.windowControllers.first as? DocumentWindowController).pdfView, url)
-    }
-
-    @MainActor private func wait(for condition: () -> Bool) {
-        let deadline = Date(timeIntervalSinceNow: 5)
-        while !condition(), Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
-    }
-
     /// Saves like the Save button of a close or quit prompt: NSDocument calls this one, not `save(_:)`.
     /// Returns what the prompt is told, which decides whether the window closes.
     @MainActor private func saveFromPrompt(_ doc: WaddleDocument) -> Bool? {

@@ -230,9 +230,10 @@ extension WaddlePDFView {
 
     private func openTextBoxEditor(rect: NSRect, page: PDFPage, existing: PDFAnnotation?) {
         textBoxEditor?.commit()
-        let color = existing?.fontColor ?? Preferences.color(for: .textBox)
+        let color = existing.map(AnnotationFactory.color(of:)) ?? Preferences.color(for: .textBox)
         let ed = TextBoxEditor(pdfView: self, page: page, rect: rect, text: existing?.contents ?? "",
-                               color: color)
+                               color: color,
+                               fontSize: existing.map(AnnotationFactory.fontSize(of:)) ?? AnnotationFactory.textFontSize)
         ed.onFinish = { [weak self] text, finalRect in
             guard let self else { return }
             self.textBoxEditor = nil
@@ -243,7 +244,7 @@ extension WaddlePDFView {
                     self.selected = nil
                     self.editor.remove(a, from: page, name: "Delete")
                 } else if text != (a.contents ?? "") {
-                    self.editor.setContents(a, text, on: page, name: "Edit Text")
+                    self.editor.setText(a, text, bounds: finalRect, on: page)
                 }
             } else if !trimmed.isEmpty {
                 let a = AnnotationFactory.freeText(text, in: finalRect, color: color)

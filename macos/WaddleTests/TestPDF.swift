@@ -79,6 +79,16 @@ enum TestPDF {
         ])
     }
 
+    /// One blank page with a text box, as another PDF tool could write it.
+    static func withTextBox(defaultAppearance: String) -> PDFDocument {
+        fromObjects([
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>",
+            "<< /Type /Annot /Subtype /FreeText /Rect [72 500 272 540] /Contents (Text) /DA (\(defaultAppearance)) /P 3 0 R >>",
+        ])
+    }
+
     private static func fromObjects(_ objects: [String]) -> PDFDocument {
         var out = "%PDF-1.7\n"
         var offsets: [Int] = []
@@ -141,5 +151,34 @@ enum TestPDF {
         XCTAssertTrue(doc.write(to: url, withOptions: options))
         // Load from data, like WaddleDocument does.
         return try XCTUnwrap(PDFDocument(data: Data(contentsOf: url)))
+    }
+}
+
+extension XCTestCase {
+    /// Opens a copy of `pdf` from a temporary file. The window stays off screen.
+    @MainActor func open(_ pdf: PDFDocument) throws -> (doc: WaddleDocument, view: WaddlePDFView, url: URL) {
+        try open(XCTUnwrap(pdf.dataRepresentation()))
+    }
+
+    @MainActor func open(_ data: Data, password: String? = nil) throws
+        -> (doc: WaddleDocument, view: WaddlePDFView, url: URL) {
+        let url = TestPDF.tempURL()
+        try data.write(to: url)
+        let doc = try WaddleDocument(contentsOf: url, ofType: "com.adobe.pdf")
+        if let password {
+            XCTAssertEqual(doc.pdf?.unlock(withPassword: password), true)
+            doc.password = password
+        }
+        doc.makeWindowControllers()
+        addTeardownBlock { @MainActor in
+            doc.close()
+            try FileManager.default.removeItem(at: url)
+        }
+        return (doc, try XCTUnwrap(doc.windowControllers.first as? DocumentWindowController).pdfView, url)
+    }
+
+    @MainActor func wait(for condition: () -> Bool) {
+        let deadline = Date(timeIntervalSinceNow: 5)
+        while !condition(), Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
     }
 }
