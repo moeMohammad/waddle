@@ -146,10 +146,45 @@ final class FeatureTests: XCTestCase {
         XCTAssertEqual(items[1].note, "Check this")
 
         let markdown = AnnotationIndex.markdown(title: "paper.pdf", items: items)
-        XCTAssertTrue(markdown.hasPrefix("# Annotations: paper.pdf\n"))
-        XCTAssertTrue(markdown.contains("## Page 1\n"))
-        XCTAssertTrue(markdown.contains("- **Note:** Check this\n"))
-        XCTAssertTrue(markdown.contains("- **Drawing**\n"))
+        XCTAssertEqual(markdown, """
+            # Annotations: paper.pdf
+
+            ## Page 1
+
+            - **Highlight:** "\(items[0].quoted)"
+            - **Note:** Check this
+            - **Drawing**
+
+            """)
+    }
+
+    /// The export must match the other apps byte for byte.
+    @MainActor func testMarkdownFormat() throws {
+        let page = try XCTUnwrap(TestPDF.blank(pages: 1).page(at: 0))
+        func item(_ index: Int, _ label: String, _ kind: String, quoted: String = "", note: String = "") -> AnnotationItem {
+            AnnotationItem(annotation: PDFAnnotation(), page: page, pageIndex: index, pageName: label, kind: kind,
+                           quoted: quoted, note: note)
+        }
+        XCTAssertEqual(AnnotationIndex.markdown(title: "paper.pdf", items: [
+            item(1, "ii", "Highlight", quoted: "marked words", note: "why they matter"),
+            item(1, "ii", "Strike-out", quoted: "wrong words"),
+            item(4, "3", "Text box", note: "typed"),
+            item(4, "3", "Drawing"),
+        ]), """
+            # Annotations: paper.pdf
+
+            ## Page ii
+
+            - **Highlight:** "marked words"
+              - Note: why they matter
+            - **Strike-out:** "wrong words"
+
+            ## Page 3
+
+            - **Text box:** typed
+            - **Drawing**
+
+            """)
     }
 
     // MARK: Editing existing annotations
@@ -228,9 +263,9 @@ final class FeatureTests: XCTestCase {
         waiting = rebuilt
         try FileManager.default.removeItem(at: url)
         try await Task.sleep(for: .seconds(2.5))
+        XCTAssertEqual(changes, 1, "a missing file is not a change")
         try Data("three".utf8).write(to: url)
         await fulfillment(of: [rebuilt], timeout: 5)
-        XCTAssertGreaterThanOrEqual(changes, 2)
     }
 
     // MARK: Command+scroll zoom
@@ -245,30 +280,38 @@ final class FeatureTests: XCTestCase {
         view.document = TestPDF.blank(pages: 4)
         view.documentChanged()
         win.contentView = view
-        view.layoutSubtreeIfNeeded()
-        view.autoScales = false
-        view.scaleFactor = 2.0
         view.zoomMode = .fitWidth
-        view.autoScales = false
-        view.scaleFactor = 2.0
         view.layoutSubtreeIfNeeded()
+        XCTAssertTrue(view.autoScales)
+        let fitted = view.scaleFactor
 
         func wheel(delta: Int32, units: CGScrollEventUnit = .line, flags: CGEventFlags = []) throws -> NSEvent {
             let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: units,
                                            wheelCount: 1, wheel1: delta, wheel2: 0, wheel3: 0))
             cg.flags = flags
+            // An event without a window reports its place on the screen, measured from the bottom.
+            cg.location = CGPoint(x: 200, y: CGDisplayBounds(CGMainDisplayID()).height - 150)
             return try XCTUnwrap(NSEvent(cgEvent: cg))
         }
 
         // Plain scroll is not intercepted.
         XCTAssertFalse(view.handleScrollWheel(try wheel(delta: 2)))
-        XCTAssertEqual(view.scaleFactor, 2.0, accuracy: 0.001)
+        XCTAssertEqual(view.scaleFactor, fitted, accuracy: 0.001)
+        XCTAssertEqual(view.zoomMode, .fitWidth)
 
         // ⌘+scroll up zooms in and leaves fit mode.
-        XCTAssertTrue(view.handleScrollWheel(try wheel(delta: 2, flags: .maskCommand)))
-        XCTAssertEqual(view.scaleFactor, 2.0 * pow(1.1, 2), accuracy: 0.01)
+        let zoomIn = try wheel(delta: 2, flags: .maskCommand)
+        let cursor = view.convert(zoomIn.locationInWindow, from: nil)
+        XCTAssertTrue(view.bounds.contains(cursor))
+        let page = try XCTUnwrap(view.page(for: cursor, nearest: false))
+        let under = view.convert(cursor, to: page)
+        XCTAssertTrue(view.handleScrollWheel(zoomIn))
+        XCTAssertEqual(view.scaleFactor, fitted * pow(1.1, 2), accuracy: 0.01)
         XCTAssertEqual(view.zoomMode, .custom)
         XCTAssertFalse(view.autoScales)
+        // The same spot of the page is still under the cursor.
+        XCTAssertEqual(view.convert(cursor, to: page).x, under.x, accuracy: 1)
+        XCTAssertEqual(view.convert(cursor, to: page).y, under.y, accuracy: 1)
 
         // ⌘+scroll down zooms back out.
         let zoomed = view.scaleFactor
@@ -300,19 +343,22 @@ final class FeatureTests: XCTestCase {
     }
 
     @MainActor func testPrintAllPagesAndRange() throws {
-        let data = try XCTUnwrap(TestPDF.blank(pages: 4).dataRepresentation())
+        let pdf = PDFDocument()
+        for i in 0..<4 { pdf.insert(try XCTUnwrap(TestPDF.withText(["Page \(i + 1)"]).page(at: 0)), at: i) }
         let doc = WaddleDocument()
-        try doc.read(from: data, ofType: "com.adobe.pdf")
+        try doc.read(from: XCTUnwrap(pdf.dataRepresentation()), ofType: "com.adobe.pdf")
+        func texts(_ printed: PDFDocument) -> [String?] {
+            (0..<printed.pageCount).map { printed.page(at: $0)?.string?.trimmingCharacters(in: .whitespacesAndNewlines) }
+        }
 
-        let all = try printToPDF(doc)
-        XCTAssertEqual(all.pageCount, 4)
+        XCTAssertEqual(texts(try printToPDF(doc)), ["Page 1", "Page 2", "Page 3", "Page 4"])
 
         let range = try printToPDF(doc, extraSettings: [
             .allPages: false,
             .firstPage: 2,
             .lastPage: 3,
         ])
-        XCTAssertEqual(range.pageCount, 2)
+        XCTAssertEqual(texts(range), ["Page 2", "Page 3"])
     }
 
     @MainActor func testPrintIncludesAnnotationsAndIgnoresViewRotation() throws {
@@ -423,14 +469,32 @@ final class FeatureTests: XCTestCase {
             .orientation: NSPrintInfo.PaperOrientation.portrait.rawValue,
             PrintOptions.Key.autoRotate: true,
         ])
-        let pNoRotThumb = try XCTUnwrap(portraitNoRotate.page(at: 0)).thumbnail(of: NSSize(width: 140, height: 200), for: .mediaBox)
-        let pAutoThumb = try XCTUnwrap(portraitAutoRotate.page(at: 0)).thumbnail(of: NSSize(width: 140, height: 200), for: .mediaBox)
-        XCTAssertNotEqual(pNoRotThumb.tiffRepresentation, pAutoThumb.tiffRepresentation)
+        // Where the centres of the two blocks land, as fractions of the sheet from its top left corner.
+        func assertBlocks(_ printed: PDFDocument, red: NSPoint, blue: NSPoint, line: UInt = #line) throws {
+            let thumb = try XCTUnwrap(printed.page(at: 0)).thumbnail(of: NSSize(width: 400, height: 400), for: .mediaBox)
+            let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(thumb.tiffRepresentation)))
+            func color(_ p: NSPoint) throws -> NSColor {
+                try XCTUnwrap(rep.colorAt(x: Int(p.x * CGFloat(rep.pixelsWide)), y: Int(p.y * CGFloat(rep.pixelsHigh)))?
+                    .usingColorSpace(.deviceRGB))
+            }
+            let r = try color(red), b = try color(blue)
+            XCTAssertTrue(r.redComponent > 0.7 && r.blueComponent < 0.3, "red block: \(r)", line: line)
+            XCTAssertTrue(b.blueComponent > 0.7 && b.redComponent < 0.3, "blue block: \(b)", line: line)
+        }
+        try assertBlocks(portraitNoRotate, red: NSPoint(x: 0.15, y: 0.36), blue: NSPoint(x: 0.85, y: 0.64))
+        try assertBlocks(portraitAutoRotate, red: NSPoint(x: 0.25, y: 0.85), blue: NSPoint(x: 0.75, y: 0.15))
 
-        // Copies per page = 4 produces a different tiled layout than 1 copy per page.
-        let fourUp = try printToPDF(landscapeDoc, extraSettings: [PrintOptions.Key.copiesPerPage: 4])
-        let fourThumb = try XCTUnwrap(fourUp.page(at: 0)).thumbnail(of: NSSize(width: 200, height: 140), for: .mediaBox)
-        XCTAssertNotEqual(thumb.tiffRepresentation, fourThumb.tiffRepresentation)
+        // Copies per page = 4 prints the slide in each quarter of the sheet. Filling the paper makes
+        // the quarters the same whatever margins the default printer has.
+        let fourUp = try printToPDF(landscapeDoc, extraSettings: [
+            PrintOptions.Key.copiesPerPage: 4,
+            PrintOptions.Key.scalingMode: PrintOptions.ScalingMode.scaleToFill.rawValue,
+        ])
+        for x in [0.0, 0.5] {
+            for y in [0.0, 0.5] {
+                try assertBlocks(fourUp, red: NSPoint(x: x + 0.06, y: y + 0.08), blue: NSPoint(x: x + 0.44, y: y + 0.42))
+            }
+        }
 
         // Portrait document defaults to portrait orientation.
         let portraitData = try XCTUnwrap(
@@ -449,7 +513,25 @@ final class FeatureTests: XCTestCase {
         accessory.view.layoutSubtreeIfNeeded()
         XCTAssertGreaterThan(accessory.view.fittingSize.width, 100)
         XCTAssertGreaterThan(accessory.view.fittingSize.height, 60)
-        XCTAssertFalse(accessory.keyPathsForValuesAffectingPreview().isEmpty)
-        XCTAssertEqual(accessory.localizedSummaryItems().count, 4)
+        let keyPaths = accessory.keyPathsForValuesAffectingPreview()
+        XCTAssertEqual(keyPaths, ["autoRotate", "showAnnotations", "scalingModeRaw", "scalePercent", "copiesPerPage"])
+        for keyPath in keyPaths { XCTAssertNotNil(accessory.value(forKeyPath: keyPath), keyPath) }
+        func summary() -> [String?] { accessory.localizedSummaryItems().map { $0[.itemDescription] } }
+        XCTAssertEqual(summary(), ["On", "On", "Scale to Fit (Print Entire Image)", "1"])
+
+        // Every control writes its option to the print info, which the preview reads.
+        func controls(_ view: NSView) -> [NSButton] {
+            view.subviews.flatMap { [$0 as? NSButton].compactMap { $0 } + controls($0) }
+        }
+        let buttons = controls(accessory.view)
+        for title in ["Auto Rotate", "Show Annotations", "Fill Entire Paper"] {
+            try XCTUnwrap(buttons.first { $0.title == title }).performClick(nil)
+        }
+        let copies = try XCTUnwrap(buttons.compactMap { $0 as? NSPopUpButton }.first)
+        copies.selectItem(withTag: 4)
+        copies.sendAction(copies.action, to: copies.target)
+        XCTAssertEqual(PrintOptions.read(from: landscapeOp.printInfo),
+                       PrintOptions(autoRotate: false, scalingMode: .scaleToFill, showAnnotations: false, copiesPerPage: 4))
+        XCTAssertEqual(summary(), ["Off", "Off", "Scale to Fit (Fill Entire Paper)", "4"])
     }
 }
