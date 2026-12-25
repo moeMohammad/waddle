@@ -310,8 +310,9 @@ final class UpdateTests: XCTestCase {
                                                              version: try XCTUnwrap(AppVersion("0.3.1"))))
     }
 
-    /// Runs the real swap script with no relaunch and no failure note, against an exited PID.
-    private func runSwap(app: URL, staged: URL, old: URL) throws -> Int32 {
+    /// Runs the real swap script with no failure note, against an exited PID. Relaunching only writes the arguments
+    /// that `open` would get to `openLog`.
+    private func runSwap(app: URL, staged: URL, old: URL, files: [URL] = [], openLog: URL? = nil) throws -> Int32 {
         let finished = Process()
         finished.executableURL = URL(fileURLWithPath: "/usr/bin/true")
         try finished.run()
@@ -320,7 +321,12 @@ final class UpdateTests: XCTestCase {
         let swap = Process()
         swap.executableURL = URL(fileURLWithPath: "/bin/sh")
         swap.arguments = UpdateInstaller.swapArguments(pid: finished.processIdentifier, app: app, staged: staged,
-                                                       old: old, domain: "", version: "0.3.0", relaunch: false)
+                                                       old: old, domain: "", version: "0.3.0",
+                                                       relaunch: openLog != nil, files: files)
+        if let openLog {
+            swap.arguments![1] = "record() { printf '%s\\n' \"$@\" > '\(openLog.path)'; }\n"
+                + UpdateInstaller.swapScript.replacingOccurrences(of: "/usr/bin/open", with: "record")
+        }
         try swap.run()
         swap.waitUntilExit()
         return swap.terminationStatus
@@ -335,7 +341,11 @@ final class UpdateTests: XCTestCase {
         try makeBundle(app, id: "io.github.moeMohammad.Waddle", version: "0.2.0")
         try makeBundle(staged, id: "io.github.moeMohammad.Waddle", version: "0.3.0")
 
-        XCTAssertEqual(try runSwap(app: app, staged: staged, old: old), 0)
+        let files = ["one two.pdf", "three.pdf"].map(dir.appendingPathComponent)
+        let openLog = dir.appendingPathComponent("open.log")
+        XCTAssertEqual(try runSwap(app: app, staged: staged, old: old, files: files, openLog: openLog), 0)
+        XCTAssertEqual(try String(contentsOf: openLog, encoding: .utf8).split(separator: "\n").map(String.init),
+                       ["-a", app.path] + files.map(\.path), "the open documents come back")
         XCTAssertNoThrow(try UpdateInstaller.checkBundle(app, bundleIdentifier: "io.github.moeMohammad.Waddle",
                                                          version: try XCTUnwrap(AppVersion("0.3.0"))))
         XCTAssertFalse(FileManager.default.fileExists(atPath: staged.path))
@@ -353,6 +363,30 @@ final class UpdateTests: XCTestCase {
         XCTAssertNoThrow(try UpdateInstaller.checkBundle(app, bundleIdentifier: "io.github.moeMohammad.Waddle",
                                                          version: try XCTUnwrap(AppVersion("0.2.0"))))
         XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
+    }
+
+    // MARK: Unsaved changes before an update
+
+    /// Answers the save prompt itself.
+    private final class PromptedDocument: NSDocument {
+        var closes = true
+        override func canClose(withDelegate delegate: Any, shouldClose: Selector?, contextInfo: UnsafeMutableRawPointer?) {
+            typealias Reply = @convention(c) (AnyObject, Selector, NSDocument, Bool, UnsafeMutableRawPointer?) -> Void
+            let target = delegate as AnyObject
+            unsafeBitCast(target.method(for: shouldClose!), to: Reply.self)(target, shouldClose!, self, closes, contextInfo)
+        }
+    }
+
+    @MainActor func testCancelledUpdateKeepsDocumentsEdited() async {
+        let first = PromptedDocument(), second = PromptedDocument()
+        for document in [first, second] { document.updateChangeCount(.changeDone) }
+        second.closes = false                                       // Don't Save, then Cancel
+        let cancelled = await UpdateController.askAboutChanges(in: [first, second])
+        XCTAssertNil(cancelled)
+        XCTAssertTrue(first.isDocumentEdited)
+        second.closes = true
+        let discarded = await UpdateController.askAboutChanges(in: [first, second])
+        XCTAssertEqual(discarded, [first, second])
     }
 
     // MARK: Settings migration (a test suite, never the app's domain)

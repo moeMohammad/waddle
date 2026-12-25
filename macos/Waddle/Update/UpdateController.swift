@@ -37,9 +37,13 @@ final class UpdateController {
     /// A presentation, a full-screen window, a modal window or a sheet is up. Automatic checks
     /// don't interrupt those.
     private var interfaceIsBusy: Bool {
+        cannotQuit || NSApp.windows.contains { $0.isVisible && $0.styleMask.contains(.fullScreen) }
+    }
+
+    /// AppKit ignores `terminate` while a modal window or a sheet is up. A presentation shouldn't end by itself.
+    private var cannotQuit: Bool {
         NSApp.modalWindow != nil || NSApp.windows.contains { window in
-            window.isVisible && (window is PresentationWindow || window.styleMask.contains(.fullScreen)
-                                 || window.isSheet || window.attachedSheet != nil)
+            window.isVisible && (window is PresentationWindow || window.isSheet || window.attachedSheet != nil)
         }
     }
 
@@ -224,23 +228,35 @@ final class UpdateController {
     /// Asks about unsaved changes the way closing a window does, then quits. The swap itself
     /// starts in `applicationWillTerminate`. If the user cancels, the staged copy is deleted.
     private func quitAndSwap(staged: URL, version: String) async {
+        while cannotQuit { try? await Task.sleep(for: .seconds(1)) }
         let documents = NSDocumentController.shared.documents
         for document in documents { (document as? WaddleDocument)?.commitEditing() }
-        for document in documents where document.isDocumentEdited {
-            document.windowControllers.first?.window?.makeKeyAndOrderFront(nil)
-            guard await Self.canClose(document) else {
-                try? FileManager.default.removeItem(at: staged)
-                return
-            }
-            // "Don't Save" leaves the document edited. Mark it clean so quitting doesn't ask again;
-            // the window stays open, so it's restored (from the file on disk) after the relaunch.
-            if document.isDocumentEdited { document.updateChangeCount(.changeCleared) }
+        guard let discarded = await Self.askAboutChanges(in: documents) else {
+            try? FileManager.default.removeItem(at: staged)
+            return
         }
+        // Clean, so that quitting doesn't ask again. The windows stay open, and the files on disk open
+        // after the relaunch.
+        for document in discarded { document.updateChangeCount(.changeCleared) }
         pendingSwap = (staged, version)
         NSApp.terminate(nil)
         // terminate(_:) doesn't return when the app quits. Still here: something stopped it.
         pendingSwap = nil
+        for document in discarded { document.updateChangeCount(.changeDone) }
         try? FileManager.default.removeItem(at: staged)
+        showMessage("Waddle \(version) wasn't installed, because Waddle couldn't quit.")
+    }
+
+    /// Returns the documents whose changes the user doesn't want to save, or nil if the user cancelled. Those
+    /// documents are still marked edited: a Cancel for a later one keeps them open.
+    static func askAboutChanges(in documents: [NSDocument]) async -> [NSDocument]? {
+        var discarded: [NSDocument] = []
+        for document in documents where document.isDocumentEdited {
+            document.windowControllers.first?.window?.makeKeyAndOrderFront(nil)
+            guard await canClose(document) else { return nil }
+            if document.isDocumentEdited { discarded.append(document) }
+        }
+        return discarded
     }
 
     private static func canClose(_ document: NSDocument) async -> Bool {
@@ -259,10 +275,14 @@ final class UpdateController {
     func applicationWillTerminate() {
         guard let swap = pendingSwap else { return }
         pendingSwap = nil
+        // macOS restores the windows itself only when "Close windows when quitting an application" is off.
+        let files = UserDefaults.standard.bool(forKey: "NSQuitAlwaysKeepsWindows") ? []
+            : NSDocumentController.shared.documents.compactMap(\.fileURL)
+                .filter { FileManager.default.fileExists(atPath: $0.path) }     // `open` opens none if one is missing
         do {
             try UpdateInstaller.launchSwap(staged: swap.staged, replacing: Bundle.main.bundleURL,
                                            bundleIdentifier: Bundle.main.bundleIdentifier ?? "",
-                                           version: swap.version)
+                                           version: swap.version, reopening: files)
         } catch {
             Preferences.updateFailedVersion = swap.version      // no alert can be shown while quitting
             try? FileManager.default.removeItem(at: swap.staged)

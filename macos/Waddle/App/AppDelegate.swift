@@ -12,13 +12,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 
-    /// Before documents open (from Finder or state restoration), which read the settings.
+    /// Before documents open, which read the settings: AppKit opens a file named on the command line before
+    /// `applicationDidFinishLaunching`.
     func applicationWillFinishLaunching(_ notification: Notification) {
+        Preferences.registerDefaults()
         if !isRunningTests { SettingsMigration.migrateFromSandboxContainer() }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        Preferences.registerDefaults()
         if !isRunningTests { updates.start() }
         // Launched without files (not from Finder): show the Open panel like Preview does.
         let isDefaultLaunch = notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? true

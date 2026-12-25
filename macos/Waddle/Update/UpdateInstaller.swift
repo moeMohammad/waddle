@@ -74,49 +74,54 @@ nonisolated enum UpdateInstaller {
     // MARK: Swap after quitting
 
     /// Arguments: $1 pid to wait for, $2 app, $3 staged copy, $4 name to move the old app to,
-    /// $5 defaults domain for the failure note ("" for none), $6 new version, $7 "1" to relaunch.
+    /// $5 defaults domain for the failure note ("" for none), $6 new version, $7 "1" to relaunch,
+    /// and after that the files to open again.
     /// If the staged copy can't be moved into place, the old app is put back.
     static let swapScript = """
         pid=$1 app=$2 staged=$3 old=$4 domain=$5 version=$6 launch=$7
-        relaunch() { if [ "$launch" = 1 ]; then /usr/bin/open "$app"; fi; }
+        shift 7
+        relaunch() {
+          if [ "$launch" = 1 ]; then /usr/bin/open -a "$app" "$@" || /usr/bin/open "$app"; fi
+        }
         failed() {
           /bin/rm -rf "$staged"
           if [ -n "$domain" ]; then
             /usr/bin/defaults write "$domain" \(failedVersionKey) -string "$version"
           fi
-          relaunch
+          relaunch "$@"
           exit 1
         }
         i=0
         while kill -0 "$pid" 2>/dev/null; do
           i=$((i + 1))
-          if [ "$i" -gt 600 ]; then failed; fi
+          if [ "$i" -gt 600 ]; then failed "$@"; fi
           /bin/sleep 0.1
         done
-        /bin/mv "$app" "$old" || failed
+        /bin/mv "$app" "$old" || failed "$@"
         if ! /bin/mv "$staged" "$app"; then
           /bin/mv "$old" "$app"
-          failed
+          failed "$@"
         fi
         /bin/rm -rf "$old"
-        relaunch
+        relaunch "$@"
         """
 
     static func swapArguments(pid: Int32, app: URL, staged: URL, old: URL, domain: String,
-                              version: String, relaunch: Bool) -> [String] {
+                              version: String, relaunch: Bool, files: [URL] = []) -> [String] {
         ["-c", swapScript, "waddle-update", String(pid), app.path, staged.path, old.path, domain, version,
-         relaunch ? "1" : "0"]
+         relaunch ? "1" : "0"] + files.map(\.path)
     }
 
     /// Starts the swap script in the background. Call it only once the app is certain to quit.
-    static func launchSwap(staged: URL, replacing app: URL, bundleIdentifier: String, version: String) throws {
+    static func launchSwap(staged: URL, replacing app: URL, bundleIdentifier: String, version: String,
+                           reopening files: [URL]) throws {
         let old = app.deletingLastPathComponent()
             .appendingPathComponent(".Waddle-old-\(UUID().uuidString).app", isDirectory: true)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = swapArguments(pid: ProcessInfo.processInfo.processIdentifier, app: app,
                                           staged: staged, old: old, domain: bundleIdentifier,
-                                          version: version, relaunch: true)
+                                          version: version, relaunch: true, files: files)
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
