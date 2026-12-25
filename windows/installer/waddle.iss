@@ -32,8 +32,8 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 ChangesAssociations=yes
-; Windows can't replace a running .exe. Setup asks the user to quit Waddle, which may
-; hold unsaved annotations, rather than closing it.
+; Never close a running Waddle, because it may hold unsaved annotations. Windows can't replace
+; files in use, so Setup then shows an error with the choice to try again.
 ; Waddle's own updater (engine/Updates.cs, UpdateInstall) relies on this: it quits through
 ; the usual Save/Discard/Cancel prompts, and a hidden helper starts this installer with
 ; /SILENT /SUPPRESSMSGBOXES /NORESTART only once Waddle has exited, then relaunches it.
