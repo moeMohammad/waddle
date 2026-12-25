@@ -82,9 +82,15 @@ else()
   if(MUPDF_THIRD_LIB)
     target_link_libraries(waddle_core PUBLIC ${MUPDF_THIRD_LIB})
   endif()
-  # Static distro builds (Debian/Ubuntu) need MuPDF's dependencies explicitly.
-  target_link_libraries(waddle_core PUBLIC
-    harfbuzz freetype jbig2dec openjp2 jpeg z gumbo mujs m)
+  # Static distro builds need MuPDF's dependencies explicitly. Those that aren't
+  # installed are part of MuPDF itself, as after its own `make install`.
+  foreach(lib IN ITEMS harfbuzz freetype jbig2dec openjp2 jpeg z gumbo mujs)
+    find_library(MUPDF_${lib}_LIB ${lib})
+    if(MUPDF_${lib}_LIB)
+      target_link_libraries(waddle_core PUBLIC ${MUPDF_${lib}_LIB})
+    endif()
+  endforeach()
+  target_link_libraries(waddle_core PUBLIC m)
 endif()
 
 add_executable(waddle src/main.cpp)
