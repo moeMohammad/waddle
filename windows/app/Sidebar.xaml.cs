@@ -64,6 +64,7 @@ public sealed partial class Sidebar : UserControl
     private DocumentTab _tab = null!;
     private bool _outlineLoaded;
     private bool _annotationsStale = true;
+    private int _annotationLoads;
 
     public Sidebar()
     {
@@ -240,21 +241,43 @@ public sealed partial class Sidebar : UserControl
     private async Task LoadAnnotationsAsync()
     {
         _annotationsStale = false;
+        var load = ++_annotationLoads;
         var items = await _tab.ListAnnotationsAsync();
+        if (load != _annotationLoads) return;   // a later change is being read
         Annotations.ItemsSource = items.Select(item => new AnnotationRow(item)).ToList();
         ExportButton.IsEnabled = items.Count > 0;
     }
 
     private void OnAnnotationClick(object sender, ItemClickEventArgs e)
     {
-        if (e.ClickedItem is AnnotationRow row) View.RevealAnnotation(row.Item.Page, row.Item.Info.Index, row.Item.Info.Rect);
+        if (e.ClickedItem is not AnnotationRow row) return;
+        var index = CurrentIndex(row);
+        if (index >= 0) View.RevealAnnotation(row.Item.Page, index, row.Item.Info.Rect);
+    }
+
+    /// <summary>
+    /// The row's annotation by its contents, or -1 if it's gone. The list is read again in the background, so
+    /// until that ends an earlier change on the page can have moved the index.
+    /// </summary>
+    private int CurrentIndex(AnnotationRow row)
+    {
+        var wanted = row.Item.Info with { Quoted = "" };
+        try {
+            var found = Array.Find(View.Document.GetAnnotations(row.Item.Page), item => item with { Index = wanted.Index } == wanted);
+            return found?.Index ?? -1;
+        } catch (EngineException) {
+            return -1;   // the page is gone
+        }
     }
 
     private void OnAnnotationRightTapped(object sender, Microsoft.UI.Xaml.Input.RightTappedRoutedEventArgs e)
     {
         if ((e.OriginalSource as FrameworkElement)?.DataContext is not AnnotationRow row) return;
         var delete = new MenuFlyoutItem { Text = "Delete" };
-        delete.Click += (_, _) => View.DeleteAnnotation(row.Item.Page, row.Item.Info.Index);
+        delete.Click += (_, _) => {
+            var index = CurrentIndex(row);
+            if (index >= 0) View.DeleteAnnotation(row.Item.Page, index);
+        };
         var menu = new MenuFlyout();
         menu.Items.Add(delete);
         menu.ShowAt(Annotations, e.GetPosition(Annotations));
