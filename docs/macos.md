@@ -18,7 +18,7 @@ macos/scripts/install.sh   # builds, then installs into /Applications
 
 Tools: Xcode, plus `brew install xcodegen librsvg`. `mutool` (`brew install mupdf-tools`) is handy for checking saved files the way the Linux app sees them.
 
-`Waddle.xcodeproj` is generated from `macos/project.yml` by XcodeGen, so edit the YAML, not the project. Work from the command line. Don't depend on clicking in Xcode.
+`Waddle.xcodeproj` is generated from `macos/project.yml` by XcodeGen, and so is `Waddle/Resources/Info.plist`, so edit the YAML, not the project or the plist. Work from the command line. Don't depend on clicking in Xcode.
 
 After installing, `pgrep -x Waddle` shows whether an old copy is running. Don't kill it, because it may have unsaved annotations. Tell the user to quit it (⌘Q) and reopen it.
 
@@ -94,7 +94,7 @@ macos/
       ThumbnailViewController.swift, OutlineViewController.swift
       ListPaneViewController.swift    simple list, used for bookmarks and annotations
       NSTableView+SourceList.swift    the list look the sidebar panes share
-    Resources/                        icons, Info.plist (no entitlements file: the app isn't sandboxed)
+    Resources/                        icons (no entitlements file: the app isn't sandboxed)
   WaddleTests/
     AnnotationRoundTripTests.swift, FeatureTests.swift, ViewThreadingTests.swift
     SavingTests.swift                 saves through a document window: notes still open, signature warning
@@ -151,7 +151,7 @@ PDF page space is in points with the origin at the **bottom left** of the page. 
 - `PDFThumbnailView` ignores `/Rotate`, so the sidebar draws its own thumbnails (`ThumbnailViewController`). An edit redraws only its page's thumbnail: `AnnotationEditor.onChange` passes the page, so every change must go through the editor.
 
 ### No sandbox, and the settings migration
-- The app has no entitlements file. Don't add `com.apple.security.app-sandbox` back: a sandboxed app can't replace its own bundle, and everything it downloads is quarantined, so every update would hit Gatekeeper's Open Anyway block. Don't set `LSFileQuarantineEnabled` in Info.plist for the same reason.
+- The app has no entitlements file. Don't add `com.apple.security.app-sandbox` back: a sandboxed app can't replace its own bundle, and everything it downloads is quarantined, so every update would hit Gatekeeper's Open Anyway block. Don't set `LSFileQuarantineEnabled` in the Info.plist properties (`project.yml`) for the same reason.
 - Up to 0.2.0 the settings lived in `~/Library/Containers/io.github.moeMohammad.Waddle/Data/Library/Preferences/io.github.moeMohammad.Waddle.plist`. `SettingsMigration` runs in `applicationWillFinishLaunching` (before Finder opens or restored windows read any setting): if `didMigrateSandboxSettings` isn't set and that plist exists, it copies every key the normal domain doesn't have yet into `UserDefaults.standard`, then sets the flag. The app keeps nothing else in its container (no Application Support or Caches files of its own). Saved window state in the container isn't migrated, so the first launch without the sandbox opens no windows.
 - macOS may ask "Waddle would like to access data from other apps" the first time, because the ad-hoc signature changes with every build. Allowing it lets the settings migrate; refusing leaves the defaults. The flag is set either way.
 - Reopen Closed Tab opens the plain file URL; it no longer goes through the recent list for sandbox access. Open Recent uses NSDocumentController's list, whose bookmarks from the sandboxed versions should still resolve without the sandbox (not yet checked on a real upgrade).
