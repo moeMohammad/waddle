@@ -13,7 +13,7 @@ public sealed partial class SearchBar : UserControl
     private static readonly TimeSpan s_typingDelay = TimeSpan.FromMilliseconds(250);
 
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _typing;
-    private DocumentView? _view;
+    private DocumentView _view = null!;
 
     public SearchBar()
     {
@@ -44,20 +44,24 @@ public sealed partial class SearchBar : UserControl
     public void Close()
     {
         Visibility = Visibility.Collapsed;
-        _view?.Search.Clear();
+        _view.Search.Clear();
         Closed?.Invoke();
+    }
+
+    /// <summary>The document was reloaded, so the matches are for pages that may have changed or gone.</summary>
+    public void Repeat()
+    {
+        if (Visibility == Visibility.Visible) StartSearch();
     }
 
     private void StartSearch()
     {
-        if (_view == null) return;
         var options = new SearchOptions(MatchCase.IsChecked == true, WholeWord.IsChecked == true);
         _view.Search.Start(Input.Text, _view.CurrentPage, options);
     }
 
     private void UpdateCount()
     {
-        if (_view == null) return;
         var search = _view.Search;
         var found = search.Matches.Count;
         var suffix = search.Running ? "…" : "";
@@ -76,8 +80,8 @@ public sealed partial class SearchBar : UserControl
     {
         if (e.Key == VirtualKey.Enter) {
             var shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
-            if (shift) _view?.Search.Previous();
-            else _view?.Search.Next();
+            if (shift) _view.Search.Previous();
+            else _view.Search.Next();
             e.Handled = true;
         } else if (e.Key == VirtualKey.Escape) {
             Close();
@@ -92,7 +96,7 @@ public sealed partial class SearchBar : UserControl
         StartSearch();
     }
 
-    private void OnNext(object sender, RoutedEventArgs e) => _view?.Search.Next();
-    private void OnPrevious(object sender, RoutedEventArgs e) => _view?.Search.Previous();
+    private void OnNext(object sender, RoutedEventArgs e) => _view.Search.Next();
+    private void OnPrevious(object sender, RoutedEventArgs e) => _view.Search.Previous();
     private void OnClose(object sender, RoutedEventArgs e) => Close();
 }

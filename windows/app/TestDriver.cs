@@ -28,14 +28,11 @@ internal static class TestDriver
     private const int ControlKey = 0x11;
     private const byte KeyIsDown = 0x80;
 
-    private static MainWindow? s_window;
-
     [DllImport("user32.dll")] private static extern bool GetKeyboardState(byte[] keys);
     [DllImport("user32.dll")] private static extern bool SetKeyboardState(byte[] keys);
 
     public static void Start(MainWindow window)
     {
-        s_window = window;
         var name = Environment.GetEnvironmentVariable("WADDLE_TEST_PIPE");
         if (string.IsNullOrEmpty(name)) return;
         var thread = new Thread(() => Serve(name, window)) { IsBackground = true };
@@ -54,7 +51,7 @@ internal static class TestDriver
                     var done = new TaskCompletionSource<string>();
                     window.DispatcherQueue.TryEnqueue(() => {
                         try {
-                            done.SetResult(Run(window.ActiveView, line));
+                            done.SetResult(Run(window, line));
                         } catch (Exception e) {
                             done.SetResult("error: " + e.Message);
                         }
@@ -67,9 +64,9 @@ internal static class TestDriver
         }
     }
 
-    private static string Run(DocumentView? view, string line)
+    private static string Run(MainWindow window, string line)
     {
-        if (view == null) throw new InvalidOperationException("no document");
+        var view = window.ActiveView ?? throw new InvalidOperationException("no document");
         var parts = line.Split(' ');
         var page = int.Parse(parts[1]);
         double Number(int i) => double.Parse(parts[i], System.Globalization.CultureInfo.InvariantCulture);
@@ -112,10 +109,10 @@ internal static class TestDriver
             var annotations = view.Document.GetAnnotations(page, withText: true);
             var typed = view.TestEditorText?.Replace('\r', '/');   // a reply must stay on one line
             return $"focus={focused} tool={view.Tool} editing={view.IsEditingTextBox} typed='{typed}' " +
-                   $"annotations={annotations.Length} last='{annotations.LastOrDefault()?.Contents?.Replace('\r', '/').Replace('\n', '/')}'";
+                   $"annotations={annotations.Length} last='{annotations.LastOrDefault()?.Contents.Replace('\r', '/').Replace('\n', '/')}'";
         }
         case "print":
-            view.DispatcherQueue.TryEnqueue(() => s_window?.TestPrint());
+            view.DispatcherQueue.TryEnqueue(() => window.TestPrint());
             break;
         case "present":
             PresentationView.Active?.TestGoTo(page);

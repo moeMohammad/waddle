@@ -40,18 +40,15 @@ internal sealed class DocumentPrinter : IDisposable
         if (_active != null) return;   // a print dialog or print job is already in progress
 
         var hwnd = WindowNative.GetWindowHandle(_window);
-        if (hwnd == IntPtr.Zero) return;
-
         EnsureRegistered(hwnd);
 
-        var session = new PrintSession(document, pages, Math.Clamp(currentPage, 0, pages.Length - 1), title,
-                                       () => _dispatcher.TryEnqueue(() => _showMessage($"Printing {title}…")));
+        var session = new PrintSession(document, pages, currentPage, title, () => _showMessage($"Printing {title}…"));
         _active = session;
         try {
             var shown = await PrintManagerInterop.ShowPrintUIForWindowAsync(hwnd);
-            if (!shown && ReferenceEquals(_active, session)) ClearSession(session);
+            if (!shown) ClearSession(session);
         } catch (Exception error) {
-            if (ReferenceEquals(_active, session)) ClearSession(session);
+            ClearSession(session);
             await _showError("Printing failed", error.Message);
         }
     }
@@ -89,7 +86,7 @@ internal sealed class DocumentPrinter : IDisposable
         options.PageRangeOptions.AllowCustomSetOfPages = true;
 
         try {
-            if (pages.Length > 0 && pages[0].Width > pages[0].Height)
+            if (pages[0].Width > pages[0].Height)
                 options.Orientation = PrintOrientation.Landscape;
         } catch {
             // Some virtual printers reject explicit orientation defaults.
@@ -179,13 +176,15 @@ internal sealed class DocumentPrinter : IDisposable
                 if (placement.IsEmpty) return;
 
                 var image = await RenderAsync(pageIndex, placement);
-                if (image == null || _disposed) return;
+                if (_disposed) return;
 
                 DrawPage(args.DrawingSession, image, placement);
-            } catch (Exception error) when (error is ObjectDisposedException or EngineException) {
+            } catch (ObjectDisposedException) {
+                // The tab closed during the preview.
+            } catch (EngineException error) {
                 Error ??= error.Message;
             } finally {
-                Complete(deferral);
+                deferral.Complete();
             }
         }
 
@@ -200,7 +199,6 @@ internal sealed class DocumentPrinter : IDisposable
                     .Select(range => (range.FirstPageNumber, range.LastPageNumber))
                     .ToArray();
                 var pageIndices = PrintLayout.ResolvePages(Pages.Length, ranges);
-                if (pageIndices.Length == 0) return;
 
                 var firstDesc = options.GetPageDescription(1);
                 var printerDpi = Math.Max(firstDesc.DpiX, firstDesc.DpiY);
@@ -214,7 +212,7 @@ internal sealed class DocumentPrinter : IDisposable
                     if (placement.IsEmpty) continue;
 
                     var image = await RenderAsync(pageIndex, placement);
-                    if (image == null || _disposed) return;
+                    if (_disposed) return;
 
                     using var drawingSession = args.CreateDrawingSession();
                     DrawPage(drawingSession, image, placement);
@@ -224,16 +222,7 @@ internal sealed class DocumentPrinter : IDisposable
             } catch (EngineException error) {
                 Error = error.Message;
             } finally {
-                Complete(deferral);
-            }
-        }
-
-        private static void Complete(CanvasPrintDeferral deferral)
-        {
-            try {
                 deferral.Complete();
-            } catch (ObjectDisposedException) {
-                // The print document was disposed while a render was in flight.
             }
         }
 
@@ -245,17 +234,11 @@ internal sealed class DocumentPrinter : IDisposable
             return PrintLayout.FitPage(Pages[pageIndex], imageable, paper, Math.Max(desc.DpiX, desc.DpiY), maxDpi);
         }
 
-        private Task<RenderedImage?> RenderAsync(int pageIndex, PrintPagePlacement placement)
+        private Task<RenderedImage> RenderAsync(int pageIndex, PrintPagePlacement placement)
         {
             var request = new RenderRequest(_document.Uid, pageIndex, Pages[pageIndex],
                                             placement.RenderScale, Rotation: 0, Dark: false);
-            return Task.Run<RenderedImage?>(() => {
-                try {
-                    return _document.Render(request);
-                } catch (ObjectDisposedException) {
-                    return null;
-                }
-            });
+            return Task.Run(() => _document.Render(request));
         }
 
         private static void DrawPage(CanvasDrawingSession session, RenderedImage image, PrintPagePlacement placement)

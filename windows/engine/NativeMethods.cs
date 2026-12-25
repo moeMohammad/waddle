@@ -1,5 +1,5 @@
 using System.Runtime.InteropServices;
-using System.Runtime.InteropServices.Marshalling;
+using Microsoft.Win32.SafeHandles;
 
 namespace Waddle.Engine;
 
@@ -29,12 +29,8 @@ internal struct NativeRenderRequest
 public readonly record struct PageChar(int CodePoint, int Line, Quad Quad);
 
 /// <summary>Holds the document open. A running call keeps it alive even if it is disposed meanwhile.</summary>
-internal sealed class DocumentHandle : SafeHandle
+internal sealed class DocumentHandle() : SafeHandleZeroOrMinusOneIsInvalid(ownsHandle: true)
 {
-    public DocumentHandle() : base(IntPtr.Zero, ownsHandle: true) { }
-
-    public override bool IsInvalid => handle == IntPtr.Zero;
-
     protected override bool ReleaseHandle()
     {
         NativeMethods.wdl_close(handle);
@@ -46,9 +42,9 @@ internal static unsafe partial class NativeMethods
 {
     private const string Library = "waddle_core";
 
+    /// <summary>The core still owns this string, so it must not be freed.</summary>
     [LibraryImport(Library)]
-    [return: MarshalUsing(typeof(NativeUtf8Unowned))]
-    public static partial string wdl_last_error();
+    public static partial byte* wdl_last_error();
 
     [LibraryImport(Library)]
     public static partial void wdl_free(byte* memory);
@@ -76,9 +72,6 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport(Library)]
     public static partial Status wdl_page_label(DocumentHandle document, int page, out byte* label);
-
-    [LibraryImport(Library)]
-    public static partial Status wdl_title(DocumentHandle document, out byte* title);
 
     [LibraryImport(Library)]
     public static partial Status wdl_is_pdf(DocumentHandle document, out int isPdf);
@@ -132,8 +125,7 @@ internal static unsafe partial class NativeMethods
     public static partial Status wdl_add_free_text(DocumentHandle document, int page, PageBounds rect, string text, float fontSize, RgbColor color);
 
     [LibraryImport(Library)]
-    public static partial Status wdl_add_ink(DocumentHandle document, int page, int* strokeSizes, int strokeCount,
-                                             PagePoint* points, int pointCount, float width, RgbColor color);
+    public static partial Status wdl_add_ink(DocumentHandle document, int page, PagePoint* points, int count, float width, RgbColor color);
 
     [LibraryImport(Library)]
     public static partial Status wdl_delete_annotation(DocumentHandle document, int page, int index);
@@ -172,6 +164,9 @@ internal static unsafe partial class NativeMethods
     public static partial Status wdl_save_breaks_signatures(DocumentHandle document, out int breaks);
 
     [LibraryImport(Library)]
+    public static partial Status wdl_changed_on_disk(DocumentHandle document, out int changed);
+
+    [LibraryImport(Library)]
     public static partial Status wdl_save(DocumentHandle document);
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
@@ -200,7 +195,7 @@ internal static unsafe partial class NativeMethods
         case Status.BadArgument:
             throw new ArgumentException("Bad argument to waddle_core");
         default:
-            throw new EngineException(wdl_last_error());
+            throw new EngineException(Marshal.PtrToStringUTF8((IntPtr)wdl_last_error()) ?? "");
         }
     }
 
@@ -214,13 +209,6 @@ internal static unsafe partial class NativeMethods
             wdl_free(text);
         }
     }
-}
-
-/// <summary>Reads a UTF-8 string that the native side still owns, so nothing is freed.</summary>
-[CustomMarshaller(typeof(string), MarshalMode.ManagedToUnmanagedOut, typeof(NativeUtf8Unowned))]
-internal static class NativeUtf8Unowned
-{
-    public static unsafe string ConvertToManaged(byte* value) => Marshal.PtrToStringUTF8((IntPtr)value) ?? "";
 }
 
 public sealed class EngineException(string message) : Exception(message);

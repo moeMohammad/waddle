@@ -76,7 +76,7 @@ typedef struct wdl_render_request {
     int32_t tile_height;
 } wdl_render_request;
 
-// The message for the last failed call on this thread. Valid until the next call on it.
+// The message for the last WDL_ERROR on this thread. Valid until the next call on it.
 WDL_API const char* wdl_last_error(void);
 WDL_API void wdl_free(void* memory);
 
@@ -95,7 +95,6 @@ WDL_API wdl_status wdl_finish_open(wdl_document* doc);
 WDL_API wdl_status wdl_page_count(wdl_document* doc, int32_t* count);
 WDL_API wdl_status wdl_page_bounds(wdl_document* doc, int32_t page, wdl_rect* bounds);
 WDL_API wdl_status wdl_page_label(wdl_document* doc, int32_t page, char** label);
-WDL_API wdl_status wdl_title(wdl_document* doc, char** title);   // empty when it has none
 WDL_API wdl_status wdl_is_pdf(wdl_document* doc, int32_t* is_pdf);
 
 // ---- Rendering ---------------------------------------------------------------------------
@@ -147,9 +146,9 @@ WDL_API wdl_status wdl_add_markup(wdl_document* doc, int32_t page, int32_t kind,
 WDL_API wdl_status wdl_add_note(wdl_document* doc, int32_t page, wdl_point position, const char* utf8_text, wdl_color color);
 WDL_API wdl_status wdl_add_free_text(wdl_document* doc, int32_t page, wdl_rect rect, const char* utf8_text,
                                      float font_size, wdl_color color);
-// stroke_sizes[i] is the number of points in stroke i, and points holds all strokes in order.
-WDL_API wdl_status wdl_add_ink(wdl_document* doc, int32_t page, const int32_t* stroke_sizes, int32_t stroke_count,
-                               const wdl_point* points, int32_t point_count, float width, wdl_color color);
+// One stroke through the points.
+WDL_API wdl_status wdl_add_ink(wdl_document* doc, int32_t page, const wdl_point* points, int32_t count,
+                               float width, wdl_color color);
 
 WDL_API wdl_status wdl_delete_annotation(wdl_document* doc, int32_t page, int32_t index);
 WDL_API wdl_status wdl_set_annotation_contents(wdl_document* doc, int32_t page, int32_t index, const char* utf8_text);
@@ -168,8 +167,12 @@ WDL_API wdl_status wdl_redo(wdl_document* doc);
 WDL_API wdl_status wdl_has_signatures(wdl_document* doc, int32_t* has);
 // Non-zero when wdl_save would rewrite the whole file, which invalidates signatures.
 WDL_API wdl_status wdl_save_breaks_signatures(wdl_document* doc, int32_t* breaks);
+// Non-zero when another program has written the file since this document last read or saved it,
+// so wdl_save would replace that version. Zero if the file is gone.
+WDL_API wdl_status wdl_changed_on_disk(wdl_document* doc, int32_t* changed);
 // Both write a temp file beside the target and swap it in, then reopen the document.
-// Undo history resets. If they fail, the file on disk and the open document are unchanged.
+// Undo history resets. If they fail, the open document is unchanged, and so is the
+// file on disk unless only the reopening failed.
 WDL_API wdl_status wdl_save(wdl_document* doc);
 WDL_API wdl_status wdl_save_as(wdl_document* doc, const char* utf8_path);
 // Discards unsaved changes and reads the file again.

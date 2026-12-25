@@ -48,14 +48,14 @@ Copy-Item (Join-Path $RepoRoot 'THIRD_PARTY_NOTICES.md') $app
 ) | Set-Content -Encoding utf8 (Join-Path $app 'SOURCE.txt')
 
 $licenses = Join-Path $app 'licenses'
-if (Test-Path $licenses) { Remove-Item -Recurse -Force $licenses }
 $mupdf = Join-Path $RepoRoot 'third_party\mupdf-win'
 New-Item -ItemType Directory -Force (Join-Path $licenses 'mupdf\thirdparty') | Out-Null
 Copy-Item (Join-Path $mupdf 'COPYING') (Join-Path $licenses 'mupdf\COPYING')
 foreach ($lib in Get-ChildItem (Join-Path $mupdf 'thirdparty') -Directory) {
-    $files = Get-ChildItem $lib.FullName -File | Where-Object { $_.Name -match '^(LICENSE|COPYING|COPYRIGHT|NOTICE)(\.txt)?$' }
-    if ($lib.Name -eq 'libjpeg') { $files = @($files) + @(Get-Item (Join-Path $lib.FullName 'README') -ErrorAction SilentlyContinue) }
-    $files = @($files | Where-Object { $_ })
+    # libjpeg's license is in its README.
+    $files = @(Get-ChildItem $lib.FullName -File | Where-Object {
+        $_.Name -match '^(LICENSE|COPYING|COPYRIGHT|NOTICE)(\.txt)?$' -or ($lib.Name -eq 'libjpeg' -and $_.Name -eq 'README')
+    })
     if ($files.Count -eq 0) { continue }
     $target = New-Item -ItemType Directory -Force (Join-Path $licenses "mupdf\thirdparty\$($lib.Name)")
     $files | Copy-Item -Destination $target
@@ -67,7 +67,8 @@ $packages = @(Get-ChildItem $nuget -Directory | Where-Object {
     $_.Name -like 'microsoft.windowsappsdk*' -or $_.Name -in 'microsoft.web.webview2', 'microsoft.netcore.app.runtime.win-x64'
 })
 foreach ($package in $packages) {
-    # The newest version in the cache, which is the one this build restored.
+    # The newest version in the cache. On CI that is the one this build restored, because the cache
+    # holds nothing else. A developer's own cache may hold newer ones.
     $versionDir = Get-ChildItem $package.FullName -Directory |
         Sort-Object { try { [version]($_.Name -replace '-.*$', '') } catch { [version]'0.0' } } -Descending |
         Select-Object -First 1

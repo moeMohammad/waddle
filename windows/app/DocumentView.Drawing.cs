@@ -6,7 +6,6 @@ using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI;
 using Waddle.Engine;
 using Windows.Foundation;
-using Windows.Graphics.DirectX;
 using Windows.UI;
 
 namespace Waddle;
@@ -18,7 +17,6 @@ public sealed partial class DocumentView
     private const int TileBaseSize = 2048;    // the long side of the blurry image under the tiles
     private const int PagesAhead = 2;
 
-    private static readonly Color s_darkPage = Colors.Black;
     private static readonly Color s_selection = Color.FromArgb(90, 0x33, 0x99, 0xFF);
     private static readonly Color s_searchMatch = Color.FromArgb(90, 0xFF, 0xD6, 0x00);
     private static readonly Color s_searchCurrent = Color.FromArgb(130, 0xFF, 0x7A, 0x00);
@@ -80,7 +78,7 @@ public sealed partial class DocumentView
         var x = Snap(rect.X - _scrollX + OffsetX, dpiScale);
         var y = Snap(rect.Y - _scrollY + OffsetY, dpiScale);
         var destination = new Rect(x, y, rect.Width, rect.Height);
-        session.FillRectangle(destination, _dark ? s_darkPage : s_pageWhite);
+        session.FillRectangle(destination, _dark ? Colors.Black : Colors.White);
 
         var request = PageRequest(page, dpiScale);
         var (width, height) = PdfDocument.PagePixelSize(request.Bounds, request.Scale, request.Rotation);
@@ -177,7 +175,7 @@ public sealed partial class DocumentView
 
     private void DrawLiveStroke(CanvasDrawingSession session)
     {
-        if (_strokePage < 0 || _stroke.Count == 0) return;
+        if (_strokePage < 0) return;
         var transform = Transform(_strokePage);
         using var builder = new CanvasPathBuilder(session);
         var first = transform.ToView(_stroke[0]);
@@ -229,9 +227,7 @@ public sealed partial class DocumentView
             return;
         }
         if (!PageCanvas.ReadyToDraw) return;
-        BitmapCache.Add(request, CanvasBitmap.CreateFromBytes(PageCanvas, image.Pixels, image.Width, image.Height,
-                                                              DirectXPixelFormat.B8G8R8A8UIntNormalized, dpi,
-                                                              CanvasAlphaMode.Premultiplied));
+        BitmapCache.Add(request, image, PageCanvas, dpi);
         PageCanvas.Invalidate();
     }
 

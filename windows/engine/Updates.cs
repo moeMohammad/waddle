@@ -10,38 +10,18 @@ namespace Waddle.Engine;
 // The update check and in-place install. The window side is app/Updater.cs. Everything here is
 // free of WinUI so the tests can reach it, and only UpdateClient touches the network.
 
-/// <summary>A release version, MAJOR.MINOR.PATCH and nothing else.</summary>
-public readonly record struct ReleaseVersion(int Major, int Minor, int Patch) : IComparable<ReleaseVersion>
+/// <summary>A release's version: MAJOR.MINOR.PATCH and nothing else.</summary>
+public static class ReleaseVersion
 {
-    /// <summary>Accepts a leading v, as in a tag. Anything else, such as a pre-release suffix, doesn't parse.</summary>
-    public static bool TryParse(string? text, out ReleaseVersion version)
+    /// <summary>Only digits and dots parse. Null for anything else, such as a leading v or a pre-release suffix.</summary>
+    public static Version? TryParse(string? text)
     {
-        version = default;
-        if (text == null) return false;
-        var trimmed = text.Trim();
-        if (trimmed.StartsWith('v') || trimmed.StartsWith('V')) trimmed = trimmed[1..];
-        var parts = trimmed.Split('.');
-        if (parts.Length != 3) return false;
+        if (text?.Split('.') is not { Length: 3 } parts) return null;
         var numbers = new int[3];
         for (var i = 0; i < 3; ++i)
-            if (parts[i].Length == 0 || !int.TryParse(parts[i], NumberStyles.None, CultureInfo.InvariantCulture, out numbers[i])) return false;
-        version = new ReleaseVersion(numbers[0], numbers[1], numbers[2]);
-        return true;
+            if (!int.TryParse(parts[i], NumberStyles.None, CultureInfo.InvariantCulture, out numbers[i])) return null;
+        return new Version(numbers[0], numbers[1], numbers[2]);
     }
-
-    public int CompareTo(ReleaseVersion other)
-    {
-        if (Major != other.Major) return Major.CompareTo(other.Major);
-        if (Minor != other.Minor) return Minor.CompareTo(other.Minor);
-        return Patch.CompareTo(other.Patch);
-    }
-
-    public static bool operator <(ReleaseVersion a, ReleaseVersion b) => a.CompareTo(b) < 0;
-    public static bool operator >(ReleaseVersion a, ReleaseVersion b) => a.CompareTo(b) > 0;
-    public static bool operator <=(ReleaseVersion a, ReleaseVersion b) => a.CompareTo(b) <= 0;
-    public static bool operator >=(ReleaseVersion a, ReleaseVersion b) => a.CompareTo(b) >= 0;
-
-    public override string ToString() => $"{Major}.{Minor}.{Patch}";
 }
 
 /// <summary>One file attached to a release.</summary>
@@ -125,7 +105,7 @@ public static class UpdateFeed
     /// <summary>WinUI has no Markdown view, so headings lose their #s and list items get bullets.</summary>
     public static string NotesAsPlainText(string notes)
     {
-        var lines = notes.ReplaceLineEndings("\n").Split('\n').Select(line => {
+        var lines = notes.Split('\n').Select(line => {
             var text = line.TrimStart();
             var indent = line[..(line.Length - text.Length)];
             if (text.StartsWith('#')) text = text.TrimStart('#').Trim();
@@ -137,8 +117,8 @@ public static class UpdateFeed
 
     /// <summary>Strictly newer. A version that doesn't parse is never newer.</summary>
     public static bool IsNewer(string releaseVersion, string currentVersion) =>
-        ReleaseVersion.TryParse(releaseVersion, out var release)
-        && ReleaseVersion.TryParse(currentVersion, out var current)
+        ReleaseVersion.TryParse(releaseVersion) is { } release
+        && ReleaseVersion.TryParse(currentVersion) is { } current
         && release > current;
 
     public static bool ShouldCheckAutomatically(bool enabled, long lastCheckTicks, DateTime nowUtc)
@@ -151,12 +131,7 @@ public static class UpdateFeed
 
     /// <summary>A skipped version is offered again only when the user asks for a check.</summary>
     public static bool ShouldOffer(ReleaseInfo release, string currentVersion, string? skippedVersion, bool manual) =>
-        IsNewer(release.Version, currentVersion) && (manual || !SameVersion(release.Version, skippedVersion));
-
-    private static bool SameVersion(string a, string? b) =>
-        ReleaseVersion.TryParse(a, out var first) && ReleaseVersion.TryParse(b, out var second)
-            ? first == second
-            : string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+        IsNewer(release.Version, currentVersion) && (manual || release.Version != skippedVersion);
 }
 
 /// <summary>The SHA256SUMS file: "&lt;64 hex digits&gt;  &lt;file name&gt;" per line, as sha256sum writes it.</summary>
@@ -168,7 +143,7 @@ public static class Sha256Sums
         var sums = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var raw in text.ReplaceLineEndings("\n").Split('\n')) {
             var line = raw.Trim();
-            if (line.Length < 66 || !IsHex(line.AsSpan(0, 64)) || line[64] is not (' ' or '\t')) continue;
+            if (line.Length < 66 || !line.Take(64).All(char.IsAsciiHexDigit) || line[64] is not (' ' or '\t')) continue;
             var name = line[65..].TrimStart();
             if (name.StartsWith('*')) name = name[1..];   // sha256sum's binary mode
             if (name.Length > 0) sums.TryAdd(name, line[..64].ToLowerInvariant());
@@ -177,13 +152,6 @@ public static class Sha256Sums
     }
 
     public static string? Find(string text, string fileName) => Parse(text).GetValueOrDefault(fileName);
-
-    private static bool IsHex(ReadOnlySpan<char> text)
-    {
-        foreach (var c in text)
-            if (!char.IsAsciiHexDigit(c)) return false;
-        return true;
-    }
 }
 
 /// <summary>
@@ -232,7 +200,7 @@ public sealed class UpdateClient : IDisposable
     public async Task<string> DownloadInstallerAsync(ReleaseInfo release, string folder, IProgress<DownloadProgress>? progress, CancellationToken token)
     {
         // Only digits and dots, so the file name can't point outside the folder.
-        if (!ReleaseVersion.TryParse(release.Version, out _)) throw new UpdateException($"“{release.Tag}” isn't a version Waddle understands.");
+        if (ReleaseVersion.TryParse(release.Version) == null) throw new UpdateException($"“{release.Tag}” isn't a version Waddle understands.");
         var name = UpdateFeed.InstallerName(release.Version);
         var installer = release.FindAsset(name) ?? throw new UpdateException($"The release has no {name}.");
         if (installer.Size <= 0) throw new UpdateException($"The release doesn't give the size of {name}.");
@@ -345,7 +313,7 @@ public sealed class UpdateClient : IDisposable
 /// <summary>
 /// Installing over a running copy. Windows can't replace a running .exe, and waddle.iss has
 /// CloseApplications=no, so a hidden PowerShell waits for Waddle to exit, runs the installer
-/// silently, deletes the download, then starts the installed Waddle again.
+/// silently, deletes the download, then starts the installed Waddle again and reports a failure.
 /// </summary>
 public static class UpdateInstall
 {
@@ -385,7 +353,7 @@ public static class UpdateInstall
     /// <summary>
     /// The helper's script. It waits for every Waddle running from <paramref name="appPath"/> (this
     /// one, plus any --new-window copy), because the installer can't replace Waddle.exe before.
-    /// Matching the path as well as the id means a reused process id can't keep it waiting.
+    /// Looking only at processes with Waddle's name means a reused process id can't keep it waiting.
     /// The installer's own [Run] entry is skipped in silent installs, so the helper relaunches.
     /// </summary>
     public static string HelperScript(string setupPath, string appPath, int processId, string cleanupFolder)
@@ -406,13 +374,22 @@ public static class UpdateInstall
             "    $info.UseShellExecute = $false",
             "    $installer = [System.Diagnostics.Process]::Start($info)",
             "    $installer.WaitForExit()",
-            "} catch {}",
+            // Code 5 counts too: it's Cancel, but also what Setup answers itself when a file is in use.
+            "    if ($installer.ExitCode -ne 0) { $failure = \"The installer ended with code $($installer.ExitCode).\" }",
+            "} catch { $failure = $_.Exception.GetBaseException().Message }",
             "Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue",
             // Relaunch even if the install failed, so the user gets Waddle back either way.
             "$relaunch = New-Object System.Diagnostics.ProcessStartInfo",
             "$relaunch.FileName = $app",
             "$relaunch.UseShellExecute = $true",
-            "[void][System.Diagnostics.Process]::Start($relaunch)");
+            "$waddle = [System.Diagnostics.Process]::Start($relaunch)",
+            // Last, because it waits for the user. 48 is the warning icon and 4096 keeps it on top, but a
+            // window that opens later still covers it, so Waddle's gets up to 10 seconds to open first.
+            "if ($failure) {",
+            "    [void]$waddle.WaitForInputIdle(10000)",
+            "    $text = \"The update wasn't installed. $failure`n`nTo try again, choose Help > Check for Updates.\"",
+            "    [void](New-Object -ComObject WScript.Shell).Popup($text, 0, 'Waddle', 48 + 4096)",
+            "}");
     }
 
     /// <summary>

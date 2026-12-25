@@ -36,15 +36,15 @@
                 <DataTemplate x:DataType="local:ThumbnailItem">
                     <StackPanel Padding="0,8" Spacing="4">
                         <Border
-                            Width="{x:Bind ImageWidth, Mode=OneWay}"
-                            Height="{x:Bind ImageHeight, Mode=OneWay}"
+                            Width="{x:Bind ImageWidth}"
+                            Height="{x:Bind ImageHeight}"
                             Background="White">
                             <Image Source="{x:Bind Image, Mode=OneWay}" Stretch="Uniform" />
                         </Border>
                         <TextBlock
                             HorizontalAlignment="Center"
                             Style="{ThemeResource CaptionTextBlockStyle}"
-                            Text="{x:Bind Label, Mode=OneWay}" />
+                            Text="{x:Bind Label}" />
                     </StackPanel>
                 </DataTemplate>
             </ListView.ItemTemplate>

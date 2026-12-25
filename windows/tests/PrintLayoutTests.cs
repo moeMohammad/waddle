@@ -59,15 +59,14 @@ public class PrintLayoutTests
                                             printerDpi: 600, maxDpi: PrintLayout.MaxPrintDpi);
 
         var renderedLongSide = Math.Max(bounds.Width, bounds.Height) * placement.RenderScale;
-        Assert.True(renderedLongSide <= PrintLayout.MaxRenderSide + 1);
+        Assert.Equal(PrintLayout.MaxRenderSide, renderedLongSide, Tolerance);
     }
 
     [Fact]
     public void ResolvePagesReturnsAllWhenRangesEmpty()
     {
-        Assert.Equal([0, 1, 2], PrintLayout.ResolvePages(3, null));
         Assert.Equal([0, 1, 2], PrintLayout.ResolvePages(3, []));
-        Assert.Empty(PrintLayout.ResolvePages(0, null));
+        Assert.Empty(PrintLayout.ResolvePages(0, []));
     }
 
     [Fact]

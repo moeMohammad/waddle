@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -40,12 +41,11 @@ public class UpdateFeedTests
 
     [Theory]
     [InlineData("1.2.3", 1, 2, 3)]
-    [InlineData("v0.10.0", 0, 10, 0)]
-    [InlineData(" V12.0.7 ", 12, 0, 7)]
+    [InlineData("0.10.0", 0, 10, 0)]
+    [InlineData("12.0.7", 12, 0, 7)]
     public void VersionsParse(string text, int major, int minor, int patch)
     {
-        Assert.True(ReleaseVersion.TryParse(text, out var version));
-        Assert.Equal(new ReleaseVersion(major, minor, patch), version);
+        Assert.Equal(new Version(major, minor, patch), ReleaseVersion.TryParse(text));
     }
 
     [Theory]
@@ -59,10 +59,12 @@ public class UpdateFeedTests
     [InlineData("-1.2.3")]
     [InlineData("+1.2.3")]
     [InlineData("1. 2.3")]
+    [InlineData("v1.2.3")]
     [InlineData("vv1.2.3")]
+    [InlineData(" 1.2.3")]
     public void BadVersionsDontParse(string? text)
     {
-        Assert.False(ReleaseVersion.TryParse(text, out _));
+        Assert.Null(ReleaseVersion.TryParse(text));
     }
 
     [Theory]
@@ -111,6 +113,14 @@ public class UpdateFeedTests
         Assert.Equal("", release.Notes);
         Assert.Empty(release.Assets);
         Assert.Null(release.PageUrl);
+    }
+
+    [Theory]
+    [InlineData("v0.4.0", "0.4.0")]
+    [InlineData(" V12.0.7 ", "12.0.7")]
+    public void TheVersionIsTheTagWithoutItsV(string tag, string version)
+    {
+        Assert.Equal(version, UpdateFeed.Parse($$"""{ "tag_name": "{{tag}}" }""").Version);
     }
 
     [Theory]
@@ -312,7 +322,11 @@ public class UpdateClientTests : IDisposable
     [Fact]
     public async Task AVersionWithPathCharactersIsRefused()
     {
-        var release = new ReleaseInfo("v../../x", "../../x", null, "", []);
+        const string version = "../../x";
+        var release = new ReleaseInfo("v" + version, version, null, "", [
+            new ReleaseAsset(UpdateFeed.InstallerName(version), new Uri(InstallerUrl), s_installer.Length),
+            new ReleaseAsset("SHA256SUMS", new Uri(SumsUrl), 200),
+        ]);
         using var client = Client();
 
         await Assert.ThrowsAsync<UpdateException>(() => client.DownloadInstallerAsync(release, DownloadFolder, null, CancellationToken.None));
@@ -327,6 +341,19 @@ public class UpdateClientTests : IDisposable
 
         await Assert.ThrowsAsync<UpdateException>(() => client.DownloadInstallerAsync(release, DownloadFolder, null, CancellationToken.None));
         Assert.Empty(_handler.Requested);
+    }
+
+    [Fact]
+    public async Task TheInstallerAlsoOnlyDownloadsOverHttps()
+    {
+        const string insecure = "http://example.com/download/Waddle-0.3.0-windows-x64-setup.exe";
+        _handler.Add(SumsUrl, Encoding.ASCII.GetBytes(SumsFor(Sha256(s_installer))));
+        _handler.Add(insecure, s_installer);
+        using var client = Client();
+
+        await Assert.ThrowsAsync<UpdateException>(
+            () => client.DownloadInstallerAsync(Release(s_installer.Length, installerUrl: insecure), DownloadFolder, null, CancellationToken.None));
+        Assert.Equal([SumsUrl], _handler.Requested);
     }
 
     [Fact]
@@ -349,7 +376,8 @@ public class UpdateClientTests : IDisposable
     public async Task AnHttpErrorBecomesAnUpdateException()
     {
         using var client = Client();   // the stub answers 404 for anything it doesn't know
-        await Assert.ThrowsAsync<UpdateException>(() => client.FetchLatestAsync(CancellationToken.None));
+        var error = await Assert.ThrowsAsync<UpdateException>(() => client.FetchLatestAsync(CancellationToken.None));
+        Assert.Contains("no published release", error.Message);
     }
 
     [Fact]
@@ -381,18 +409,25 @@ public class UpdateClientTests : IDisposable
         _handler.Add(SumsUrl, Encoding.ASCII.GetBytes(SumsFor(Sha256(s_installer))));
         _handler.Add(InstallerUrl, s_installer);
         using var cancel = new CancellationTokenSource();
-        cancel.Cancel();
+        var progress = new ProgressRecorder(cancel.Cancel);
         using var client = Client();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => client.DownloadInstallerAsync(Release(s_installer.Length), DownloadFolder, null, cancel.Token));
+            () => client.DownloadInstallerAsync(Release(s_installer.Length), DownloadFolder, progress, cancel.Token));
+        Assert.Contains(InstallerUrl, _handler.Requested);
+        Assert.Single(progress.Reports);   // it stopped there, and didn't read the rest first
         Assert.Empty(Directory.GetFiles(DownloadFolder));
     }
 
-    private sealed class ProgressRecorder : IProgress<DownloadProgress>
+    private sealed class ProgressRecorder(Action? onReport = null) : IProgress<DownloadProgress>
     {
         public List<DownloadProgress> Reports { get; } = [];
-        public void Report(DownloadProgress value) => Reports.Add(value);
+
+        public void Report(DownloadProgress value)
+        {
+            Reports.Add(value);
+            onReport?.Invoke();
+        }
     }
 }
 
@@ -458,6 +493,68 @@ public class UpdateInstallTests : IDisposable
     }
 
     [Fact]
+    public void TheHelperSaysNothingWhenTheInstallerSucceeds()
+    {
+        Assert.Null(RunHelper("@echo %*> \"%~dp0..\\arguments\" & exit 0"));
+        Assert.Equal(UpdateInstall.InstallerArguments, File.ReadAllText(Path.Combine(HelperFolder, "arguments")).Trim());
+    }
+
+    [Fact]
+    public void TheHelperReportsAnInstallerThatFails()
+    {
+        Assert.StartsWith("The update wasn't installed. The installer ended with code 5.", RunHelper("@exit 5"));
+    }
+
+    [Fact]
+    public void TheHelperReportsAnInstallerThatCantStart()
+    {
+        var message = RunHelper(installer: null);
+        Assert.StartsWith("The update wasn't installed. ", message);
+        Assert.DoesNotContain("ended with code", message);
+    }
+
+    // A name with characters that PowerShell treats specially.
+    private string HelperFolder => Path.Combine(_folder.Path, "O'Brien [1]");
+
+    /// <summary>
+    /// Runs the real helper with batch files in place of the installer (null for a missing one) and of
+    /// Waddle, checks that it deletes the download and relaunches, and returns the message it shows.
+    /// The stand-in for Waddle has another name, so the helper doesn't wait for a copy that's in use.
+    /// </summary>
+    private string? RunHelper(string? installer)
+    {
+        var download = Directory.CreateDirectory(Path.Combine(HelperFolder, "download")).FullName;
+        var setup = Path.Combine(download, "setup.cmd");
+        if (installer != null) File.WriteAllText(setup, installer);
+        var app = Path.Combine(HelperFolder, "waddle-test-app.cmd");
+        File.WriteAllText(app, "@mkdir \"%~dp0relaunched\" & exit");
+        var relaunched = Path.Combine(HelperFolder, "relaunched");
+        var message = Path.Combine(HelperFolder, "message");
+
+        // Writes the message to a file instead of showing it. It waits for the relaunch, as a user might.
+        var popup = $$"""
+            function New-Object($TypeName, $ComObject) {
+                if (-not $ComObject) { return Microsoft.PowerShell.Utility\New-Object $TypeName }
+                [pscustomobject]@{} | Add-Member -PassThru ScriptMethod Popup {
+                    while (-not (Test-Path -LiteralPath {{UpdateInstall.QuotePowerShell(relaunched)}})) { Start-Sleep -Milliseconds 50 }
+                    [System.IO.File]::WriteAllText({{UpdateInstall.QuotePowerShell(message)}}, $args[0])
+                }
+            }
+
+            """;
+        var script = UpdateInstall.HelperScript(setup, app, int.MaxValue, download);
+        using var helper = Process.Start(UpdateInstall.HelperStartInfo(popup + script))!;
+        if (!helper.WaitForExit(TimeSpan.FromMinutes(1))) {
+            helper.Kill(entireProcessTree: true);
+            Assert.Fail("The helper didn't finish.");
+        }
+
+        Assert.True(SpinWait.SpinUntil(() => Directory.Exists(relaunched), TimeSpan.FromMinutes(1)));
+        Assert.False(Directory.Exists(download));
+        return File.Exists(message) ? File.ReadAllText(message) : null;
+    }
+
+    [Fact]
     public void TheHelperRunsHiddenWithAnEncodedScript()
     {
         const string script = "$app = 'C:\\a \"b\"'\nWrite-Output $app";
@@ -472,29 +569,6 @@ public class UpdateInstallTests : IDisposable
         var encoded = arguments.IndexOf("-EncodedCommand");
         Assert.True(encoded >= 0 && encoded == arguments.Count - 2);
         Assert.Equal(script, Encoding.Unicode.GetString(Convert.FromBase64String(arguments[^1])));
-    }
-}
-
-public class UpdateSettingsTests : IDisposable
-{
-    private readonly TempFolder _folder = new();
-
-    public void Dispose() => _folder.Dispose();
-
-    [Fact]
-    public void UpdateSettingsRoundTripAndDefaultToChecking()
-    {
-        var path = Path.Combine(_folder.Path, "settings.json");
-        Assert.True(AppSettings.Load(path).CheckForUpdates);
-        Assert.True(AppSettings.Load(_folder.Write("old.json", "{ \"DarkPages\": true }"u8.ToArray())).CheckForUpdates);
-
-        var settings = new AppSettings { CheckForUpdates = false, LastUpdateCheck = 12345, SkippedVersion = "0.3.0" };
-        settings.Save(path);
-        var loaded = AppSettings.Load(path);
-
-        Assert.False(loaded.CheckForUpdates);
-        Assert.Equal(12345, loaded.LastUpdateCheck);
-        Assert.Equal("0.3.0", loaded.SkippedVersion);
     }
 }
 

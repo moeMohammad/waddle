@@ -1,6 +1,4 @@
 using System.Diagnostics;
-using Microsoft.Graphics.Canvas.UI.Xaml;
-using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -15,7 +13,8 @@ namespace Waddle;
 /// <summary>
 /// One document's pages. This draws a viewport-sized canvas and does its own scrolling, like
 /// DocumentView in the Linux app, because a canvas as big as the whole document wouldn't fit in a
-/// GPU surface at high zoom. Everything here runs on the UI thread except the render jobs.
+/// GPU surface at high zoom. Everything here runs on the UI thread except the render and
+/// link-loading jobs.
 /// This file is layout and scrolling; drawing, input and annotations are in the other partial files.
 /// </summary>
 public sealed partial class DocumentView : UserControl, IDisposable
@@ -81,10 +80,9 @@ public sealed partial class DocumentView : UserControl, IDisposable
     public PdfDocument Document => _document;
     public DocumentSearch Search { get; }
     public bool IsPdf { get; }
-    public int PageCount => _pages.Length;
+    internal PageBounds[] Pages => _pages;   // internal, or the XAML compiler tries to generate setters for it
     public int CurrentPage { get; private set; }
     public double Zoom => _zoom;
-    public ZoomMode ZoomMode => _zoomMode;
     public bool TwoPage => _twoPage;
     public bool DarkPages => _dark;
     public bool CanGoBack => _history.CanGoBack;
@@ -221,12 +219,7 @@ public sealed partial class DocumentView : UserControl, IDisposable
     public void UpdatePageSizes(PageBounds[] pages)
     {
         if (_disposed) return;
-        if (pages.Length != _pages.Length) {
-            var versions = new long[pages.Length];
-            Array.Copy(_versions, versions, Math.Min(_versions.Length, versions.Length));
-            _versions = versions;
-            _links.Clear();
-        }
+        if (pages.Length != _pages.Length) _versions = new long[pages.Length];
         _pages = pages;
         CurrentPage = Math.Clamp(CurrentPage, 0, pages.Length - 1);
         AllPagesChanged();
@@ -263,13 +256,11 @@ public sealed partial class DocumentView : UserControl, IDisposable
         _document.Dispose();
     }
 
-    private void ViewOptionsChanged()
+    private void ViewOptionsChanged(Point? anchor = null)
     {
         _generation.Advance();
         _failed.Clear();
-        Relayout();
-        PositionTextEditor();
-        PageCanvas.Invalidate();
+        Relayout(anchor);
     }
 
     private void SetZoomMode(ZoomMode mode)
@@ -282,10 +273,7 @@ public sealed partial class DocumentView : UserControl, IDisposable
     {
         _zoomMode = ZoomMode.Custom;
         _zoom = Math.Clamp(zoom, PageLayout.MinZoom, PageLayout.MaxZoom);
-        _generation.Advance();
-        Relayout(anchor);
-        PositionTextEditor();
-        PageCanvas.Invalidate();
+        ViewOptionsChanged(anchor);
     }
 
     private double ViewportWidth => PageCanvas.ActualWidth;
@@ -378,9 +366,8 @@ public sealed partial class DocumentView : UserControl, IDisposable
 
     private void UpdateBars()
     {
-        if (_layout == null) return;
         _updatingBars = true;
-        Configure(VerticalBar, _layout.ContentHeight, ViewportHeight, _scrollY);
+        Configure(VerticalBar, _layout!.ContentHeight, ViewportHeight, _scrollY);
         Configure(HorizontalBar, _layout.ContentWidth, ViewportWidth, _scrollX);
         _updatingBars = false;
     }
@@ -428,14 +415,11 @@ public sealed partial class DocumentView : UserControl, IDisposable
         // Only scroll when the match isn't already comfortably on screen.
         if (y < LineStep || y > ViewportHeight - LineStep || x < 0 || x > ViewportWidth)
             ScrollTo(_scrollX + Math.Min(0, x - LineStep) + Math.Max(0, x + LineStep - ViewportWidth), _scrollY + y - ViewportHeight / 3);
-        PageCanvas.Invalidate();
     }
 
-    private static Color ToColor(string hex, byte alpha = 255)
+    internal static Color ToColor(string hex)
     {
         var color = RgbColor.Parse(hex);
-        return Color.FromArgb(alpha, (byte)(color.R * 255), (byte)(color.G * 255), (byte)(color.B * 255));
+        return Color.FromArgb(255, (byte)(color.R * 255), (byte)(color.G * 255), (byte)(color.B * 255));
     }
-
-    private static readonly Color s_pageWhite = Colors.White;
 }

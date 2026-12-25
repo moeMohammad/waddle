@@ -30,13 +30,7 @@ public sealed unsafe class PdfDocument : IDisposable
     public static PdfDocument Open(string path)
     {
         var fullPath = System.IO.Path.GetFullPath(path);
-        var status = NativeMethods.wdl_open(fullPath, out var handle);
-        if (status != Status.Ok) {
-            // Read the message first, because disposing the empty handle makes a native call.
-            var message = NativeMethods.wdl_last_error();
-            handle.Dispose();
-            throw new EngineException(message.Length > 0 ? message : "Cannot open the file");
-        }
+        NativeMethods.Check(NativeMethods.wdl_open(fullPath, out var handle));
         return new PdfDocument(fullPath, handle);
     }
 
@@ -70,15 +64,6 @@ public sealed unsafe class PdfDocument : IDisposable
         get {
             NativeMethods.Check(NativeMethods.wdl_is_pdf(_handle, out var isPdf));
             return isPdf != 0;
-        }
-    }
-
-    /// <summary>The document's own title, or an empty string if it has none.</summary>
-    public string Title
-    {
-        get {
-            var status = NativeMethods.wdl_title(_handle, out var title);
-            return NativeMethods.TakeString(status, title).Trim();
         }
     }
 
@@ -238,9 +223,8 @@ public sealed unsafe class PdfDocument : IDisposable
 
     public void AddInk(int page, PagePoint[] stroke, float width, RgbColor color)
     {
-        var size = stroke.Length;
         fixed (PagePoint* points = stroke)
-            NativeMethods.Check(NativeMethods.wdl_add_ink(_handle, page, &size, 1, points, stroke.Length, width, color));
+            NativeMethods.Check(NativeMethods.wdl_add_ink(_handle, page, points, stroke.Length, width, color));
     }
 
     public void DeleteAnnotation(int page, int index) =>
@@ -300,7 +284,22 @@ public sealed unsafe class PdfDocument : IDisposable
         }
     }
 
-    /// <summary>Undo history resets. If this throws, the file and the open document are unchanged.</summary>
+    /// <summary>
+    /// True when another program has written the file since this document last read or saved it, so
+    /// <see cref="Save"/> would replace that version. False if the file is gone.
+    /// </summary>
+    public bool ChangedOnDisk
+    {
+        get {
+            NativeMethods.Check(NativeMethods.wdl_changed_on_disk(_handle, out var changed));
+            return changed != 0;
+        }
+    }
+
+    /// <summary>
+    /// Undo history resets. If this throws, the open document is unchanged, and so is the file
+    /// unless only reading it back failed.
+    /// </summary>
     public void Save() => NativeMethods.Check(NativeMethods.wdl_save(_handle));
 
     public void SaveAs(string path)

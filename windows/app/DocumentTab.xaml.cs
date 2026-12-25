@@ -24,11 +24,12 @@ public sealed partial class DocumentTab : UserControl, IDisposable
     private long _lastSaveTicks;
     private bool _signatureWarningShown;
     private bool _saving;
+    private int _edits;                  // counts annotation changes, to spot those made during a save
+    private static bool s_asking;        // a close prompt is open in some window
 
     public DocumentTab(PdfDocument document, PageBounds[] pages, bool isPdf, WindowId window)
     {
         _window = window;
-        Pages = pages;
         InitializeComponent();
 
         View = new DocumentView(document, pages, isPdf);
@@ -44,7 +45,7 @@ public sealed partial class DocumentTab : UserControl, IDisposable
         _reloadTimer.Interval = s_reloadDelay;
         _reloadTimer.IsRepeating = false;
         _reloadTimer.Tick += (_, _) => _ = OnFileChangedAsync();
-        // The watcher loses a deleted file, so poll until it is back.
+        // The watcher misses the file coming back if its folder was deleted too, so poll until then.
         _missingTimer = DispatcherQueue.CreateTimer();
         _missingTimer.Interval = s_missingPoll;
         _missingTimer.Tick += (_, _) => {
@@ -55,13 +56,14 @@ public sealed partial class DocumentTab : UserControl, IDisposable
         Watch();
     }
 
-    /// <summary>The title, modified state or undo state changed.</summary>
+    /// <summary>The title, modified or undo state, page, zoom or view options changed. Fires during scrolling,
+    /// so handlers must be cheap.</summary>
     public event Action? StateChanged;
 
     public event Action<string>? StatusMessage;
 
     public DocumentView View { get; }
-    internal PageBounds[] Pages { get; private set; }   // internal, or the XAML compiler tries to generate setters for it
+    internal PageBounds[] Pages => View.Pages;
     public string FilePath => View.Document.Path;
     public string DisplayName => Path.GetFileName(FilePath);
     public bool IsModified { get; private set; }
@@ -137,6 +139,7 @@ public sealed partial class DocumentTab : UserControl, IDisposable
     private void OnAnnotationsChanged(int page)
     {
         IsModified = true;
+        ++_edits;
         RefreshHistory();
         SidePanel.OnAnnotationsChanged(page);
         StateChanged?.Invoke();
@@ -167,12 +170,14 @@ public sealed partial class DocumentTab : UserControl, IDisposable
 
     public async Task<bool> SaveAsync()
     {
-        if (!View.IsPdf) {
-            await Dialogs.Error(XamlRoot, "Save", "Only PDF documents can be saved.");
-            return false;
-        }
         View.CommitTextBox();
-        if (!IsModified) return true;   // the text box was empty
+        if (!IsModified) return true;   // nothing to save, or the text box was empty
+        if (View.Document.ChangedOnDisk) {
+            switch (await Dialogs.ChangedOnDisk(XamlRoot, DisplayName)) {
+            case OverwriteChoice.SaveAs: return await SaveAsAsync();
+            case OverwriteChoice.Cancel: return false;
+            }
+        }
         if (View.Document.SaveBreaksSignatures && !await ConfirmSignatureLossAsync()) return false;
 
         var saved = await WriteAsync(View.Document.Save, $"“{DisplayName}” could not be saved.");
@@ -182,10 +187,6 @@ public sealed partial class DocumentTab : UserControl, IDisposable
 
     public async Task<bool> SaveAsAsync()
     {
-        if (!View.IsPdf) {
-            await Dialogs.Error(XamlRoot, "Save As", "Only PDF documents can be saved.");
-            return false;
-        }
         View.CommitTextBox();
         if (View.Document.HasSignatures && !await ConfirmSignatureLossAsync()) return false;
 
@@ -208,16 +209,17 @@ public sealed partial class DocumentTab : UserControl, IDisposable
         if (_saving) return false;
         _saving = true;
         _lastSaveTicks = Environment.TickCount64;
+        var edits = _edits;
         try {
             await Task.Run(write);
         } catch (EngineException error) {
-            await Dialogs.Error(XamlRoot, "Save failed", $"{failure}\n\n{error.Message}");
+            await Dialogs.Message(XamlRoot, "Save failed", $"{failure}\n\n{error.Message}");
             return false;
         } finally {
             _saving = false;
         }
         _lastSaveTicks = Environment.TickCount64;
-        IsModified = false;
+        IsModified = _edits != edits;   // an edit made meanwhile isn't in the file
         RefreshHistory();
         View.ClearAnnotationSelection();
         View.AllPagesChanged();
@@ -238,11 +240,20 @@ public sealed partial class DocumentTab : UserControl, IDisposable
     {
         View.CommitTextBox();   // otherwise closing would lose it without a prompt
         if (!IsModified) return true;
-        return await Dialogs.UnsavedChanges(XamlRoot, DisplayName) switch {
-            SavePromptResult.Save => await SaveAsync(),
-            SavePromptResult.Discard => true,
-            _ => false,
-        };
+        if (s_asking) return false;   // closing again while the prompt is open mustn't ask twice
+        s_asking = true;
+        try {
+            do {
+                switch (await Dialogs.UnsavedChanges(XamlRoot, DisplayName)) {
+                case SavePromptResult.Discard: return true;
+                case SavePromptResult.Cancel: return false;
+                }
+                if (!await SaveAsync()) return false;
+            } while (HasUnsavedWork);   // something was added while it saved
+            return true;
+        } finally {
+            s_asking = false;
+        }
     }
 
     // ---- Annotations list ----------------------------------------------------------------
@@ -257,11 +268,15 @@ public sealed partial class DocumentTab : UserControl, IDisposable
             try {
                 for (var page = 0; page < pages; ++page) {
                     var label = labels != null && page < labels.Length ? labels[page] : (page + 1).ToString();
-                    foreach (var info in document.GetAnnotations(page, withText: true))
-                        items.Add(new ListedAnnotation(page, label, info));
+                    try {
+                        foreach (var info in document.GetAnnotations(page, withText: true))
+                            items.Add(new ListedAnnotation(page, label, info));
+                    } catch (EngineException) {
+                        // One bad page shouldn't hide the annotations after it.
+                    }
                 }
-            } catch (Exception e) when (e is EngineException or ObjectDisposedException) {
-                // Show what was found. The tab may have closed.
+            } catch (ObjectDisposedException) {
+                // The tab closed.
             }
             return items;
         });
@@ -279,7 +294,7 @@ public sealed partial class DocumentTab : UserControl, IDisposable
             await File.WriteAllTextAsync(result.Path, AnnotationExport.ToMarkdown(DisplayName, items));
             StatusMessage?.Invoke(items.Count == 1 ? "Exported 1 annotation" : $"Exported {items.Count} annotations");
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
-            await Dialogs.Error(XamlRoot, "Export failed", e.Message);
+            await Dialogs.Message(XamlRoot, "Export failed", e.Message);
         }
     }
 
@@ -289,15 +304,13 @@ public sealed partial class DocumentTab : UserControl, IDisposable
     {
         _watcher?.Dispose();
         _watcher = null;
-        var folder = Path.GetDirectoryName(FilePath);
-        if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) return;
         try {
-            _watcher = new FileSystemWatcher(folder, Path.GetFileName(FilePath)) {
+            _watcher = new FileSystemWatcher(Path.GetDirectoryName(FilePath)!, Path.GetFileName(FilePath)) {
                 NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
                 EnableRaisingEvents = true,
             };
         } catch (Exception e) when (e is IOException or ArgumentException) {
-            return;   // some network shares can't be watched
+            return;   // the folder is gone, or it's a network share that can't be watched
         }
         _watcher.Changed += OnWatcherEvent;
         _watcher.Created += OnWatcherEvent;
@@ -325,16 +338,15 @@ public sealed partial class DocumentTab : UserControl, IDisposable
         }
 
         var document = View.Document;
-        var state = new FileState();
-        View.StoreState(state);
+        var page = View.CurrentPage;
         try {
             var pages = await Task.Run(() => {
                 document.Reload();
                 return MainWindow.Measure(document, document.PageCount);
             });
-            Pages = pages;
             View.UpdatePageSizes(pages);
-            View.ApplyState(state);
+            View.GoToPage(page);
+            Find.Repeat();
             SidePanel.ReloadPages();
             StatusMessage?.Invoke($"Reloaded {DisplayName}");
         } catch (EngineException error) {

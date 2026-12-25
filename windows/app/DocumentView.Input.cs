@@ -42,7 +42,7 @@ public sealed partial class DocumentView
     private Quad[] _selectionQuads = [];
     private bool _selecting;
 
-    public bool HasTextSelection => _selectionPage >= 0 && _selectionQuads.Length > 0;
+    public bool HasTextSelection => _selectionQuads.Length > 0;
 
     public ToolMode Tool
     {
@@ -91,6 +91,7 @@ public sealed partial class DocumentView
     private void ClearSelection()
     {
         if (_selectionPage < 0) return;
+        _selecting = false;   // Escape can come in the middle of a drag
         _selectionPage = -1;
         _selectionQuads = [];
         PageCanvas.Invalidate();
@@ -320,7 +321,7 @@ public sealed partial class DocumentView
             ToolMode.Pen or ToolMode.Note or ToolMode.FreeText or ToolMode.Eraser => InputSystemCursorShape.Cross,
             _ => InputSystemCursorShape.Arrow,
         };
-        if (position is { } at && _tool is ToolMode.Select or ToolMode.Highlight or ToolMode.Underline or ToolMode.StrikeOut) {
+        if (position is { } at && (_tool == ToolMode.Select || _tool.IsMarkup())) {
             if (PageAt(at) is { } hit) {
                 shape = InputSystemCursorShape.IBeam;
                 if (_tool == ToolMode.Select && LinkAt(hit.Page, hit.Point) != null) shape = InputSystemCursorShape.Hand;
@@ -369,7 +370,8 @@ public sealed partial class DocumentView
                 $"This document wants to open:\n\n{uri}\n\nOnly open it if you trust this document.", "Open");
             if (!open) return;
         }
-        if (Uri.TryCreate(uri, UriKind.Absolute, out var parsed)) await Launcher.LaunchUriAsync(parsed);
+        if (!Uri.TryCreate(uri, UriKind.Absolute, out var parsed) || !await Launcher.LaunchUriAsync(parsed))
+            await Dialogs.Message(XamlRoot, "Open link", $"This link could not be opened:\n\n{uri}");
     }
 
     private void OnRightTapped(object sender, Microsoft.UI.Xaml.Input.RightTappedRoutedEventArgs e)
@@ -378,7 +380,7 @@ public sealed partial class DocumentView
         if (PageAt(position) is not { } hit) return;
         var menu = new MenuFlyout();
 
-        if (IsPdf && TrySelectAnnotation(hit.Page, hit.Point, moveOnly: false)) {
+        if (TrySelectAnnotation(hit.Page, hit.Point, moveOnly: false)) {
             AddAnnotationMenu(menu);
         } else if (HasTextSelection) {
             Add(menu, "Copy", CopySelection);
@@ -440,15 +442,11 @@ public sealed partial class DocumentView
     private static bool IsDown(VirtualKey key) =>
         InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
 
-    private static ToolMode? KeyTool(VirtualKey key) => key switch {
-        VirtualKey.S => ToolMode.Select,
-        VirtualKey.H => ToolMode.Highlight,
-        VirtualKey.U => ToolMode.Underline,
-        VirtualKey.K => ToolMode.StrikeOut,
-        VirtualKey.N => ToolMode.Note,
-        VirtualKey.T => ToolMode.FreeText,
-        VirtualKey.P => ToolMode.Pen,
-        VirtualKey.E => ToolMode.Eraser,
-        _ => null,
-    };
+    private static ToolMode? KeyTool(VirtualKey key)
+    {
+        var letter = ((char)key).ToString();   // a letter's key code is its character code
+        foreach (var tool in ToolModes.All)
+            if (tool.Key == letter) return tool.Tool;
+        return null;
+    }
 }

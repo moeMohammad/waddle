@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FileOps.h"
 #include "waddle_core.h"
 
 #include <mupdf/fitz.h>
@@ -77,7 +78,6 @@ public:
     int pageCount();
     wdl_rect pageBounds(int page);
     std::string pageLabel(int page);
-    std::string title();
     bool isPdf();
 
     void render(int page, const wdl_render_request& request, uint8_t* pixels, int width, int height, int stride);
@@ -97,8 +97,7 @@ public:
     void addMarkup(int page, int kind, const wdl_quad* quads, int count, wdl_color color);
     void addNote(int page, wdl_point position, const char* text, wdl_color color);
     void addFreeText(int page, wdl_rect rect, const char* text, float fontSize, wdl_color color);
-    void addInk(int page, const int* strokeSizes, int strokeCount, const wdl_point* points, int pointCount,
-                float width, wdl_color color);
+    void addInk(int page, const wdl_point* points, int count, float width, wdl_color color);
     void deleteAnnotation(int page, int index);
     void setAnnotationContents(int page, int index, const char* text);
     void moveAnnotation(int page, int index, float dx, float dy);
@@ -113,6 +112,7 @@ public:
 
     bool hasSignatures();
     bool saveBreaksSignatures();
+    bool changedOnDisk();
     void save();
     void saveAs(const std::string& path);
     void reload();
@@ -128,9 +128,10 @@ private:
 
     std::mutex m_mutex;
     std::string m_path;
+    files::Stamp m_stamp;       // the file as it was last read or written here
     std::string m_password;
     bool m_ready = false;       // finishOpen() done
-    bool m_usedUndo = false;    // undo/redo since (re)open: forces a full save
+    bool m_needsFullSave = false;   // undo, redo or a failed save since (re)open: an incremental save would be damaged
     fz_document* m_doc = nullptr;
     pdf_document* m_pdf = nullptr;
 

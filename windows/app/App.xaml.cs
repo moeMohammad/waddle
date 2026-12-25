@@ -22,7 +22,8 @@ public partial class App : Application
         try {
             Settings.Save(AppSettings.DefaultPath);
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
-            // Losing a remembered page isn't worth interrupting the user for.
+            // Not a dialog, because this also runs while tabs and windows close.
+            Current?.NewestWindow?.ShowMessage($"Could not save the settings: {e.Message}");
         }
     }
 
@@ -70,10 +71,16 @@ public partial class App : Application
         return true;
     }
 
+    /// <summary>File → Quit: like closing every window, starting with this one.</summary>
+    public async Task QuitAsync(MainWindow first)
+    {
+        if (await PrepareToQuitAsync(first)) QuitConfirmed();
+    }
+
     /// <summary>Closes every window without asking. Call after <see cref="PrepareToQuitAsync"/>.</summary>
     public void QuitConfirmed()
     {
-        foreach (var window in _windows.ToArray()) window.CloseConfirmed();
+        foreach (var window in _windows.ToArray()) window.Close();
     }
 
     /// <summary>Runs on a thread-pool thread, because the launch comes from another process.</summary>

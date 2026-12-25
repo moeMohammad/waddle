@@ -1,5 +1,5 @@
-// Printing through GDI. Windows App SDK has no simple print path for unpackaged apps, while the
-// classic print dialog and a printer device context work everywhere. Each page is rendered by
+// Printing through GDI: the fallback when PrintManager.IsSupported() is false (see
+// DocumentPrinter.cs), and the headless path for PrintingTests. Each page is rendered by
 // MuPDF and sent as an image, which is how every printer gets the same result.
 #include "Print.h"
 

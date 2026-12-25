@@ -1,4 +1,3 @@
-using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -26,18 +25,6 @@ public sealed partial class MainWindow : Window
     private static readonly string[] s_fileTypes = [".pdf", ".epub", ".xps", ".cbz", ".fb2"];
     private static readonly TimeSpan s_messageTime = TimeSpan.FromSeconds(5);
 
-    private static readonly (ToolMode Tool, string Name, string Glyph, string Key)[] s_tools = [
-        (ToolMode.Hand, "Hand", "", ""),
-        (ToolMode.Select, "Select", "", "S"),
-        (ToolMode.Highlight, "Highlight", "", "H"),
-        (ToolMode.Underline, "Underline", "", "U"),
-        (ToolMode.StrikeOut, "Strike Out", "", "K"),
-        (ToolMode.Note, "Note", "", "N"),
-        (ToolMode.FreeText, "Text Box", "", "T"),
-        (ToolMode.Pen, "Pen", "", "P"),
-        (ToolMode.Eraser, "Eraser", "", "E"),
-    ];
-
     private readonly string[] _initialFiles;
     private readonly Dictionary<ToolMode, ToggleButton> _toolButtons = [];
     private readonly Dictionary<ToolMode, ToggleMenuFlyoutItem> _toolItems = [];
@@ -60,7 +47,6 @@ public sealed partial class MainWindow : Window
     private Button _presentButton = null!;
     private PresentationWindow? _presentation;
     private readonly DocumentPrinter _printer;
-    private bool _closeConfirmed;
 
     public MainWindow(string[] initialFiles)
     {
@@ -71,7 +57,7 @@ public sealed partial class MainWindow : Window
         _messageTimer.Interval = s_messageTime;
         _messageTimer.IsRepeating = false;
         _messageTimer.Tick += (_, _) => MessageText.Text = "";
-        _printer = new DocumentPrinter(this, ShowMessage, (title, message) => Dialogs.Error(Root.XamlRoot, title, message));
+        _printer = new DocumentPrinter(this, ShowMessage, (title, message) => Dialogs.Message(Root.XamlRoot, title, message));
         BuildMenus();
         BuildToolbar();
         AppWindow.Closing += OnClosing;
@@ -120,7 +106,7 @@ public sealed partial class MainWindow : Window
         _pdfItems.Add(AddItem(file, "Export Annotations…", VirtualKey.None, None, () => _ = CurrentTab?.ExportAnnotationsAsync()));
         _documentItems.Add(AddItem(file, "Print…", VirtualKey.P, Ctrl, () => _ = PrintAsync()));
         file.Items.Add(new MenuFlyoutSeparator());
-        AddItem(file, "Quit", VirtualKey.Q, Ctrl, Close);
+        AddItem(file, "Quit", VirtualKey.Q, Ctrl, () => _ = App.Current?.QuitAsync(this));
 
         var edit = AddMenu("Edit");
         _undoItem = AddItem(edit, "Undo", VirtualKey.Z, Ctrl, () => CurrentTab?.Undo());
@@ -163,7 +149,7 @@ public sealed partial class MainWindow : Window
         _documentItems.Add(AddItem(view, "Present from Current Page", VirtualKey.F5, Shift, () => StartPresentation(fromCurrent: true)));
 
         var tools = AddMenu("Tools");
-        foreach (var (tool, name, _, key) in s_tools) {
+        foreach (var (tool, name, _, key) in ToolModes.All) {
             var item = new ToggleMenuFlyoutItem { Text = name, KeyboardAcceleratorTextOverride = key };
             item.Click += (_, _) => SetTool(tool);
             tools.Items.Add(item);
@@ -258,41 +244,35 @@ public sealed partial class MainWindow : Window
 
     private void BuildToolbar()
     {
-        foreach (var (tool, name, glyph, key) in s_tools) {
-            var button = new ToggleButton {
-                Content = new FontIcon { Glyph = glyph, FontSize = 15 },
-                Padding = new Thickness(10, 6, 10, 6),
-            };
-            var label = key.Length > 0 ? $"{name} ({key})" : name;
-            ToolTipService.SetToolTip(button, label);
-            AutomationProperties.SetName(button, name);
-            button.Click += (_, _) => SetTool(tool);
-            Tools.Children.Add(button);
-            _toolButtons[tool] = button;
+        foreach (var (tool, name, glyph, key) in ToolModes.All) {
+            _toolButtons[tool] = AddToolButton(
+                new ToggleButton { Content = Icon(glyph) },
+                name, key.Length > 0 ? $"{name} ({key})" : name, () => SetTool(tool));
         }
 
+        var margin = new Thickness(8, 0, 0, 0);
         _colorSwatch = new Border { Width = 16, Height = 16, CornerRadius = new CornerRadius(3) };
-        _colorButton = new Button { Content = _colorSwatch, Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(8, 0, 0, 0) };
-        ToolTipService.SetToolTip(_colorButton, "Tool colour");
-        AutomationProperties.SetName(_colorButton, "Tool colour");
-        _colorButton.Click += (_, _) => _ = ChangeToolColorAsync();
-        Tools.Children.Add(_colorButton);
+        _colorButton = AddToolButton(
+            new Button { Content = _colorSwatch, Margin = margin },
+            "Tool colour", "Tool colour", () => _ = ChangeToolColorAsync());
+        _presentButton = AddToolButton(
+            new Button { Content = Icon("\uE786"), Margin = margin },
+            "Present", "Present from current page (Shift+F5)", () => StartPresentation(fromCurrent: true));
+        AddToolButton(
+            new Button { Content = Icon("") },
+            "Tool options", "Pen width and font size", () => _ = ChangeToolOptionsAsync());
+    }
 
-        _presentButton = new Button {
-            Content = new FontIcon { Glyph = "\uE786", FontSize = 15 },
-            Padding = new Thickness(10, 6, 10, 6),
-            Margin = new Thickness(8, 0, 0, 0),
-        };
-        ToolTipService.SetToolTip(_presentButton, "Present from current page (Shift+F5)");
-        AutomationProperties.SetName(_presentButton, "Present");
-        _presentButton.Click += (_, _) => StartPresentation(fromCurrent: true);
-        Tools.Children.Add(_presentButton);
+    private static FontIcon Icon(string glyph) => new() { Glyph = glyph, FontSize = 15 };
 
-        var options = new Button { Content = new FontIcon { Glyph = "", FontSize = 15 }, Padding = new Thickness(10, 6, 10, 6) };
-        ToolTipService.SetToolTip(options, "Pen width and font size");
-        AutomationProperties.SetName(options, "Tool options");
-        options.Click += (_, _) => _ = ChangeToolOptionsAsync();
-        Tools.Children.Add(options);
+    private T AddToolButton<T>(T button, string name, string toolTip, Action action) where T : ButtonBase
+    {
+        button.Padding = new Thickness(10, 6, 10, 6);
+        ToolTipService.SetToolTip(button, toolTip);
+        AutomationProperties.SetName(button, name);
+        button.Click += (_, _) => action();
+        Tools.Children.Add(button);
+        return button;
     }
 
     private void SetTool(ToolMode tool)
@@ -304,7 +284,6 @@ public sealed partial class MainWindow : Window
 
     private async Task ChangeToolColorAsync()
     {
-        if (!_tool.HasColor()) return;
         if (await Dialogs.Color(Root.XamlRoot, "Tool colour", _tool.Color()) is not { } color) return;
         _tool.SetColor(color);
         App.SaveSettings();
@@ -357,8 +336,7 @@ public sealed partial class MainWindow : Window
     private async Task ShowAboutAsync()
     {
         var panel = new StackPanel { Spacing = 8 };
-        var version = typeof(MainWindow).Assembly.GetName().Version;
-        panel.Children.Add(new TextBlock { Text = $"Waddle {version?.ToString(3)}" });
+        panel.Children.Add(new TextBlock { Text = $"Waddle {Updater.CurrentVersion}" });
         panel.Children.Add(new TextBlock { Text = "A PDF reader, built on MuPDF by Artifex Software.", TextWrapping = TextWrapping.Wrap });
         panel.Children.Add(new TextBlock { Text = "AGPL-3.0-or-later", Style = (Style)Application.Current.Resources["CaptionTextBlockStyle"] });
         await Dialogs.ShowPanel(Root.XamlRoot, "About Waddle", panel);
@@ -437,7 +415,7 @@ public sealed partial class MainWindow : Window
             await Task.Run(() => job.Print(document, name, pages));
             ShowMessage($"Sent {name} to the printer");
         } catch (EngineException error) {
-            await Dialogs.Error(Root.XamlRoot, "Printing failed", error.Message);
+            await Dialogs.Message(Root.XamlRoot, "Printing failed", error.Message);
         } catch (ObjectDisposedException) {
             // The tab closed while it printed.
         }
@@ -520,7 +498,7 @@ public sealed partial class MainWindow : Window
             AddTab(document, pages, isPdf, name);
         } catch (EngineException error) {
             document?.Dispose();
-            await Dialogs.Error(Root.XamlRoot, $"Waddle can't open {name}", error.Message);
+            await Dialogs.Message(Root.XamlRoot, $"Waddle can't open {name}", error.Message);
         }
     }
 
@@ -638,11 +616,10 @@ public sealed partial class MainWindow : Window
 
     private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        if (_closeConfirmed) return;
         args.Cancel = true;
         if (!await ConfirmCloseAsync()) return;
         SaveSession();
-        CloseConfirmed();
+        Close();   // doesn't raise Closing, so this can't ask again
     }
 
     /// <summary>The Save/Discard/Cancel prompt for each tab with unsaved annotations. False if the user cancelled.</summary>
@@ -657,13 +634,6 @@ public sealed partial class MainWindow : Window
             if (!await content.MaybeSaveAsync()) return false;
         }
         return true;
-    }
-
-    /// <summary>Closes without asking again. Call after <see cref="ConfirmCloseAsync"/> and saving the session.</summary>
-    internal void CloseConfirmed()
-    {
-        _closeConfirmed = true;
-        Close();
     }
 
     private void SaveSession()
@@ -714,8 +684,8 @@ public sealed partial class MainWindow : Window
         PageText.Text = tab != null ? PageSummary(tab) : "";
         ZoomText.Text = view != null ? $"{view.Zoom:P0}" : "";
 
-        foreach (var item in _documentItems) SetEnabled(item, view != null);
-        foreach (var item in _pdfItems) SetEnabled(item, pdf);
+        foreach (var item in _documentItems) item.IsEnabled = view != null;
+        foreach (var item in _pdfItems) item.IsEnabled = pdf;
         _undoItem.IsEnabled = tab?.CanUndo == true;
         _redoItem.IsEnabled = tab?.CanRedo == true;
         _backItem.IsEnabled = view?.CanGoBack == true;
@@ -730,17 +700,9 @@ public sealed partial class MainWindow : Window
             _toolItems[tool].IsChecked = tool == _tool;
             _toolItems[tool].IsEnabled = button.IsEnabled;
         }
-        // Only tools with a colour show the swatch.
         _colorButton.Visibility = pdf && _tool.HasColor() ? Visibility.Visible : Visibility.Collapsed;
         _presentButton.IsEnabled = view != null;
-        var color = RgbColor.Parse(_tool.Color());
-        _colorSwatch.Background = new SolidColorBrush(ColorHelper.FromArgb(_tool.HasColor() ? (byte)255 : (byte)0,
-            (byte)(color.R * 255), (byte)(color.G * 255), (byte)(color.B * 255)));
-    }
-
-    private static void SetEnabled(MenuFlyoutItemBase item, bool enabled)
-    {
-        if (item is Control control) control.IsEnabled = enabled;
+        _colorSwatch.Background = new SolidColorBrush(DocumentView.ToColor(_tool.Color()));
     }
 
     private static string PageSummary(DocumentTab tab)

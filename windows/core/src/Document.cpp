@@ -222,7 +222,7 @@ void appendOutline(fz_context* ctx, fz_document* doc, fz_outline* item, std::str
     for (bool first = true; item; item = item->next, first = false) {
         if (!first) out += ',';
         out += "{\"title\":";
-        appendString(out, item->title ? item->title : "");
+        appendString(out, item->title);
         out += ",\"page\":" + std::to_string(pageNumberOf(ctx, doc, item->page));
         out += ",\"x\":";
         appendNumber(out, item->x);
@@ -245,14 +245,14 @@ fz_matrix pageMatrix(const wdl_rect& b, double scale, int rotation, fz_irect* fu
     const fz_irect box = fz_round_rect(fz_transform_rect(fz_make_rect(b.x0, b.y0, b.x1, b.y1), ctm));
     // Move the (possibly rotated) page so its pixel box starts at 0,0.
     ctm = fz_concat(ctm, fz_translate(float(-box.x0), float(-box.y0)));
-    if (full) *full = fz_make_irect(0, 0, box.x1 - box.x0, box.y1 - box.y0);
+    *full = fz_make_irect(0, 0, box.x1 - box.x0, box.y1 - box.y0);
     return ctm;
 }
 
 // ---- Opening -------------------------------------------------------------------------------
 
 Document::Document(const std::string& path)
-    : m_path(path), m_lists(kMaxCachedLists), m_texts(kMaxCachedTexts)
+    : m_path(path), m_stamp(files::stamp(path)), m_lists(kMaxCachedLists), m_texts(kMaxCachedTexts)
 {
     fz_context* ctx = muContext();
     m_doc = openFile(ctx, path);
@@ -285,29 +285,29 @@ fz_document* Document::openFile(fz_context* ctx, const std::string& path)
 // Swaps in a freshly opened document. The caller has already written its edits to disk.
 void Document::adopt(fz_context* ctx, fz_document* fresh)
 {
-    if (m_ready) {
+    volatile int ok = 1;
+    volatile int pages = 0;
+    fz_try(ctx)
+    {
         // Unlock with the password the user gave the first time.
-        volatile int ok = 1;
-        fz_try(ctx)
-        {
-            if (fz_needs_password(ctx, fresh)) ok = fz_authenticate_password(ctx, fresh, m_password.c_str());
-        }
-        fz_catch(ctx)
-        {
-            fz_drop_document(ctx, fresh);
-            throw MuError(fz_caught_message(ctx));
-        }
-        if (!ok) {
-            fz_drop_document(ctx, fresh);
-            throw MuError("The password for this document is no longer valid");
-        }
+        if (m_ready && fz_needs_password(ctx, fresh)) ok = fz_authenticate_password(ctx, fresh, m_password.c_str());
+        if (ok) pages = fz_count_pages(ctx, fresh);
+    }
+    fz_catch(ctx)
+    {
+        fz_drop_document(ctx, fresh);
+        throw MuError(fz_caught_message(ctx));
+    }
+    if (!ok || pages <= 0) {   // a PDF that another program is still writing can open with no pages
+        fz_drop_document(ctx, fresh);
+        throw MuError(ok ? "The document has no pages" : "The password for this document is no longer valid");
     }
     m_lists.clear(ctx);
     m_texts.clear(ctx);
     fz_drop_document(ctx, m_doc);
     m_doc = fresh;
     m_pdf = pdf_specifics(ctx, m_doc);
-    m_usedUndo = false;
+    m_needsFullSave = false;
     if (m_pdf && m_ready) MU_TRY(ctx, pdf_enable_journal(ctx, m_pdf));
 }
 
@@ -361,7 +361,7 @@ wdl_rect Document::pageBounds(int page)
     }
     fz_always(ctx) { fz_drop_page(ctx, p); }
     fz_catch(ctx) { r = fz_empty_rect; }
-    if (fz_is_empty_rect(r) || r.x1 - r.x0 < 1 || r.y1 - r.y0 < 1)
+    if (r.x1 - r.x0 < 1 || r.y1 - r.y0 < 1)
         r = fz_make_rect(0, 0, kFallbackWidth, kFallbackHeight);
     return {r.x0, r.y0, r.x1, r.y1};
 }
@@ -380,17 +380,6 @@ std::string Document::pageLabel(int page)
     fz_always(ctx) { fz_drop_page(ctx, p); }
     fz_catch(ctx) { label[0] = 0; }
     return label[0] ? label : std::to_string(page + 1);
-}
-
-std::string Document::title()
-{
-    fz_context* ctx = muContext();
-    std::lock_guard lock(m_mutex);
-    char buffer[512];
-    volatile int length = -1;
-    fz_try(ctx) { length = fz_lookup_metadata(ctx, m_doc, FZ_META_INFO_TITLE, buffer, sizeof buffer); }
-    fz_catch(ctx) { length = -1; }
-    return length > 0 ? std::string(buffer) : std::string();
 }
 
 bool Document::isPdf()
@@ -661,7 +650,7 @@ std::string Document::annotationsJson(int page, bool withText)
             out += ",\"quoted\":";
             if (withText && isTextMarkup(type)) {
                 char* quoted = markupText(ctx, text, a);
-                appendString(out, quoted ? quoted : "");
+                appendString(out, quoted);
                 fz_free(ctx, quoted);
             } else {
                 out += "\"\"";
@@ -770,17 +759,16 @@ void Document::addFreeText(int page, wdl_rect rect, const char* text, float font
     });
 }
 
-void Document::addInk(int page, const int* strokeSizes, int strokeCount, const wdl_point* points, int pointCount,
-                      float width, wdl_color color)
+void Document::addInk(int page, const wdl_point* points, int count, float width, wdl_color color)
 {
     std::vector<fz_point> converted;
-    converted.reserve(size_t(pointCount));
-    for (int i = 0; i < pointCount; ++i) converted.push_back(toFz(points[i]));
+    converted.reserve(size_t(count));
+    for (int i = 0; i < count; ++i) converted.push_back(toFz(points[i]));
     std::vector<float> components = rgb(color);
     edit(page, "Ink", [&](fz_context* ctx, pdf_page* p) {
         pdf_annot* a = pdf_create_annot(ctx, p, PDF_ANNOT_INK);
         pdf_set_annot_border_width(ctx, a, width);
-        pdf_set_annot_ink_list(ctx, a, strokeCount, strokeSizes, converted.data());
+        pdf_set_annot_ink_list(ctx, a, 1, &count, converted.data());
         pdf_set_annot_color(ctx, a, 3, components.data());
         pdf_update_annot(ctx, a);
         pdf_drop_annot(ctx, a);
@@ -901,7 +889,7 @@ void Document::undo()
     fz_context* ctx = muContext();
     std::lock_guard lock(m_mutex);
     if (!m_pdf) return;
-    m_usedUndo = true;
+    m_needsFullSave = true;
     MU_TRY(ctx, pdf_undo(ctx, m_pdf));
     m_lists.clear(ctx);   // we don't know which page changed
     m_texts.clear(ctx);
@@ -912,7 +900,7 @@ void Document::redo()
     fz_context* ctx = muContext();
     std::lock_guard lock(m_mutex);
     if (!m_pdf) return;
-    m_usedUndo = true;
+    m_needsFullSave = true;
     MU_TRY(ctx, pdf_redo(ctx, m_pdf));
     m_lists.clear(ctx);
     m_texts.clear(ctx);
@@ -942,11 +930,18 @@ bool Document::saveBreaksSignatures()
     fz_context* ctx = muContext();
     std::lock_guard lock(m_mutex);
     if (!hasSignaturesLocked(ctx)) return false;
-    if (m_usedUndo) return true;
+    if (m_needsFullSave) return true;
     volatile int incremental = 0;
     fz_try(ctx) { incremental = pdf_can_be_saved_incrementally(ctx, m_pdf); }
     fz_catch(ctx) { incremental = 0; }
     return incremental == 0;
+}
+
+bool Document::changedOnDisk()
+{
+    std::lock_guard lock(m_mutex);
+    const files::Stamp now = files::stamp(m_path);
+    return now != files::Stamp{} && now != m_stamp;   // a missing file has nothing to lose
 }
 
 // Never writes over the target directly: a failed save must leave it untouched.
@@ -963,18 +958,20 @@ void Document::writeAndReplace(fz_context* ctx, const std::string& target, bool 
         options.do_garbage = 1;
         options.do_compress = 1;
     }
-    char failure[512] = "";
+    // From here on MuPDF counts this save as done, even if it fails. Until the document is
+    // reopened, another incremental save would point at changes the file doesn't have.
+    m_needsFullSave = true;
     fz_try(ctx) { pdf_save_document(ctx, m_pdf, temp.c_str(), &options); }
-    fz_catch(ctx) { std::snprintf(failure, sizeof failure, "%s", fz_caught_message(ctx)); }
-    if (failure[0]) {
+    fz_catch(ctx)
+    {
         files::remove(temp);
-        throw MuError(failure);
+        throw MuError(fz_caught_message(ctx));
     }
     try {
         files::replace(temp, target);
     } catch (const MuError&) {
-        files::remove(temp);
-        m_usedUndo = true;   // MuPDF has seen this save, so the next one must be a full rewrite
+        // A swap that ended half-way can leave the temp file as the only copy.
+        if (files::exists(target)) files::remove(temp);
         throw;
     }
 }
@@ -990,7 +987,8 @@ void Document::save()
     MU_TRY(ctx, incremental = pdf_can_be_saved_incrementally(ctx, m_pdf));
     // MuPDF 1.26 can drop redone changes from an incremental save, so
     // after any undo/redo the whole file is rewritten instead.
-    writeAndReplace(ctx, target, incremental != 0 && !m_usedUndo);
+    writeAndReplace(ctx, target, incremental != 0 && !m_needsFullSave);
+    m_stamp = files::stamp(target);   // even if reopening fails, what's there now is ours
     // MuPDF's state doesn't follow its own appends, so a second incremental
     // save into the same open document would corrupt the file. Reopen instead.
     adopt(ctx, openFile(ctx, m_path));
@@ -1005,15 +1003,20 @@ void Document::saveAs(const std::string& path)
     files::requireWritable(target);
     // A full save, because an incremental one needs the original bytes at the new path.
     writeAndReplace(ctx, target, false);
+    const files::Stamp stamp = files::stamp(target);
     adopt(ctx, openFile(ctx, path));
     m_path = path;
+    m_stamp = stamp;
 }
 
 void Document::reload()
 {
     fz_context* ctx = muContext();
     std::lock_guard lock(m_mutex);
+    // Before reading, so a change made meanwhile counts as one.
+    const files::Stamp stamp = files::stamp(m_path);
     adopt(ctx, openFile(ctx, m_path));
+    m_stamp = stamp;
 }
 
 } // namespace waddle
