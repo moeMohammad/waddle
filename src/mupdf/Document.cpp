@@ -20,9 +20,6 @@
 
 namespace {
 
-constexpr int kMaxCachedLists = 48;
-constexpr int kMaxCachedTexts = 16;
-
 inline fz_point toFz(QPointF p) { return fz_make_point(float(p.x()), float(p.y())); }
 inline QPointF toQ(fz_point p) { return {p.x, p.y}; }
 inline QRectF toQ(fz_rect r) { return QRectF(QPointF(r.x0, r.y0), QPointF(r.x1, r.y1)); }
@@ -219,6 +216,9 @@ fz_document* openFromMemory(fz_context* ctx, const char* path, fz_buffer* file)
 
 } // namespace
 
+Document::CachedList::~CachedList() { fz_drop_display_list(MuContext::get(), list); }
+Document::CachedText::~CachedText() { fz_drop_stext_page(MuContext::get(), text); }
+
 Document::~Document()
 {
     fz_context* ctx = MuContext::get();
@@ -269,7 +269,7 @@ void Document::openLocked(fz_context* ctx)
 
 void Document::closeLocked(fz_context* ctx)
 {
-    dropCachesLocked(ctx);
+    dropCachesLocked();
     if (m_doc) fz_drop_document(ctx, m_doc);
     fz_drop_buffer(ctx, m_file);
     m_doc = nullptr;
@@ -277,14 +277,10 @@ void Document::closeLocked(fz_context* ctx)
     m_file = nullptr;
 }
 
-void Document::dropCachesLocked(fz_context* ctx)
+void Document::dropCachesLocked()
 {
-    for (fz_display_list* l : std::as_const(m_lists)) fz_drop_display_list(ctx, l);
-    for (fz_stext_page* t : std::as_const(m_texts)) fz_drop_stext_page(ctx, t);
     m_lists.clear();
-    m_listOrder.clear();
     m_texts.clear();
-    m_textOrder.clear();
     m_links.clear();
 }
 
@@ -425,11 +421,7 @@ fz_display_list* Document::displayList(int page)
     fz_context* ctx = MuContext::get();
     std::lock_guard lk(m_mutex);
     if (!m_doc) return nullptr;
-    if (auto it = m_lists.constFind(page); it != m_lists.constEnd()) {
-        m_listOrder.removeOne(page);
-        m_listOrder.append(page);
-        return fz_keep_display_list(ctx, it.value());
-    }
+    if (const CachedList* cached = m_lists.object(page)) return fz_keep_display_list(ctx, cached->list);
     fz_page* volatile p = nullptr;
     fz_display_list* volatile list = nullptr;
     fz_try(ctx)
@@ -440,23 +432,14 @@ fz_display_list* Document::displayList(int page)
     fz_always(ctx) { fz_drop_page(ctx, p); }
     fz_catch(ctx) { qWarning("Cannot load page %d: %s", page + 1, fz_caught_message(ctx)); }
     if (!list) return nullptr;
-    m_lists.insert(page, static_cast<fz_display_list*>(list));
-    m_listOrder.append(page);
-    while (m_listOrder.size() > kMaxCachedLists) {
-        const int old = m_listOrder.takeFirst();
-        fz_drop_display_list(ctx, m_lists.take(old));
-    }
+    m_lists.insert(page, new CachedList{list});
     return fz_keep_display_list(ctx, list);
 }
 
 fz_stext_page* Document::textPageLocked(fz_context* ctx, int page)
 {
     if (!m_doc) return nullptr;
-    if (auto it = m_texts.constFind(page); it != m_texts.constEnd()) {
-        m_textOrder.removeOne(page);
-        m_textOrder.append(page);
-        return it.value();
-    }
+    if (const CachedText* cached = m_texts.object(page)) return cached->text;
     fz_page* volatile p = nullptr;
     fz_stext_page* volatile st = nullptr;
     fz_stext_options opts{};
@@ -469,12 +452,7 @@ fz_stext_page* Document::textPageLocked(fz_context* ctx, int page)
     fz_always(ctx) { fz_drop_page(ctx, p); }
     fz_catch(ctx) { st = nullptr; }
     if (!st) return nullptr;
-    m_texts.insert(page, static_cast<fz_stext_page*>(st));
-    m_textOrder.append(page);
-    while (m_textOrder.size() > kMaxCachedTexts) {
-        const int old = m_textOrder.takeFirst();
-        fz_drop_stext_page(ctx, m_texts.take(old));
-    }
+    m_texts.insert(page, new CachedText{st});
     return st;
 }
 
@@ -725,7 +703,7 @@ void Document::step(void (*fn)(fz_context*, pdf_document*), const char* name)
         m_needsFullSave = true;
         fz_try(ctx) { fn(ctx, m_pdf); }
         fz_catch(ctx) { qWarning("%s failed: %s", name, fz_caught_message(ctx)); }
-        dropCachesLocked(ctx);   // we don't know which page changed
+        dropCachesLocked();   // we don't know which page changed
     }
     for (auto& v : m_versions) ++v;
     setModified(true);
@@ -759,10 +737,8 @@ bool Document::edit(int pageNo, const char* opName, const std::function<void(fz_
             ok = false;
         }
         // The page's display list, text and links are stale now.
-        fz_drop_display_list(ctx, m_lists.take(pageNo));
-        m_listOrder.removeOne(pageNo);
-        fz_drop_stext_page(ctx, m_texts.take(pageNo));
-        m_textOrder.removeOne(pageNo);
+        m_lists.remove(pageNo);
+        m_texts.remove(pageNo);
         m_links.remove(pageNo);
     }
     if (!ok) {

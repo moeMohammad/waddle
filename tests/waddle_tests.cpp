@@ -155,6 +155,8 @@ private slots:
     void annotateSaveReopen();
     void moveDeleteUndo();
     void saveKeepsRenderedPages();
+    void pageCachesDropTheOldest();
+    void pageCachesFromSeveralThreads();
     void saveAsFullRewrite();
     void encryptedDocument();
     void brokenDocument();
@@ -551,6 +553,93 @@ void WaddleTests::saveKeepsRenderedPages()
     QVERIFY(doc->addNote(1, QPointF(100, 600), QStringLiteral("later"), Qt::yellow));
     QCOMPARE(doc->pageVersion(0), saved[0]);
     QVERIFY(doc->pageVersion(1) > saved[1]);
+}
+
+void WaddleTests::pageCachesDropTheOldest()
+{
+    // MuPDF reports the unknown operator every time it reads a page, so the errors count the cache misses.
+    constexpr int pages = 60;
+    QStringList objects{QStringLiteral("<< /Type /Catalog /Pages 2 0 R >>"), QString()};
+    QString kids;
+    for (int i = 0; i < pages; ++i) {
+        kids += QStringLiteral("%1 0 R ").arg(objects.size() + 1);
+        objects << QStringLiteral("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents %1 0 R >>")
+                       .arg(objects.size() + 2)
+                << QStringLiteral("<< /Length 6 >>\nstream\nwaddle\nendstream");
+    }
+    objects[1] = QStringLiteral("<< /Type /Pages /Kids [%1] /Count %2 >>").arg(kids).arg(pages);
+    auto doc = openDoc(writeRawPdf(QStringLiteral("counted.pdf"), objects));
+
+    fz_context* ctx = MuContext::get();
+    int reads = 0;
+    void* oldUser = nullptr;
+    fz_error_cb* oldErrors = fz_error_callback(ctx, &oldUser);
+    fz_warning_cb* oldWarnings = fz_warning_callback(ctx, nullptr);
+    fz_set_error_callback(
+        ctx, [](void* n, const char* message) { *static_cast<int*>(n) += strstr(message, "'waddle'") != nullptr; },
+        &reads);
+    fz_set_warning_callback(ctx, nullptr, nullptr);   // it would log a line per read
+    const auto restore = qScopeGuard([&] {
+        fz_set_error_callback(ctx, oldErrors, oldUser);
+        fz_set_warning_callback(ctx, oldWarnings, nullptr);
+    });
+
+    const auto check = [&](int limit, const std::function<void(int)>& read) {
+        const auto missed = [&](int page) {
+            const int before = reads;
+            read(page);
+            return reads != before;
+        };
+        for (int i = 0; i < limit; ++i) QVERIFY(missed(i));
+        for (int i = 0; i < limit; ++i) QVERIFY(!missed(i));
+        QVERIFY(!missed(0));       // so 1 is now the oldest
+        QVERIFY(missed(limit));    // drops 1
+        QVERIFY(!missed(limit));
+        QVERIFY(!missed(0));
+        QVERIFY(missed(1));        // drops 2
+        QVERIFY(missed(2));        // drops 3
+        QVERIFY(!missed(4));
+        // An edit drops its own page and nothing else.
+        QVERIFY(doc->addNote(5, QPointF(50, 50), QStringLiteral("note"), Qt::yellow));
+        for (int page : {4, 6, 0, 1, 2, limit}) QVERIFY(!missed(page));
+        QVERIFY(missed(5));
+        QVERIFY(!missed(6));
+        doc->undo();               // could be any page, so everything goes
+        for (int page : {0, 5, limit}) QVERIFY(missed(page));
+    };
+    check(48, [&](int page) { fz_drop_display_list(ctx, doc->displayList(page)); });
+    check(16, [&](int page) { doc->copySelection(page, {}, {}); });
+
+    // A list still being drawn outlives its place in the cache, and the document.
+    fz_display_list* kept = doc->displayList(0);
+    for (int i = 1; i < pages; ++i) fz_drop_display_list(ctx, doc->displayList(i));
+    doc.reset();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QCOMPARE(fz_bound_display_list(ctx, kept).x1, 200.0f);
+    fz_drop_display_list(ctx, kept);
+}
+
+void WaddleTests::pageCachesFromSeveralThreads()
+{
+    constexpr int pages = 60;   // more than either cache holds
+    auto doc = openDoc(makePdf(QStringLiteral("threads.pdf"), pages));
+    const QRectF bounds = doc->pageBounds(0);
+    std::atomic<int> failures{0};
+    std::vector<std::thread> workers;
+    for (int t = 0; t < 4; ++t)
+        workers.emplace_back([&, t] {
+            for (int i = 0; i < 2 * pages; ++i) {
+                const int page = (i * (t + 1) + t * 13) % pages;
+                failures += RenderQueue::render(doc.get(), page, bounds, 0.1, 0, false, {}).isNull();
+                failures += doc->search(page, QStringLiteral("page %1").arg(page + 1)).size() != 1;
+            }
+        });
+    for (int i = 0; i < pages; ++i) {
+        QVERIFY(doc->addNote(i, QPointF(50, 50), QStringLiteral("note"), Qt::yellow));
+        if (i % 10 == 9) doc->undo();
+    }
+    for (std::thread& w : workers) w.join();
+    QCOMPARE(failures.load(), 0);
 }
 
 void WaddleTests::saveAsFullRewrite()

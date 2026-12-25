@@ -3,6 +3,7 @@
 #include <mupdf/fitz.h>
 #include <mupdf/pdf.h>
 
+#include <QCache>
 #include <QColor>
 #include <QHash>
 #include <QObject>
@@ -144,7 +145,7 @@ private:
     Document() = default;
     void openLocked(fz_context* ctx);
     void closeLocked(fz_context* ctx);
-    void dropCachesLocked(fz_context* ctx);
+    void dropCachesLocked();
     void writeLocked(fz_context* ctx, const QString& path, bool incremental);
     void afterSave();
     void measurePages();
@@ -168,12 +169,20 @@ private:
     fz_buffer* m_file = nullptr;   // the bytes m_doc was opened from
     struct stat m_fileId = {};     // what they were read from
 
-    // caches by page (guarded by m_mutex); lists and texts are small LRUs,
-    // links are kept until the page changes
-    QHash<int, fz_display_list*> m_lists;
-    QVector<int> m_listOrder;
-    QHash<int, fz_stext_page*> m_texts;
-    QVector<int> m_textOrder;
+    // QCache frees an entry with delete; these hand it to MuPDF.
+    struct CachedList {
+        fz_display_list* list;
+        ~CachedList();
+    };
+    struct CachedText {
+        fz_stext_page* text;
+        ~CachedText();
+    };
+
+    // caches by page (guarded by m_mutex); lists and texts keep the most
+    // recently used pages, links are kept until the page changes
+    QCache<int, CachedList> m_lists{48};
+    QCache<int, CachedText> m_texts{16};
     QHash<int, QVector<LinkInfo>> m_links;
 
     // UI thread only
