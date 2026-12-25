@@ -40,12 +40,11 @@ public class UpdateFeedTests
 
     [Theory]
     [InlineData("1.2.3", 1, 2, 3)]
-    [InlineData("v0.10.0", 0, 10, 0)]
-    [InlineData(" V12.0.7 ", 12, 0, 7)]
+    [InlineData("0.10.0", 0, 10, 0)]
+    [InlineData("12.0.7", 12, 0, 7)]
     public void VersionsParse(string text, int major, int minor, int patch)
     {
-        Assert.True(ReleaseVersion.TryParse(text, out var version));
-        Assert.Equal(new ReleaseVersion(major, minor, patch), version);
+        Assert.Equal(new Version(major, minor, patch), ReleaseVersion.TryParse(text));
     }
 
     [Theory]
@@ -59,10 +58,12 @@ public class UpdateFeedTests
     [InlineData("-1.2.3")]
     [InlineData("+1.2.3")]
     [InlineData("1. 2.3")]
+    [InlineData("v1.2.3")]
     [InlineData("vv1.2.3")]
+    [InlineData(" 1.2.3")]
     public void BadVersionsDontParse(string? text)
     {
-        Assert.False(ReleaseVersion.TryParse(text, out _));
+        Assert.Null(ReleaseVersion.TryParse(text));
     }
 
     [Theory]
@@ -111,6 +112,14 @@ public class UpdateFeedTests
         Assert.Equal("", release.Notes);
         Assert.Empty(release.Assets);
         Assert.Null(release.PageUrl);
+    }
+
+    [Theory]
+    [InlineData("v0.4.0", "0.4.0")]
+    [InlineData(" V12.0.7 ", "12.0.7")]
+    public void TheVersionIsTheTagWithoutItsV(string tag, string version)
+    {
+        Assert.Equal(version, UpdateFeed.Parse($$"""{ "tag_name": "{{tag}}" }""").Version);
     }
 
     [Theory]
