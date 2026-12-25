@@ -37,7 +37,7 @@ enum AnnotationFactory {
 
     static func markup(bounds b: NSRect, type: PDFAnnotationSubtype, color: NSColor) -> PDFAnnotation {
         let a = PDFAnnotation(bounds: b, forType: type, withProperties: nil)
-        a.color = (type == .highlight) ? color.withAlphaComponent(0.5) : color
+        setColor(color, on: a)
         // QuadPoints are REQUIRED for other readers (MuPDF/Linux Waddle, Acrobat, Firefox).
         // Annotation-relative; PDFKit writes them in page space. Order: TL, TR, BL, BR.
         a.quadrilateralPoints = [
@@ -68,13 +68,11 @@ enum AnnotationFactory {
         let a = PDFAnnotation(bounds: rect, forType: .freeText, withProperties: nil)
         a.contents = text
         // A standard PDF font looks the same in every reader.
-        a.font = NSFont(name: textFontName, size: textFontSize) ?? .systemFont(ofSize: textFontSize)
+        a.font = NSFont(name: textFontName, size: textFontSize)
         a.fontColor = color
         a.color = .clear
         a.alignment = .left
-        let border = PDFBorder()
-        border.lineWidth = 0
-        a.border = border
+        setLineWidth(0, on: a)
         // In a document loaded from data, PDFKit writes its own /DA ("/Helvetica 12 Tf …") as a
         // *name*, which MuPDF (Linux Waddle) can't parse when it regenerates the appearance. PDFKit
         // treats any value starting with "/" as a name, so put the colour operator first.
@@ -113,7 +111,7 @@ enum AnnotationFactory {
 
     static func setFontSize(_ size: CGFloat, on a: PDFAnnotation) {
         let color = a.fontColor ?? .black
-        a.font = NSFont(name: textFontName, size: size) ?? .systemFont(ofSize: size)
+        a.font = NSFont(name: textFontName, size: size)
         a.fontColor = color
         a.setValue(defaultAppearance(color: color, size: size) as NSString, forAnnotationKey: .defaultAppearance)
     }
@@ -141,9 +139,7 @@ enum AnnotationFactory {
         let a = PDFAnnotation(bounds: bounds, forType: .ink, withProperties: nil)
         a.add(path)
         a.color = color
-        let border = PDFBorder()
-        border.lineWidth = width
-        a.border = border
+        setLineWidth(width, on: a)
         return a
     }
 
@@ -159,11 +155,10 @@ enum AnnotationFactory {
         return out
     }
 
-    /// Stroke width from the base width and the average pen pressure (clamped to 0.5×–1.5×).
+    /// Stroke width from the base width and the average pen pressure (0 to 1), at least half the base.
     static func penWidth(base: CGFloat, pressures: [CGFloat]) -> CGFloat {
-        guard !pressures.isEmpty else { return base }
         let avg = pressures.reduce(0, +) / CGFloat(pressures.count)
-        return base * min(max(avg, 0.5), 1.5)
+        return base * max(avg, 0.5)
     }
 
     /// Whether page-space point `p` is within `tolerance` of an ink stroke of `a`.

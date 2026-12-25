@@ -266,7 +266,6 @@ final class AnnotationRoundTripTests: XCTestCase {
         XCTAssertEqual(AnnotationFactory.smooth(pts)[1].y, 1, accuracy: 0.001)
         XCTAssertEqual(AnnotationFactory.penWidth(base: 2, pressures: [0.1]), 1)
         XCTAssertEqual(AnnotationFactory.penWidth(base: 2, pressures: [1]), 2)
-        XCTAssertEqual(AnnotationFactory.penWidth(base: 2, pressures: [3]), 3)
     }
 
     @MainActor func testHexColors() {
