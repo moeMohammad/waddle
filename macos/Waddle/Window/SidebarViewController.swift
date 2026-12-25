@@ -107,7 +107,7 @@ final class SidebarViewController: NSViewController {
         guard let pdf = pdfView.document, let path = document.fileURL?.path else { return }
         bookmarkedPages = Preferences.bookmarks(for: path).filter { $0 < pdf.pageCount }
         bookmarks.show(bookmarkedPages.map { i in
-            let name = pdf.page(at: i)?.label ?? "\(i + 1)"
+            let name = pdf.page(at: i).map { PageLabels.name(of: $0, index: i) } ?? "\(i + 1)"
             return .init(title: "Page \(name)", detail: "")
         })
     }

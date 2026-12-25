@@ -78,7 +78,7 @@ final class ThumbnailViewController: NSViewController, NSTableViewDataSource, NS
         }()
         guard let page = pdfView.document?.page(at: row) else { return cell }
         cell.configure(image: image(for: page, row: row), size: Self.thumbnailSize(for: page),
-                       label: page.label ?? "\(row + 1)")
+                       label: PageLabels.name(of: page, index: row))
         return cell
     }
 
