@@ -431,10 +431,10 @@ public sealed partial class DocumentView : UserControl, IDisposable
         PageCanvas.Invalidate();
     }
 
-    private static Color ToColor(string hex, byte alpha = 255)
+    internal static Color ToColor(string hex)
     {
         var color = RgbColor.Parse(hex);
-        return Color.FromArgb(alpha, (byte)(color.R * 255), (byte)(color.G * 255), (byte)(color.B * 255));
+        return Color.FromArgb(255, (byte)(color.R * 255), (byte)(color.G * 255), (byte)(color.B * 255));
     }
 
     private static readonly Color s_pageWhite = Colors.White;

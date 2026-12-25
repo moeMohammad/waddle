@@ -1,6 +1,5 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Waddle.Engine;
 using Windows.UI;
 
 namespace Waddle;
@@ -57,7 +56,7 @@ internal static class Dialogs
         }
     }
 
-    public static async Task Error(XamlRoot root, string title, string message) =>
+    public static async Task Message(XamlRoot root, string title, string message) =>
         await Show(new ContentDialog { Title = title, Content = message, CloseButtonText = "OK", DefaultButton = ContentDialogButton.Close }, root);
 
     public static async Task<bool> Confirm(XamlRoot root, string title, string message, string action) =>
@@ -87,13 +86,7 @@ internal static class Dialogs
     public static async Task<string?> Text(XamlRoot root, string title, string label)
     {
         var box = new TextBox { Header = label };
-        var result = await Show(new ContentDialog {
-            Title = title,
-            Content = box,
-            PrimaryButtonText = "OK",
-            CloseButtonText = "Cancel",
-        }, root);
-        return result == ContentDialogResult.Primary ? box.Text : null;
+        return await ShowForm(root, title, box) ? box.Text : null;
     }
 
     public static async Task<double?> Number(XamlRoot root, string title, string label, double value, double minimum, double maximum)
@@ -106,34 +99,17 @@ internal static class Dialogs
             SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
             SmallChange = 1,
         };
-        var result = await Show(new ContentDialog {
-            Title = title,
-            Content = box,
-            PrimaryButtonText = "OK",
-            CloseButtonText = "Cancel",
-        }, root);
-        return result == ContentDialogResult.Primary && !double.IsNaN(box.Value) ? box.Value : null;
+        return await ShowForm(root, title, box) && !double.IsNaN(box.Value) ? box.Value : null;
     }
 
     public static async Task<string?> Color(XamlRoot root, string title, string hex)
     {
-        var color = RgbColor.Parse(hex);
-        var picker = new ColorPicker {
-            IsAlphaEnabled = false,
-            Color = Windows.UI.Color.FromArgb(255, (byte)(color.R * 255), (byte)(color.G * 255), (byte)(color.B * 255)),
-        };
-        var result = await Show(new ContentDialog {
-            Title = title,
-            Content = picker,
-            PrimaryButtonText = "OK",
-            CloseButtonText = "Cancel",
-        }, root);
-        return result == ContentDialogResult.Primary ? ToHex(picker.Color) : null;
+        var picker = new ColorPicker { IsAlphaEnabled = false, Color = DocumentView.ToColor(hex) };
+        return await ShowForm(root, title, picker) ? ToHex(picker.Color) : null;
     }
 
     private static string ToHex(Color color) => $"#{color.R:X2}{color.G:X2}{color.B:X2}";
 
-    /// <returns>The new text, or null if nothing should change.</returns>
     public static async Task<(NoteEditResult Result, string Text)> EditNote(XamlRoot root, string title, string text, bool canDelete)
     {
         var box = new TextBox {
@@ -220,7 +196,6 @@ internal static class Dialogs
             PrimaryButtonText = cannotInstallReason == null ? "Install and Restart" : "Open Download Page",
             SecondaryButtonText = "Skip This Version",
             CloseButtonText = "Later",
-            DefaultButton = ContentDialogButton.Primary,
         }, root);
         return result switch {
             ContentDialogResult.Primary => cannotInstallReason == null ? UpdateChoice.Install : UpdateChoice.OpenDownloadPage,
@@ -246,11 +221,8 @@ internal static class Dialogs
         if (!progress.IsFinished) cancelled();
     }
 
-    public static async Task Message(XamlRoot root, string title, string message) =>
-        await ShowPanel(root, title, new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap }, "OK");
-
-    public static async Task ShowPanel(XamlRoot root, string title, UIElement content, string closeText = "Close") =>
-        await Show(new ContentDialog { Title = title, Content = content, CloseButtonText = closeText, DefaultButton = ContentDialogButton.Close }, root);
+    public static async Task ShowPanel(XamlRoot root, string title, UIElement content) =>
+        await Show(new ContentDialog { Title = title, Content = content, CloseButtonText = "Close", DefaultButton = ContentDialogButton.Close }, root);
 
     public static async Task<bool> ShowForm(XamlRoot root, string title, UIElement content) =>
         await Show(new ContentDialog {
@@ -287,15 +259,13 @@ internal sealed class ProgressDialog
 
     public void Report(long done, long total)
     {
-        if (total <= 0) return;
         _bar.IsIndeterminate = false;
-        _bar.Value = Math.Clamp((double)done / total, 0, 1);
+        _bar.Value = (double)done / total;
         _detail.Text = $"{done / BytesPerMegabyte:F1} MB of {total / BytesPerMegabyte:F1} MB";
     }
 
     public void Finish()
     {
-        if (IsFinished) return;
         IsFinished = true;
         Dialog.Hide();
     }

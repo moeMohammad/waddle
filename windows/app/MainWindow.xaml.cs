@@ -71,7 +71,7 @@ public sealed partial class MainWindow : Window
         _messageTimer.Interval = s_messageTime;
         _messageTimer.IsRepeating = false;
         _messageTimer.Tick += (_, _) => MessageText.Text = "";
-        _printer = new DocumentPrinter(this, ShowMessage, (title, message) => Dialogs.Error(Root.XamlRoot, title, message));
+        _printer = new DocumentPrinter(this, ShowMessage, (title, message) => Dialogs.Message(Root.XamlRoot, title, message));
         BuildMenus();
         BuildToolbar();
         AppWindow.Closing += OnClosing;
@@ -437,7 +437,7 @@ public sealed partial class MainWindow : Window
             await Task.Run(() => job.Print(document, name, pages));
             ShowMessage($"Sent {name} to the printer");
         } catch (EngineException error) {
-            await Dialogs.Error(Root.XamlRoot, "Printing failed", error.Message);
+            await Dialogs.Message(Root.XamlRoot, "Printing failed", error.Message);
         } catch (ObjectDisposedException) {
             // The tab closed while it printed.
         }
@@ -520,7 +520,7 @@ public sealed partial class MainWindow : Window
             AddTab(document, pages, isPdf, name);
         } catch (EngineException error) {
             document?.Dispose();
-            await Dialogs.Error(Root.XamlRoot, $"Waddle can't open {name}", error.Message);
+            await Dialogs.Message(Root.XamlRoot, $"Waddle can't open {name}", error.Message);
         }
     }
 
@@ -730,12 +730,9 @@ public sealed partial class MainWindow : Window
             _toolItems[tool].IsChecked = tool == _tool;
             _toolItems[tool].IsEnabled = button.IsEnabled;
         }
-        // Only tools with a colour show the swatch.
         _colorButton.Visibility = pdf && _tool.HasColor() ? Visibility.Visible : Visibility.Collapsed;
         _presentButton.IsEnabled = view != null;
-        var color = RgbColor.Parse(_tool.Color());
-        _colorSwatch.Background = new SolidColorBrush(ColorHelper.FromArgb(_tool.HasColor() ? (byte)255 : (byte)0,
-            (byte)(color.R * 255), (byte)(color.G * 255), (byte)(color.B * 255)));
+        _colorSwatch.Background = new SolidColorBrush(DocumentView.ToColor(_tool.Color()));
     }
 
     private static void SetEnabled(MenuFlyoutItemBase item, bool enabled)

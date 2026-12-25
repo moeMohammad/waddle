@@ -49,7 +49,7 @@ public sealed partial class DocumentView
         try {
             change();
         } catch (EngineException error) {
-            _ = Dialogs.Error(XamlRoot, "Annotation failed", $"The annotation could not be saved in the document.\n\n{error.Message}");
+            _ = Dialogs.Message(XamlRoot, "Annotation failed", $"The annotation could not be saved in the document.\n\n{error.Message}");
             return false;
         }
         PageChanged(page);

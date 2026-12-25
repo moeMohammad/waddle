@@ -171,7 +171,7 @@ public sealed partial class DocumentTab : UserControl, IDisposable
     public async Task<bool> SaveAsync()
     {
         if (!View.IsPdf) {
-            await Dialogs.Error(XamlRoot, "Save", "Only PDF documents can be saved.");
+            await Dialogs.Message(XamlRoot, "Save", "Only PDF documents can be saved.");
             return false;
         }
         View.CommitTextBox();
@@ -192,7 +192,7 @@ public sealed partial class DocumentTab : UserControl, IDisposable
     public async Task<bool> SaveAsAsync()
     {
         if (!View.IsPdf) {
-            await Dialogs.Error(XamlRoot, "Save As", "Only PDF documents can be saved.");
+            await Dialogs.Message(XamlRoot, "Save As", "Only PDF documents can be saved.");
             return false;
         }
         View.CommitTextBox();
@@ -221,7 +221,7 @@ public sealed partial class DocumentTab : UserControl, IDisposable
         try {
             await Task.Run(write);
         } catch (EngineException error) {
-            await Dialogs.Error(XamlRoot, "Save failed", $"{failure}\n\n{error.Message}");
+            await Dialogs.Message(XamlRoot, "Save failed", $"{failure}\n\n{error.Message}");
             return false;
         } finally {
             _saving = false;
@@ -298,7 +298,7 @@ public sealed partial class DocumentTab : UserControl, IDisposable
             await File.WriteAllTextAsync(result.Path, AnnotationExport.ToMarkdown(DisplayName, items));
             StatusMessage?.Invoke(items.Count == 1 ? "Exported 1 annotation" : $"Exported {items.Count} annotations");
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
-            await Dialogs.Error(XamlRoot, "Export failed", e.Message);
+            await Dialogs.Message(XamlRoot, "Export failed", e.Message);
         }
     }
 

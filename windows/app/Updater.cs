@@ -74,7 +74,7 @@ internal static class Updater
             try {
                 release = await FetchAsync();
             } catch (Exception e) when (IsUpdateError(e)) {
-                await Dialogs.Error(window.DialogRoot, "Couldn't check for updates", Describe(e));
+                await Dialogs.Message(window.DialogRoot, "Couldn't check for updates", Describe(e));
                 return;
             }
             RecordCheck();
@@ -140,7 +140,7 @@ internal static class Updater
         try {
             folder = Directory.CreateTempSubdirectory("waddle-update-").FullName;
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
-            await Dialogs.Error(root, "Waddle couldn't download the update", e.Message);
+            await Dialogs.Message(root, "Waddle couldn't download the update", e.Message);
             return;
         }
 
@@ -159,7 +159,7 @@ internal static class Updater
         } catch (Exception e) when (IsUpdateError(e)) {
             progressDialog.Finish();
             DeleteFolder(folder);
-            await Dialogs.Error(root, "Waddle couldn't download the update", Describe(e));
+            await Dialogs.Message(root, "Waddle couldn't download the update", Describe(e));
             return;
         }
         progressDialog.Finish();
@@ -177,7 +177,7 @@ internal static class Updater
             UpdateInstall.StartHelper(setup, appPath, folder);
         } catch (Exception e) when (e is Win32Exception or InvalidOperationException or IOException) {
             DeleteFolder(folder);
-            await Dialogs.Error(root, "Waddle couldn't start the installer", e.Message);
+            await Dialogs.Message(root, "Waddle couldn't start the installer", e.Message);
             return;
         }
         app.QuitConfirmed();
