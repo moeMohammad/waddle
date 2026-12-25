@@ -5,7 +5,7 @@
 # macOS:   MARKETING_VERSION in macos/project.yml, and CURRENT_PROJECT_VERSION + 1
 # Windows: <Version> in windows/Directory.Build.props
 # Docs:    "Current version" in docs/shared-spec.md and docs/releasing.md
-# The release workflow refuses a tag that doesn't match all of these. See docs/releasing.md.
+# The release workflow refuses a tag that doesn't match the four build files. See docs/releasing.md.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

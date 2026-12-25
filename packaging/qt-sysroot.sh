@@ -3,7 +3,7 @@
 # you can't use sudo: unpacks qt6-qtbase-devel (matching the installed Qt) into
 # third_party/qt-sysroot and links it to the system's Qt runtime.
 # Prefer `sudo dnf install qt6-qtbase-devel` when you can.
-# Use with: cmake -B build -DCMAKE_PREFIX_PATH=$PWD/third_party/qt-sysroot/usr
+# CMakeLists.txt uses it automatically when the system headers are missing.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 S=$PWD/third_party/qt-sysroot
