@@ -551,8 +551,9 @@ bool MainWindow::openFile(const QString& path, const Settings::FileState& state)
 
     const Settings::FileState st = state.valid ? state : Settings::fileState(path);
     // Apply after the tab got its real size, so fit modes and page positions are right.
-    QTimer::singleShot(0, tab, [tab, st] {
+    QTimer::singleShot(0, tab, [this, tab, st] {
         tab->applyState(st);
+        if (tab == currentTab()) m_sidebar->setChecked(tab->sidebarVisible());
         tab->view()->setFocus();
     });
     Settings::addRecentFile(tab->path());

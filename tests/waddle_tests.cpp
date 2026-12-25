@@ -205,6 +205,7 @@ private slots:
     void zoomShortcutsAndBox();
     void settingsReachEveryWindow();
     void filesFromLauncher();
+    void sidebarActionFollowsRestoredState();
     void mainWindowScreenshot();
     void updateInstallAndRestart();   // last: it quits every window
 
@@ -2163,6 +2164,24 @@ void WaddleTests::filesFromLauncher()
     MainWindow::openFromLauncher({a}, {});
     QTRY_VERIFY(first->isActiveWindow());
     for (MainWindow* w : MainWindow::windows()) delete w;
+}
+
+void WaddleTests::sidebarActionFollowsRestoredState()
+{
+    const QString path = makePdf(QStringLiteral("sidebar.pdf"), 1);
+    Settings::FileState hidden;
+    hidden.valid = true;
+    hidden.sidebarVisible = false;
+    Settings::setFileState(path, hidden);
+    MainWindow w;
+    w.show();
+    QVERIFY(w.openFile(path));
+    auto* tab = w.findChild<DocumentTab*>();
+    QTRY_VERIFY(!tab->sidebarVisible());
+    QAction* action = actionWithText(w, QStringLiteral("Show Sidebar"));
+    QVERIFY(!action->isChecked());
+    action->trigger();
+    QVERIFY(tab->sidebarVisible());
 }
 
 void WaddleTests::mainWindowScreenshot()
