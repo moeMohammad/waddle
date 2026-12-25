@@ -93,17 +93,15 @@ qt_add_resources(waddle "app_icons" PREFIX "/icons" BASE "data/icons/hicolor" FI
 
 option(WADDLE_BUILD_TESTS "Build the Qt Test suite" ON)
 if(WADDLE_BUILD_TESTS)
-  find_package(Qt6 COMPONENTS Test QUIET)
-  if(Qt6Test_FOUND)
-    enable_testing()
-    add_executable(waddle_tests tests/waddle_tests.cpp)
-    target_link_libraries(waddle_tests PRIVATE waddle_core Qt6::Test)
-    add_test(NAME waddle_tests COMMAND waddle_tests)
-    set_tests_properties(waddle_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-    # Pixel alignment again, as on a screen scaled to 125%.
-    add_test(NAME fractional_scale COMMAND waddle_tests scrolledPagePixels)
-    set_tests_properties(fractional_scale PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.25")
-  endif()
+  find_package(Qt6 REQUIRED COMPONENTS Test)
+  enable_testing()
+  add_executable(waddle_tests tests/waddle_tests.cpp)
+  target_link_libraries(waddle_tests PRIVATE waddle_core Qt6::Test)
+  add_test(NAME waddle_tests COMMAND waddle_tests)
+  set_tests_properties(waddle_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  # Pixel alignment again, as on a screen scaled to 125%.
+  add_test(NAME fractional_scale COMMAND waddle_tests scrolledPagePixels)
+  set_tests_properties(fractional_scale PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.25")
 endif()
 
 # --- Install -------------------------------------------------------------
