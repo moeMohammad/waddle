@@ -55,7 +55,6 @@ enum Preferences {
     static func registerDefaults() {
         defaults.register(defaults: [
             Key.openInTabs: true,
-            Key.presentationScreen: "",
             Key.highlightColor: "#FFD84D",
             Key.underlineColor: "#E5484D",
             Key.strikeColor: "#E5484D",
