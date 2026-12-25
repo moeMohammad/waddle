@@ -11,13 +11,13 @@
 
 #include <QApplication>
 #include <QDir>
-#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QInputDialog>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QSplitter>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -253,9 +253,9 @@ void DocumentTab::exportAnnotations()
     for (int p = 0; p < m_doc->pageCount(); ++p)
         for (const AnnotInfo& a : m_doc->annotations(p, true)) items.append(ListedAnnot{p, m_doc->pageLabel(p), a});
     QApplication::restoreOverrideCursor();
-    QFile f(target);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
-        f.write(annotationsMarkdown(displayName(), items).toUtf8()) < 0 || !f.flush()) {
+    QSaveFile f(target);   // keeps the old file if this fails
+    f.setDirectWriteFallback(true);   // for a file in a folder that isn't writable
+    if (!f.open(QIODevice::WriteOnly) || f.write(annotationsMarkdown(displayName(), items).toUtf8()) < 0 || !f.commit()) {
         QMessageBox::critical(this, tr("Export Failed"), f.errorString());
         return;
     }

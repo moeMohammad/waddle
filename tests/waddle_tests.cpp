@@ -228,6 +228,7 @@ private slots:
     void thumbnailKeepsCurrentPage();
     void annotationPaneIgnoresOutdatedRows();
     void saveAsShowsItsOwnBookmarks();
+    void failedExportKeepsTheOldFile();
     void twoPageLayout();
     void tryLinksDoesNotBlock();
     void wheelZoomWithCtrlAndSuper();
@@ -2242,6 +2243,25 @@ void WaddleTests::saveAsShowsItsOwnBookmarks()
     QCOMPARE(bookmarks->count(), 1);
     QCOMPARE(bookmarks->item(0)->data(Qt::UserRole).toInt(), -1);   // the hint
     QCOMPARE(Settings::bookmarks(path), QVector<int>({0, 2}));
+}
+
+void WaddleTests::failedExportKeepsTheOldFile()
+{
+    const QString target = m_dir.filePath(QStringLiteral("export.md"));
+    rewriteInPlace(target, "older export");
+    std::unique_ptr<DocumentTab> tab(DocumentTab::open(makePdf(QStringLiteral("export.pdf"), 1), nullptr));
+    QVERIFY(tab->document()->addNote(0, QPointF(50, 50), QStringLiteral("a note longer than the limit"), Qt::yellow));
+    QSignalSpy status(tab.get(), &DocumentTab::statusMessage);
+    FileDialogAnswer answer(target);
+    {
+        FileSizeLimit full(20);
+        tab->exportAnnotations();
+    }
+    QCOMPARE(status.count(), 0);
+    QCOMPARE(readFile(target), QByteArray("older export"));
+    tab->exportAnnotations();
+    QCOMPARE(status.count(), 1);
+    QVERIFY(readFile(target).contains("a note longer than the limit"));
 }
 
 void WaddleTests::twoPageLayout()
