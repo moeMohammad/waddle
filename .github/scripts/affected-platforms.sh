@@ -33,6 +33,8 @@ while read -r commit; do
 done < <(git rev-list HEAD)
 [[ -n "$base" ]] || everything "no earlier commit has passed"
 
+changed=$(git diff --name-only --no-renames "$base" HEAD)   # not inside the loop, so a failure stops the script
+
 linux=false windows=false macos=false
 while IFS= read -r file; do
   case "$file" in
@@ -42,7 +44,7 @@ while IFS= read -r file; do
     src/* | tests/* | data/* | packaging/* | CMakeLists.txt) linux=true ;;
     *) everything "$file may affect all of them" ;;
   esac
-done < <(git diff --name-only --no-renames "$base" HEAD)
+done <<<"$changed"
 
 echo "Compared with $base, the newest commit that passed" >&2
 printf 'linux=%s\nwindows=%s\nmacos=%s\n' "$linux" "$windows" "$macos"

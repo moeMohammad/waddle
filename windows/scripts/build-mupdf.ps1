@@ -1,10 +1,9 @@
 # Downloads MuPDF and builds its static libraries into third_party/mupdf-win.
-# This is the same version as packaging/build-mupdf.sh, so the Linux and Windows
-# apps share one PDF engine. third_party/ is gitignored.
-[CmdletBinding()]
-param([string]$Version = '1.26.11')
-
+# The Linux and Windows apps share one PDF engine: mupdf-version.txt sets the version for both.
+# third_party/ is gitignored.
 . "$PSScriptRoot\common.ps1"
+
+$Version = (Get-Content (Join-Path $RepoRoot 'mupdf-version.txt') -Raw).Trim()
 
 $dest = Join-Path $RepoRoot 'third_party\mupdf-win'
 $lib = Join-Path $dest 'platform\win32\x64\Release\libmupdf.lib'

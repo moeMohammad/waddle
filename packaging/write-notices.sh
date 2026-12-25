@@ -12,7 +12,7 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DEST=$1 PLATFORM=$2 VERSION=$3 QT_VERSION=${4:-}
-MUPDF_VERSION=${MUPDF_VERSION:-1.26.11}
+MUPDF_VERSION=$(<"$ROOT/mupdf-version.txt")
 REPO=https://github.com/moeMohammad/waddle
 
 mkdir -p "$DEST"

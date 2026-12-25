@@ -3,7 +3,7 @@
 # CMake picks it up automatically, so Waddle needs no MuPDF package at runtime.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-VERSION=${MUPDF_VERSION:-1.26.11}
+VERSION=$(<mupdf-version.txt)
 if [[ -f third_party/mupdf/build/release/libmupdf.a ]]; then
   echo "MuPDF already built in third_party/mupdf"; exit 0
 fi

@@ -31,7 +31,7 @@ Write-Host "Bundled the Visual C++ runtime from $($crt.FullName)"
 
 # License files, in the same layout as the Linux AppImage (see THIRD_PARTY_NOTICES.md):
 # LICENSE.txt, THIRD_PARTY_NOTICES.md and SOURCE.txt next to Waddle.exe, and the full texts in licenses\.
-$mupdfVersion = if ($env:MUPDF_VERSION) { $env:MUPDF_VERSION } else { '1.26.11' }
+$mupdfVersion = (Get-Content (Join-Path $RepoRoot 'mupdf-version.txt') -Raw).Trim()
 $repo = 'https://github.com/moeMohammad/waddle'
 Copy-Item (Join-Path $RepoRoot 'LICENSE') (Join-Path $app 'LICENSE.txt')
 Copy-Item (Join-Path $RepoRoot 'THIRD_PARTY_NOTICES.md') $app
