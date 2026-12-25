@@ -27,13 +27,8 @@ final class ListPaneViewController: NSViewController, NSTableViewDataSource, NST
     required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
-        let column = NSTableColumn(identifier: .init("row"))
-        column.resizingMask = .autoresizingMask
-        tableView.addTableColumn(column)
-        tableView.headerView = nil
-        tableView.style = .sourceList
+        let scroll = tableView.makeSourceListScrollView()
         tableView.usesAutomaticRowHeights = true
-        tableView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         tableView.dataSource = self
         tableView.delegate = self
         tableView.target = self
@@ -43,12 +38,6 @@ final class ListPaneViewController: NSViewController, NSTableViewDataSource, NST
         remove.target = self
         menu.addItem(remove)
         tableView.menu = menu
-
-        let scroll = NSScrollView()
-        scroll.documentView = tableView
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.drawsBackground = false
 
         emptyLabel.textColor = .secondaryLabelColor
         emptyLabel.alignment = .center
@@ -83,7 +72,6 @@ final class ListPaneViewController: NSViewController, NSTableViewDataSource, NST
     }
 
     func show(_ newRows: [Row]) {
-        _ = view
         rows = newRows
         emptyLabel.isHidden = !rows.isEmpty
         tableView.deselectAll(nil)

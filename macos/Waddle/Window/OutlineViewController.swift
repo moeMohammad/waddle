@@ -30,23 +30,12 @@ final class OutlineViewController: NSViewController, NSOutlineViewDataSource, NS
     required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
-        let column = NSTableColumn(identifier: .init("label"))
-        column.resizingMask = .autoresizingMask
-        outlineView.addTableColumn(column)
-        outlineView.outlineTableColumn = column
-        outlineView.headerView = nil
-        outlineView.style = .sourceList
+        let scroll = outlineView.makeSourceListScrollView()
+        outlineView.outlineTableColumn = outlineView.tableColumns.first
         outlineView.dataSource = self
         outlineView.delegate = self
         outlineView.target = self
         outlineView.action = #selector(rowClicked(_:))
-        outlineView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
-
-        let scroll = NSScrollView()
-        scroll.documentView = outlineView
-        scroll.hasVerticalScroller = true
-        scroll.drawsBackground = false
-        scroll.autohidesScrollers = true
 
         let v = NSView()
         for sub in [scroll, emptyLabel] as [NSView] {
@@ -67,7 +56,6 @@ final class OutlineViewController: NSViewController, NSOutlineViewDataSource, NS
     }
 
     func reload() {
-        _ = view
         if let root = pdfView.document?.outlineRoot {
             roots = Node(root).children
         } else {

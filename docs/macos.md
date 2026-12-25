@@ -93,6 +93,7 @@ macos/
       SidebarViewController.swift     switches thumbnails, outline, bookmarks and annotations
       ThumbnailViewController.swift, OutlineViewController.swift
       ListPaneViewController.swift    simple list, used for bookmarks and annotations
+      NSTableView+SourceList.swift    the list look the sidebar panes share
     Resources/                        icons, Info.plist (no entitlements file: the app isn't sandboxed)
   WaddleTests/
     AnnotationRoundTripTests.swift, FeatureTests.swift, ViewThreadingTests.swift
