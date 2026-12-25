@@ -30,13 +30,7 @@ public sealed unsafe class PdfDocument : IDisposable
     public static PdfDocument Open(string path)
     {
         var fullPath = System.IO.Path.GetFullPath(path);
-        var status = NativeMethods.wdl_open(fullPath, out var handle);
-        if (status != Status.Ok) {
-            // Read the message first, because disposing the empty handle makes a native call.
-            var message = NativeMethods.wdl_last_error();
-            handle.Dispose();
-            throw new EngineException(message.Length > 0 ? message : "Cannot open the file");
-        }
+        NativeMethods.Check(NativeMethods.wdl_open(fullPath, out var handle));
         return new PdfDocument(fullPath, handle);
     }
 

@@ -1,13 +1,9 @@
-using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace Waddle.Engine;
 
-internal sealed class PrintJobHandle : SafeHandle
+internal sealed class PrintJobHandle() : SafeHandleZeroOrMinusOneIsInvalid(ownsHandle: true)
 {
-    public PrintJobHandle() : base(IntPtr.Zero, ownsHandle: true) { }
-
-    public override bool IsInvalid => handle == IntPtr.Zero;
-
     protected override bool ReleaseHandle()
     {
         NativeMethods.wdl_print_close(handle);
