@@ -211,6 +211,83 @@ final class UpdateTests: XCTestCase {
         }
     }
 
+    // MARK: Downloading (from a server on this Mac)
+
+    /// Runs one download into a new folder. Returns the file's contents, nil if there is no file.
+    @MainActor private func download(_ url: URL, cancelAfter: Duration? = nil, 
+                                    onProgress: @escaping @MainActor @Sendable (Int64) -> Void = { _ in })
+        async throws -> (data: Data?, error: (any Error)?) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("WaddleTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("a.dmg")
+        let download = Task {
+            try await FileDownload.run(URLRequest(url: url), in: URLSession(configuration: .ephemeral), to: file,
+                                       progress: onProgress)
+        }
+        if let cancelAfter {
+            try await Task.sleep(for: cancelAfter)
+            download.cancel()
+        }
+        var failure: (any Error)?
+        do { try await download.value } catch { failure = error }
+        return (try? Data(contentsOf: file), failure)
+    }
+
+    /// URLSession's own temporary files.
+    private func leftovers() throws -> Set<String> {
+        Set(try FileManager.default.contentsOfDirectory(atPath: NSTemporaryDirectory()).filter { $0.hasPrefix("CFNetworkDownload") })
+    }
+
+    @MainActor func testDownloadReportsProgressAndMovesTheFile() async throws {
+        let server = try await LocalServer.start()
+        let before = try leftovers()
+        var progress: [Int64] = []
+        let (data, error) = try await download(server.url("slow")) { progress.append($0) }
+        XCTAssertNil(error)
+        XCTAssertEqual(data, LocalServer.body)
+        XCTAssertEqual(try leftovers(), before)
+        try await Task.sleep(for: .milliseconds(100))       // progress arrives through the main actor
+        XCTAssertGreaterThan(Set(progress).count, 3, "\(progress)")
+        XCTAssertEqual(progress, progress.sorted())
+        XCTAssertEqual(progress.last, Int64(LocalServer.body.count))
+    }
+
+    @MainActor func testDownloadFromAFile() async throws {
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent("WaddleTests-\(UUID().uuidString).dmg")
+        try LocalServer.body.write(to: source)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let (data, error) = try await download(source)
+        XCTAssertNil(error)
+        XCTAssertEqual(data, LocalServer.body)
+        XCTAssertEqual(try Data(contentsOf: source), LocalServer.body, "the original stays")
+    }
+
+    @MainActor func testFailedDownloads() async throws {
+        let server = try await LocalServer.start()
+        let before = try leftovers()
+        let missing = try await download(server.url("missing"))
+        XCTAssertEqual(missing.error as? UpdateError, .server(404))
+        XCTAssertNil(missing.data)
+        XCTAssertEqual(try leftovers(), before)
+        let cut = try await download(server.url("cut"))
+        XCTAssertEqual((cut.error as? URLError)?.code, .networkConnectionLost)
+        XCTAssertNil(cut.data)
+    }
+
+    @MainActor func testCancelledDownload() async throws {
+        let server = try await LocalServer.start()
+        for delay in [Duration.zero, .milliseconds(150)] {
+            let start = ContinuousClock.now
+            let (data, error) = try await download(server.url("endless"), cancelAfter: delay)
+            // The controller ignores exactly these two.
+            XCTAssertTrue(error is CancellationError || (error as? URLError)?.code == .cancelled,
+                          "after \(delay): \(String(describing: error))")
+            XCTAssertNil(data)
+            XCTAssertLessThan(ContinuousClock.now - start, .seconds(5))
+        }
+    }
+
     // MARK: Staging and swapping (temporary folders only)
 
     private func makeBundle(_ url: URL, id: String, version: String) throws {

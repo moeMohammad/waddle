@@ -99,6 +99,7 @@ macos/
     SavingTests.swift                 saves through a document window: notes still open, signature warning
     UpdateTests.swift                 update logic, verification, swap script, settings migration
     TestPDF.swift                     makes the test PDFs
+    LocalServer.swift                 a loopback HTTP server for the download tests
     Fixtures/                         mupdf-annots.pdf, annotated by MuPDF, and the mutool script that made it
 ```
 
@@ -174,7 +175,7 @@ The shared behaviour is in [shared-spec.md](shared-spec.md) (Updates). On the Ma
 - CI (`.github/workflows/ci.yml`) runs `test.sh` and `build.sh` on a GitHub macOS runner on every push that affects it, so the Mac app gets checked even when you change it from another OS. A green run doesn't replace the install step of the definition of done.
 - `macos/scripts/test.sh` runs the `WaddleTests` target. The tests run inside the Debug app, which has its own bundle ID (`io.github.moeMohammad.Waddle.debug`), so windows opened by a test never touch the installed app's settings.
 - **Add a test** when you change annotations, saving or anything PDFKit reads off the main thread. Make PDFs with `TestPDF.swift`, and never write to the user's documents.
-- `UpdateTests` covers the update logic with JSON strings and temporary files: feed parsing, version order, notes, SHA256SUMS, the can-self-update decision, the automatic-check timing and outcome, size and hash checks, the bundle check, the swap script itself (in a temporary folder, without relaunching) and the settings migration. They never use the network or the app's real settings: the migration test uses a `UserDefaults(suiteName:)` in its own temporary folder. The app skips the migration and update checks when it runs as the test host.
+- `UpdateTests` covers the update logic with JSON strings and temporary files: feed parsing, version order, notes, SHA256SUMS, the can-self-update decision, the automatic-check timing and outcome, the download (from `LocalServer`, on 127.0.0.1), size and hash checks, the bundle check, the swap script itself (in a temporary folder, without relaunching) and the settings migration. They never reach beyond this Mac or use the app's real settings: the migration test uses a `UserDefaults(suiteName:)` in its own temporary folder. The app skips the migration and update checks when it runs as the test host.
 - To try an update by hand, serve a release JSON (with a higher `tag_name`) from a file and start the binary with `WADDLE_UPDATE_FEED=/path/to/feed.json /Applications/Waddle.app/Contents/MacOS/Waddle`. Its asset URLs can be `file://` URLs to a dmg from `make-dmg.sh` (renamed to `Waddle-<v>-macos-arm64.dmg`, with its built version set to `<v>`) and a matching `SHA256SUMS`.
 - Things the tests can't cover (tell the user to check by hand when relevant): presentation on a second display, opening from Finder, stylus pressure, a real update (download, mount, quit, swap, relaunch) and the one-time settings migration from the sandbox container.
 

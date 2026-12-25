@@ -86,7 +86,6 @@ nonisolated enum UpdateError: LocalizedError, Equatable, Sendable {
     case checksumMismatch
     case wrongApp
     case toolFailed(String, String)
-    case cancelled
 
     var errorDescription: String? {
         switch self {
@@ -98,7 +97,6 @@ nonisolated enum UpdateError: LocalizedError, Equatable, Sendable {
         case .checksumMismatch: "The download doesn't match its SHA-256 checksum."
         case .wrongApp: "The disk image doesn't contain the expected version of Waddle."
         case .toolFailed(let tool, let message): message.isEmpty ? "\(tool) failed." : "\(tool) failed: \(message)"
-        case .cancelled: "The update was cancelled."
         }
     }
 }

@@ -1,78 +1,30 @@
 import CryptoKit
 import Foundation
 
-/// Downloads one file to a fixed place, reporting progress on the main actor. Cancellable.
-/// URLSession calls the delegate methods on its own queue, so this class is nonisolated and
-/// guards its state with a lock.
-nonisolated final class FileDownload: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
-    private let destination: URL
+/// Downloads one file to a fixed place. Cancel the task it runs in to stop it.
+nonisolated enum FileDownload {
+    /// `progress` gets the number of bytes received so far.
+    static func run(_ request: URLRequest, in session: URLSession, to destination: URL,
+                    progress: @escaping @MainActor @Sendable (Int64) -> Void) async throws {
+        let (file, response) = try await session.download(for: request, delegate: DownloadProgress(progress))
+        defer { try? FileManager.default.removeItem(at: file) }     // still there unless it was moved
+        try Task.checkCancellation()        // cancelled just as the download finished
+        try UpdateFeed.checkStatus(response)
+        try FileManager.default.moveItem(at: file, to: destination)
+    }
+}
+
+/// The async download doesn't call the delegate's `didWriteData`, so this observes the task instead.
+private nonisolated final class DownloadProgress: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let progress: @MainActor @Sendable (Int64) -> Void
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<Void, any Error>?
-    private var task: URLSessionDownloadTask?
-    private var fileError: (any Error)?
-    private var cancelled = false
+    private var observation: NSKeyValueObservation?
 
-    /// `progress` gets the number of bytes written so far.
-    init(to destination: URL, progress: @escaping @MainActor @Sendable (Int64) -> Void) {
-        self.destination = destination
-        self.progress = progress
-        super.init()
-    }
+    init(_ progress: @escaping @MainActor @Sendable (Int64) -> Void) { self.progress = progress }
 
-    /// Returns once the whole file is at `destination`. Throws `UpdateError.cancelled` after `cancel()`.
-    func run(_ request: URLRequest) async throws {
-        let session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }     // the session retains its delegate until then
-        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, any Error>) in
-            let task = session.downloadTask(with: request)
-            let alreadyCancelled = lock.withLock {
-                continuation = c
-                self.task = task
-                return cancelled
-            }
-            task.resume()
-            if alreadyCancelled { task.cancel() }
-        }
-    }
-
-    func cancel() {
-        let task = lock.withLock {
-            cancelled = true
-            return self.task
-        }
-        task?.cancel()
-    }
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
-                    totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        let progress = self.progress
-        Task { @MainActor in progress(totalBytesWritten) }
-    }
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
-                    didFinishDownloadingTo location: URL) {
-        // The temporary file is deleted when this returns, so move it now.
-        do {
-            if let response = downloadTask.response { try UpdateFeed.checkStatus(response) }
-            try FileManager.default.moveItem(at: location, to: destination)
-        } catch {
-            lock.withLock { fileError = error }
-        }
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
-        let (c, wasCancelled, fileError) = lock.withLock {
-            let c = continuation
-            continuation = nil
-            return (c, cancelled, self.fileError)
-        }
-        if wasCancelled {
-            c?.resume(throwing: UpdateError.cancelled)
-        } else if let error = error ?? fileError {
-            c?.resume(throwing: error)
-        } else {
-            c?.resume()
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+        observation = task.observe(\.countOfBytesReceived) { [progress] task, _ in
+            let received = task.countOfBytesReceived
+            Task { @MainActor in progress(received) }
         }
     }
 }

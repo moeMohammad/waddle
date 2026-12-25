@@ -168,7 +168,9 @@ final class UpdateController {
         let staged: URL
         do {
             staged = try await downloadAndStage(release, version: version)
-        } catch UpdateError.cancelled {
+        } catch is CancellationError {
+            return
+        } catch URLError.cancelled {
             return
         } catch {
             showError("Couldn't Install the Update", error)
@@ -195,18 +197,19 @@ final class UpdateController {
 
         let dmg = work.appendingPathComponent(image.name)
         let total = image.size
-        let fileDownload = FileDownload(to: dmg) { [weak window] written in
-            window?.setProgress(total > 0 ? Double(written) / Double(total) : 0)
+        let download = Task {
+            let (sumsData, sumsResponse) = try await session.data(for: request(sums.downloadURL))
+            try UpdateFeed.checkStatus(sumsResponse)
+            guard let expected = UpdateFeed.parseChecksums(String(decoding: sumsData, as: UTF8.self))[image.name]
+            else { throw UpdateError.noChecksumEntry }
+            try await FileDownload.run(request(image.downloadURL), in: session, to: dmg) { received in
+                window.setProgress(total > 0 ? Double(received) / Double(total) : 0)
+            }
+            return expected
         }
-        // Cancel before the disk image starts downloading makes `run` throw straight away.
-        window.onCancel = { fileDownload.cancel() }
+        window.onCancel = { download.cancel() }
         window.showWindow(nil)
-
-        let (sumsData, sumsResponse) = try await session.data(for: request(sums.downloadURL))
-        try UpdateFeed.checkStatus(sumsResponse)
-        guard let expected = UpdateFeed.parseChecksums(String(decoding: sumsData, as: UTF8.self))[image.name]
-        else { throw UpdateError.noChecksumEntry }
-        try await fileDownload.run(request(image.downloadURL))
+        let expected = try await download.value
 
         window.showPreparing("Preparing Waddle \(version)…")
         let app = Bundle.main.bundleURL
