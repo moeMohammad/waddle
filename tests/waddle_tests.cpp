@@ -436,7 +436,11 @@ void WaddleTests::annotateSaveReopen()
     auto again = Document::open(path);
     again->finishOpen();
     const auto annots = again->annotations(0);
-    QCOMPARE(annots.size(), 5);
+    QVector<int> types;
+    for (const auto& a : annots) types.append(a.type);
+    QCOMPARE(types, QVector<int>({PDF_ANNOT_HIGHLIGHT, PDF_ANNOT_UNDERLINE, PDF_ANNOT_STRIKE_OUT, PDF_ANNOT_TEXT,
+                                  PDF_ANNOT_FREE_TEXT}));
+    QCOMPARE(again->annotations(1)[0].type, int(PDF_ANNOT_INK));
     QCOMPARE(again->annotations(1).size(), 2);
     bool found = false;
     for (const auto& a : annots)
@@ -445,6 +449,16 @@ void WaddleTests::annotateSaveReopen()
     // Rendered output now differs from an unannotated page (the highlight is visible).
     const QImage img = RenderQueue::render(again.get(), 1, again->pageBounds(1), 1.0, 0, false, {});
     QVERIFY(img.pixelColor(150, 160).red() > 150 && img.pixelColor(150, 160).green() < 120);
+
+    // Two incremental saves in a row, with an edit before each and no undo.
+    for (int y : {600, 700}) {
+        QVERIFY(again->addNote(1, QPointF(300, y), QStringLiteral("more"), Qt::yellow));
+        again->save();
+        QVERIFY(!isDamaged(path));
+    }
+    auto twice = Document::open(path);
+    twice->finishOpen();
+    QCOMPARE(twice->annotations(1).size(), 4);
 }
 
 void WaddleTests::moveDeleteUndo()
@@ -463,8 +477,10 @@ void WaddleTests::moveDeleteUndo()
     QVERIFY(qAbs(doc->annotations(0)[0].rect.left() - (before[0].rect.left() + 10)) < 1.0);
     QVERIFY(doc->deleteAnnot(0, before[0].index));
     QCOMPARE(doc->annotations(0).size(), 1);
+    QCOMPARE(doc->annotations(0)[0].type, int(PDF_ANNOT_INK));
     doc->undo();
     QCOMPARE(doc->annotations(0).size(), 2);
+    QCOMPARE(doc->annotations(0)[0].contents, QStringLiteral("note"));
 }
 
 void WaddleTests::saveKeepsRenderedPages()
@@ -555,8 +571,16 @@ void WaddleTests::encryptedDocument()
     QCOMPARE(doc->pageCount(), 1);
     QVERIFY(doc->addNote(0, QPointF(50, 50), QStringLiteral("secret"), Qt::yellow));
     doc->save();
+    QVERIFY(Document::open(locked)->needsPassword());
     doc->reload();   // re-authenticates with the remembered password
     QCOMPARE(doc->annotations(0).size(), 1);
+    // A full rewrite stays encrypted as well.
+    QVERIFY(doc->addNote(0, QPointF(90, 50), QStringLiteral("secret too"), Qt::yellow));
+    doc->undo();
+    doc->redo();
+    doc->save();
+    QVERIFY(Document::open(locked)->needsPassword());
+    QCOMPARE(doc->annotations(0).size(), 2);
 }
 
 void WaddleTests::brokenDocument()
