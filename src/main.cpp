@@ -36,9 +36,6 @@ QIcon appIcon()
 
 int main(int argc, char** argv)
 {
-    // Qt 6 defaults to PassThrough (true fractional scaling). Set explicitly anyway.
-    QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
-
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("Waddle"));
     QApplication::setOrganizationName(QStringLiteral("Waddle"));

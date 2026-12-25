@@ -84,7 +84,7 @@ packaging/
   set-version.sh          one version for all three apps; check-version.sh verifies it (see docs/releasing.md)
   write-notices.sh        LICENSE.txt, THIRD_PARTY_NOTICES.md, SOURCE.txt and license texts for a download (see docs/licensing.md)
 src/
-  main.cpp                HiDPI policy, app id, CLI (--new-window, --version), single-instance, icon
+  main.cpp                app id, CLI (--new-window, --version), single-instance, icon
   app/
     MainWindow.*          QTabWidget, all QActions/shortcuts, menus, toolbar, session, presentation launch,
                           drag&drop, XDG activation; static list of windows
