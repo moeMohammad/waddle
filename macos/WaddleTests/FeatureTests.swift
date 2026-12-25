@@ -184,9 +184,14 @@ final class FeatureTests: XCTestCase {
 
     /// The Linux and Windows apps mark several lines with one annotation.
     @MainActor func testMarkupOverSeveralLinesQuotesOnlyTheMarkedWords() throws {
-        let doc = TestPDF.withText(["one two three", "four five six", "seven eight nine"])
+        try assertQuotesOnly(["three", "four five six", "seven"], in: ["one two three", "four five six", "seven eight nine"])
+        try assertQuotesOnly(["جدا", "هذا سطر ثان", "نص عربي"], in: ["كتاب جميل جدا", "هذا سطر ثان", "نص عربي آخر"])
+    }
+
+    @MainActor private func assertQuotesOnly(_ marked: [String], in text: [String], line: UInt = #line) throws {
+        let doc = TestPDF.withText(text)
         let page = try XCTUnwrap(doc.page(at: 0))
-        let lines = try ["three", "four five six", "seven"].map {
+        let lines = try marked.map {
             try XCTUnwrap(doc.findString($0, withOptions: []).first).bounds(for: page)
         }
         let bounds = lines.reduce(lines[0]) { $0.union($1) }
@@ -196,8 +201,9 @@ final class FeatureTests: XCTestCase {
              NSPoint(x: r.minX, y: r.minY), NSPoint(x: r.maxX, y: r.minY)].map(NSValue.init(point:))
         }
         page.addAnnotation(a)
-        XCTAssertEqual(AnnotationIndex.items(in: doc).map(\.quoted), ["three four five six seven"])
-        XCTAssertEqual(AnnotationIndex.items(in: try TestPDF.roundTrip(doc)).map(\.quoted), ["three four five six seven"])
+        let quote = [marked.joined(separator: " ")]
+        XCTAssertEqual(AnnotationIndex.items(in: doc).map(\.quoted), quote, line: line)
+        XCTAssertEqual(AnnotationIndex.items(in: try TestPDF.roundTrip(doc)).map(\.quoted), quote, line: line)
     }
 
     /// The export must match the other apps byte for byte.

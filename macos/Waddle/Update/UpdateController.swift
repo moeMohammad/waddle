@@ -229,17 +229,18 @@ final class UpdateController {
     /// Asks about unsaved changes the way closing a window does, then quits. The swap itself
     /// starts in `applicationWillTerminate`. If the user cancels, the staged copy is deleted.
     private func quitAndSwap(staged: URL, version: String) async {
+        pendingSwap = (staged, version)             // already now, in case the user quits during the wait
         while cannotQuit { try? await Task.sleep(for: .seconds(1)) }
         let documents = NSDocumentController.shared.documents
         for document in documents { (document as? WaddleDocument)?.commitEditing() }
         guard let discarded = await Self.askAboutChanges(in: documents) else {
+            pendingSwap = nil
             try? FileManager.default.removeItem(at: staged)
             return
         }
         // Clean, so that quitting doesn't ask again. The windows stay open, and the files on disk open
         // after the relaunch.
         for document in discarded { document.updateChangeCount(.changeCleared) }
-        pendingSwap = (staged, version)
         NSApp.terminate(nil)
         // terminate(_:) doesn't return when the app quits. Still here: something stopped it.
         pendingSwap = nil

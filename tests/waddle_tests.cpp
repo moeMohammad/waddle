@@ -1413,6 +1413,24 @@ void WaddleTests::reloadWaitsForTheUser()
     QCOMPARE(tab->document()->pageCount(), 3);
     annots->cancelTextBox();
     QTRY_COMPARE(tab->document()->pageCount(), 2);
+
+    // A mouse button that is held down.
+    tab->resize(900, 700);
+    tab->show();
+    QVERIFY(QTest::qWaitForWindowExposed(tab.get()));
+    QWidget* viewport = tab->view()->viewport();
+    const QPoint pos = viewport->mapTo(tab.get(), viewport->rect().center());
+    QTest::mousePress(tab->windowHandle(), Qt::LeftButton, {}, pos);
+    makePdf(QStringLiteral("busy.pdf"), 4);
+    QTest::qWait(1000);
+    QCOMPARE(tab->document()->pageCount(), 2);
+    QTest::mouseRelease(tab->windowHandle(), Qt::LeftButton, {}, pos);
+    QTRY_COMPARE(tab->document()->pageCount(), 4);
+
+    // A press whose release went to a dialog.
+    sendMouse(*tab->view(), QEvent::MouseButtonPress, viewport->rect().center(), Qt::LeftButton, Qt::LeftButton);
+    makePdf(QStringLiteral("busy.pdf"), 5);
+    QTRY_COMPARE(tab->document()->pageCount(), 5);
 }
 
 void WaddleTests::changeRightAfterSaveIsReloaded()
@@ -1629,7 +1647,8 @@ void WaddleTests::handToolFollowsLinks()
         QStringLiteral("<< /Type /Catalog /Pages 2 0 R >>"), QStringLiteral("<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>"),
         QStringLiteral("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots ["
                        "<< /Type /Annot /Subtype /Link /Rect [100 650 300 750] /Dest [4 0 R /Fit] >>] >>"),
-        QStringLiteral("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>")}));
+        QStringLiteral("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots ["
+                       "<< /Type /Annot /Subtype /Link /Rect [0 0 612 792] /Dest [3 0 R /Fit] >>] >>")}));
     DocumentView view(doc);
     view.resize(900, 700);
     view.show();
@@ -1645,6 +1664,10 @@ void WaddleTests::handToolFollowsLinks()
     QTest::mouseClick(view.viewport(), Qt::MiddleButton, {}, link);
     QCOMPARE(view.currentPage(), 0);
     QTest::mouseClick(view.viewport(), Qt::LeftButton, {}, link);
+    QCOMPARE(view.currentPage(), 1);
+    // The second half of a double click doesn't follow the link that is there now.
+    sendMouse(view, QEvent::MouseButtonDblClick, link, Qt::LeftButton, Qt::LeftButton);
+    sendMouse(view, QEvent::MouseButtonRelease, link, Qt::LeftButton, Qt::NoButton);
     QCOMPARE(view.currentPage(), 1);
 }
 

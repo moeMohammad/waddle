@@ -690,7 +690,7 @@ bool DocumentView::viewportEvent(QEvent* e)
     case QEvent::TabletRelease: {
         auto* te = static_cast<QTabletEvent*>(e);
         const bool eraserTip = te->pointerType() == QPointingDevice::PointerType::Eraser;
-        if (m_tool == ToolMode::Pen || (eraserTip && m_doc->isPdf())) {
+        if (m_tool == ToolMode::Pen || (eraserTip && m_doc->isPdf()) || m_tabletDown) {   // the tool may change mid-stroke
             handleTablet(te);
             te->accept();   // so Qt doesn't synthesize duplicate mouse events
             return true;
@@ -1074,6 +1074,7 @@ void DocumentView::mouseDoubleClickEvent(QMouseEvent* e)
     if (e->buttons() != Qt::LeftButton) return;
     if (m_tool != ToolMode::Select && !toolMarksText(m_tool)) {
         mousePressEvent(e);
+        if (m_press == Press::Pan) m_dragging = true;   // the first click has already followed the link
         return;
     }
     const int page = pageAt(e->position());
@@ -1211,7 +1212,9 @@ void DocumentView::openExternalLink(const QString& uri)
 
 bool DocumentView::isBusy() const
 {
-    return m_press != Press::None || m_annots->isEditingTextBox();
+    // m_press alone isn't enough: a dialog that opens during a drag gets the release.
+    const bool down = m_tabletDown || QGuiApplication::mouseButtons() != Qt::NoButton;
+    return (down && m_press != Press::None) || m_annots->isEditingTextBox();
 }
 
 void DocumentView::copySelection()
