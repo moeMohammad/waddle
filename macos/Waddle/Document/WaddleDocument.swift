@@ -281,7 +281,7 @@ final class WaddleDocument: NSDocument {
 
         var title: String {
             switch self {
-            case .protection: "Waddle can’t keep this PDF’s protection"
+            case .protection: "Waddle can't keep this PDF's protection"
             case .signatures: "This PDF contains signature fields"
             }
         }
@@ -290,7 +290,7 @@ final class WaddleDocument: NSDocument {
             switch self {
             case .protection:
                 "After saving, only the password you typed will open the file. Any other password, such as the "
-                    + "owner’s, stops working, and the encryption is weaker (128-bit instead of 256-bit)."
+                    + "owner's, stops working, and the encryption is weaker (128-bit instead of 256-bit)."
             case .signatures:
                 "Saving rewrites the whole file, so any digital signatures will no longer be valid."
             }
