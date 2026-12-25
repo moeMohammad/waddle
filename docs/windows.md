@@ -164,7 +164,7 @@ The rules are in `core/src/MuContext.h`: never `return` out of `fz_try`, don't k
 - Files that arrive before the first window has loaded wait for `Program.Ready`.
 
 ### Presentation
-`PresentationWindow` belongs to one `DocumentView`. It follows that view's `PagesChanged` (measuring and reloads), and `CloseTabAsync` closes it with the tab. End it with `End()`, not `Close()`: Win2D lets go of a `CanvasControl` when it's unloaded, which no longer happens once its window has closed, and the garbage collector can't free it before that. Wheel steps add up to a notch of 120 before the page changes, because a touchpad sends many small ones.
+`PresentationWindow` belongs to one `DocumentView`. It follows that view's `PagesChanged` (measuring and reloads), and `CloseTabAsync` closes it with the tab. End it with `End()`, not `Close()`: the garbage collector can't see references that go through native objects, so `End()` breaks each cycle. A native window holds its event handlers, and a `CanvasControl` goes on holding the last parent it had, even after `RemoveFromVisualTree`. Wheel steps add up to a notch of 120 before the page changes, because a touchpad sends many small ones.
 
 ### Coordinates and layout
 `PageLayout` positions pages in DIPs, with the same margins, gaps and zoom limits as Linux. `PageTransform` maps page space to the view and back, including rotation and the CropBox origin. Never hand-roll this maths, because the tests check the round trips.

@@ -59,7 +59,7 @@ public sealed partial class PresentationWindow : Window
         Activated -= OnActivated;
         AppWindow.Closing -= OnClosing;
         _view.ExitRequested -= End;
-        _view.Dispose();   // before the window goes, because Win2D lets go of the canvas when it's unloaded
+        _view.Dispose();
         Close();
         Finished?.Invoke(_view.CurrentPage);
     }
