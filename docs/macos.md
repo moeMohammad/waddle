@@ -56,7 +56,7 @@ macos/
       main.swift, AppDelegate.swift   launch, Settings, reopen closed tab, settings migration and update hooks
       MainMenu.swift                  the whole menu bar, built in code
     Document/
-      WaddleDocument.swift            NSDocument: load, save, revert, passwords, signature warning
+      WaddleDocument.swift            NSDocument: load, save, revert, passwords, warnings before saving
       FileWatcher.swift               reports when the file changes on disk
     PDF/
       WaddlePDFView.swift             PDFView subclass: routes mouse input to PDFKit or the current tool
@@ -96,11 +96,11 @@ macos/
     Resources/                        icons (no entitlements file: the app isn't sandboxed)
   WaddleTests/
     AnnotationRoundTripTests.swift, FeatureTests.swift, ViewThreadingTests.swift
-    SavingTests.swift                 saves through a document window: notes still open, signature warning
+    SavingTests.swift                 saves through a document window: notes still open, encryption, signature warning
     UpdateTests.swift                 update logic, verification, swap script, settings migration
     TestPDF.swift                     makes the test PDFs
     LocalServer.swift                 a loopback HTTP server for the download tests
-    Fixtures/                         mupdf-annots.pdf, annotated by MuPDF, and the mutool script that made it
+    Fixtures/                         mupdf-annots.pdf, annotated by MuPDF, and the mutool script that made it; aes256.pdf, the same with passwords
 ```
 
 ---
@@ -139,7 +139,9 @@ PDF page space is in points with the origin at the **bottom left** of the page. 
 - View rotation is not saved: `WaddleDocument` adds it to every page and takes it off again while writing (`write(to:ofType:)`), because PDFView can't rotate on its own.
 - File changes come from `FileWatcher` (a dispatch source plus polling while the file is gone). Keep `NSDocument`'s `revert` as the only reload path: it also backs Revert to Saved.
 - A text box or note being typed must be committed before saving or closing (`WaddleDocument.commitEditing`). Undo registration marks the document edited only when the event ends, so `commitEditing` marks it itself. `NoteEditor` can't leave this to `popoverDidClose`, which arrives only after the closing animation.
-- PDFKit rewrites the whole file on save, which invalidates digital signatures, so `WaddleDocument` warns first. The warning is in `save(to:ofType:for:completionHandler:)`, which every save goes through: Save, Save As (after its panel) and the Save button of a close, quit or update prompt.
+- Saving an encrypted PDF passes no password options, because PDFKit then writes the file's own encryption again: both passwords, the restrictions and the cipher (checked on macOS 27.2 with 40 and 128-bit RC4 and AES-128, whichever password opened it). With the password options it would write 128-bit RC4 and forget the other password.
+- PDFKit can't do that for an AES-256 file that needed a password: opened with the user password it is written **unencrypted**, opened with the owner password the user password stops working. `savingKeepsProtection` therefore writes the PDF to memory once and compares. If something is lost, the user is warned, and saving keeps only the password that was typed, with the rights it gave.
+- PDFKit rewrites the whole file on save, which invalidates digital signatures, so `WaddleDocument` warns first. Both warnings are in `save(to:ofType:for:completionHandler:)`, which every save goes through: Save, Save As (after its panel) and the Save button of a close, quit or update prompt.
 
 ### PDFKit quirks the code works around
 `AnnotationRoundTripTests` covers these, except the search merging (`FeatureTests`) and the rotated thumbnails (`ViewThreadingTests`).

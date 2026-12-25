@@ -22,10 +22,7 @@ final class FeatureTests: XCTestCase {
     }
 
     @MainActor func testReloadKeepsViewRotationAndPassword() throws {
-        let url = TestPDF.tempURL()
-        defer { try? FileManager.default.removeItem(at: url) }
-        XCTAssertTrue(TestPDF.blank(pages: 1).write(to: url, withOptions: WaddleDocument.writeOptions(password: "duck")))
-        let data = try Data(contentsOf: url)
+        let data = TestPDF.encrypted(user: "duck", owner: "duck")
         let doc = WaddleDocument()
         doc.password = "duck"
         try doc.read(from: data, ofType: "com.adobe.pdf")
@@ -429,16 +426,21 @@ final class FeatureTests: XCTestCase {
     @MainActor func testPrintValidationForLockedDocument() throws {
         XCTAssertFalse(WaddleDocument().canPrint)
 
-        let url = TestPDF.tempURL("locked-print")
-        defer { try? FileManager.default.removeItem(at: url) }
-        XCTAssertTrue(TestPDF.blank(pages: 1).write(to: url, withOptions: WaddleDocument.writeOptions(password: "duck")))
         let locked = WaddleDocument()
-        try locked.read(from: Data(contentsOf: url), ofType: "com.adobe.pdf")
+        try locked.read(from: TestPDF.encrypted(user: "duck", owner: "duck"), ofType: "com.adobe.pdf")
         XCTAssertEqual(locked.pdf?.isLocked, true)
         XCTAssertFalse(locked.canPrint)
 
         XCTAssertEqual(locked.pdf?.unlock(withPassword: "duck"), true)
         XCTAssertTrue(locked.canPrint)
+    }
+
+    @MainActor func testRotatedEncryptedDocumentPrintsItsPages() throws {
+        let doc = WaddleDocument()
+        doc.password = "duck"
+        try doc.read(from: TestPDF.encrypted(user: "duck", owner: "goose"), ofType: "com.adobe.pdf")
+        doc.setViewRotation(90)
+        XCTAssertEqual(try printToPDF(doc).string?.contains("Secret"), true)
     }
 
     @MainActor func testPrintOrientationAndOptions() throws {

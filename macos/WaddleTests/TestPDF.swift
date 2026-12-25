@@ -38,6 +38,14 @@ enum TestPDF {
         return PDFDocument(data: data as Data)!
     }
 
+    /// One page of text that needs a password. The owner password lifts the ban on copying.
+    static func encrypted(user: String, owner: String) -> Data {
+        withText(["Secret"]).dataRepresentation(options: [
+            PDFDocumentWriteOption.userPasswordOption: user, PDFDocumentWriteOption.ownerPasswordOption: owner,
+            PDFDocumentWriteOption.accessPermissionsOption: PDFAccessPermissions.allowsCommenting.rawValue,
+        ])!
+    }
+
     /// Four blank pages whose printed numbers are "i", "ii", "1" and an empty one.
     static func withPageLabels() -> PDFDocument {
         fromObjects([

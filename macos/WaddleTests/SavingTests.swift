@@ -7,9 +7,18 @@ import XCTest
 final class SavingTests: XCTestCase {
     /// Opens a copy of `pdf` from a temporary file. The window stays off screen.
     @MainActor private func open(_ pdf: PDFDocument) throws -> (doc: WaddleDocument, view: WaddlePDFView, url: URL) {
+        try open(XCTUnwrap(pdf.dataRepresentation()))
+    }
+
+    @MainActor private func open(_ data: Data, password: String? = nil) throws
+        -> (doc: WaddleDocument, view: WaddlePDFView, url: URL) {
         let url = TestPDF.tempURL()
-        XCTAssertTrue(pdf.write(to: url))
+        try data.write(to: url)
         let doc = try WaddleDocument(contentsOf: url, ofType: "com.adobe.pdf")
+        if let password {
+            XCTAssertEqual(doc.pdf?.unlock(withPassword: password), true)
+            doc.password = password
+        }
         doc.makeWindowControllers()
         addTeardownBlock { @MainActor in
             doc.close()
@@ -123,13 +132,61 @@ final class SavingTests: XCTestCase {
         if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) }
     }
 
+    // MARK: Encryption
+
+    /// Opens the saved file with `password` and says what that allows; nil if it doesn't open.
+    @MainActor private func access(to url: URL, with password: String) throws -> PDFDocument? {
+        let pdf = try XCTUnwrap(PDFDocument(data: Data(contentsOf: url)))
+        XCTAssertTrue(pdf.isEncrypted)
+        XCTAssertTrue(pdf.isLocked)
+        return pdf.unlock(withPassword: password) ? pdf : nil
+    }
+
+    @MainActor func testSavingKeepsBothPasswordsAndTheRestrictions() throws {
+        for password in ["user", "owner"] {
+            let (doc, _, url) = try open(TestPDF.encrypted(user: "user", owner: "owner"), password: password)
+            doc.askBeforeSaving = { _, reply in XCTFail("nothing to warn about"); reply(false) }
+            doc.pdf?.page(at: 0)?.addAnnotation(AnnotationFactory.note(at: .zero, color: .yellow, contents: "Added"))
+            XCTAssertEqual(saveFromPrompt(doc), true)
+
+            let asUser = try XCTUnwrap(access(to: url, with: "user"), "opened with the \(password) password")
+            XCTAssertEqual(asUser.permissionsStatus, .user)
+            XCTAssertFalse(asUser.allowsCopying)
+            XCTAssertTrue(asUser.allowsCommenting)
+            XCTAssertEqual(asUser.page(at: 0)?.annotations.first?.contents, "Added")
+            XCTAssertEqual(try access(to: url, with: "owner")?.permissionsStatus, .owner)
+        }
+    }
+
+    /// PDFKit can't write 256-bit encryption again. The fixture's passwords are "user" and "owner", and only the
+    /// owner may copy: mutool clean -E aes-256 -U user -O owner -P -20 mupdf-annots.pdf aes256.pdf
+    @MainActor func testSavingA256BitFileWarnsAndKeepsThePasswordThatOpenedIt() throws {
+        let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "aes256", withExtension: "pdf"))
+        for (password, other) in [("user", "owner"), ("owner", "user")] {
+            let (doc, _, url) = try open(Data(contentsOf: fixture), password: password)
+            var asked = 0, answer = false
+            doc.askBeforeSaving = { warning, reply in XCTAssertEqual(warning, .protection); asked += 1; reply(answer) }
+            doc.updateChangeCount(.changeDone)
+            XCTAssertEqual(saveFromPrompt(doc), false)
+            XCTAssertEqual(try Data(contentsOf: url), try Data(contentsOf: fixture), "Cancel leaves the file alone")
+
+            answer = true
+            XCTAssertEqual(saveFromPrompt(doc), true)
+            XCTAssertEqual(saveFromPrompt(doc), true)
+            XCTAssertEqual(asked, 2, "once the user agreed, it isn't asked again")
+            let saved = try XCTUnwrap(access(to: url, with: password))
+            XCTAssertEqual(saved.allowsCopying, password == "owner")
+            XCTAssertNil(try access(to: url, with: other))
+        }
+    }
+
     // MARK: Signatures
 
     @MainActor func testEverySaveWarnsAboutSignaturesOnce() throws {
         let (doc, _, url) = try open(TestPDF.withSignatureField())
         let original = try Data(contentsOf: url)
         var asked = 0, answer = false
-        doc.askAboutSignatures = { reply in asked += 1; reply(answer) }
+        doc.askBeforeSaving = { warning, reply in XCTAssertEqual(warning, .signatures); asked += 1; reply(answer) }
 
         doc.updateChangeCount(.changeDone)
         XCTAssertEqual(saveFromPrompt(doc), false, "Cancel must also cancel the close or quit")
@@ -156,7 +213,7 @@ final class SavingTests: XCTestCase {
 
     @MainActor func testNoSignatureWarningWithoutSignatureField() throws {
         let (doc, _, _) = try open(TestPDF.blank(pages: 1))
-        doc.askAboutSignatures = { reply in XCTFail("nothing to warn about"); reply(false) }
+        doc.askBeforeSaving = { _, reply in XCTFail("nothing to warn about"); reply(false) }
         doc.updateChangeCount(.changeDone)
         XCTAssertEqual(saveFromPrompt(doc), true)
     }

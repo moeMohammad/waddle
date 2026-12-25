@@ -3,9 +3,13 @@ import PDFKit
 
 final class WaddleDocument: NSDocument {
     private(set) var pdf: PDFDocument?
-    /// The password that unlocked an encrypted PDF, so saving can keep the file encrypted.
+    /// The password that unlocked an encrypted PDF. A reload and a rotated print copy need it again.
     var password: String?
-    private var signatureWarningShown = false
+    /// The warnings the user has answered with Save Anyway.
+    private var acceptedWarnings: Set<SaveWarning> = []
+    private var cipher: String?
+    /// Nil until the first save after reading the file.
+    private var keepsProtection: Bool?
     private var printOrientationConfigured = false
     /// Degrees added to every page for viewing. The saved file keeps its own rotation.
     private(set) var viewRotation = 0
@@ -28,6 +32,9 @@ final class WaddleDocument: NSDocument {
             // On a reload, the same password and view rotation still apply.
             if loaded.isLocked, let password { loaded.unlock(withPassword: password) }
             pdf = loaded
+            cipher = loaded.isEncrypted ? Self.cipher(in: data) : nil
+            keepsProtection = nil
+            acceptedWarnings.remove(.protection)
             if !loaded.isLocked { Self.rotate(loaded, by: viewRotation) }
         }
     }
@@ -39,14 +46,47 @@ final class WaddleDocument: NSDocument {
             guard let pdf else { return false }
             Self.rotate(pdf, by: -viewRotation)
             defer { Self.rotate(pdf, by: viewRotation) }
-            return pdf.write(to: url, withOptions: Self.writeOptions(password: password))
+            return pdf.write(to: url, withOptions: savingKeepsProtection ? nil : replacementProtection)
         }
         guard ok else { throw CocoaError(.fileWriteUnknown) }
     }
 
-    static func writeOptions(password: String?) -> [PDFDocumentWriteOption: Any]? {
-        guard let password, !password.isEmpty else { return nil }
-        return [.ownerPasswordOption: password, .userPasswordOption: password]
+    // MARK: Encryption
+
+    /// Without password options, PDFKit writes the file's own encryption again: both passwords, the restrictions
+    /// and the cipher. It can't do that for a 256-bit file that needed a password: opened with the user password
+    /// it is written with no encryption at all, opened with the owner password the user password stops working.
+    /// So this looks at what PDFKit really writes.
+    private var savingKeepsProtection: Bool {
+        if let keepsProtection { return keepsProtection }
+        guard let pdf, pdf.isEncrypted else { return true }
+        var keeps = false
+        if let data = pdf.dataRepresentation(), let saved = PDFDocument(data: data) {
+            keeps = saved.isEncrypted && saved.isLocked == (password != nil) && Self.cipher(in: data) == cipher
+            if let password { saved.unlock(withPassword: password) }
+            keeps = keeps && saved.permissionsStatus == pdf.permissionsStatus
+                && saved.accessPermissions == pdf.accessPermissions
+        }
+        keepsProtection = keeps
+        return keeps
+    }
+
+    /// The closest PDFKit can get when it can't keep the protection: the password that was typed, with the rights it
+    /// gave. PDFKit only writes 128-bit RC4 here, and the file's other password is not known.
+    private var replacementProtection: [PDFDocumentWriteOption: Any] {
+        guard let pdf, pdf.permissionsStatus != .owner else {
+            return [.ownerPasswordOption: password ?? "", .userPasswordOption: password ?? ""]
+        }
+        // The owner password must differ from the user password, or that one would lift the restrictions.
+        var options: [PDFDocumentWriteOption: Any] = [.ownerPasswordOption: UUID().uuidString,
+                                                      .accessPermissionsOption: pdf.accessPermissions.rawValue]
+        options[.userPasswordOption] = password
+        return options
+    }
+
+    /// The AES version an encrypted file names; RC4 files name none. PDFKit has no API for it.
+    private static func cipher(in data: Data) -> String? {
+        ["/AESV3", "/AESV2"].first { data.range(of: Data($0.utf8)) != nil }
     }
 
     // MARK: View rotation
@@ -183,6 +223,7 @@ final class WaddleDocument: NSDocument {
         Self.rotate(pdf, by: -viewRotation)
         defer { Self.rotate(pdf, by: viewRotation) }
         guard let data = pdf.dataRepresentation(), let copy = PDFDocument(data: data) else { return pdf }
+        if let password { copy.unlock(withPassword: password) }
         return copy
     }
 
@@ -212,21 +253,45 @@ final class WaddleDocument: NSDocument {
     /// A cancelled save cancels the close or quit that asked for it.
     override func save(to url: URL, ofType typeName: String, for operation: NSDocument.SaveOperationType,
                        completionHandler: @escaping (Error?) -> Void) {
-        let save = { super.save(to: url, ofType: typeName, for: operation, completionHandler: completionHandler) }
-        guard !signatureWarningShown, hasSignatureFields else { save(); return }
-        askAboutSignatures { [weak self] saveAnyway in
+        let warnings: [SaveWarning] = (savingKeepsProtection ? [] : [.protection]) + (hasSignatureFields ? [.signatures] : [])
+        guard let warning = warnings.first(where: { !acceptedWarnings.contains($0) }) else {
+            super.save(to: url, ofType: typeName, for: operation, completionHandler: completionHandler)
+            return
+        }
+        askBeforeSaving(warning) { [self] saveAnyway in
             guard saveAnyway else { completionHandler(CocoaError(.userCancelled)); return }
-            self?.signatureWarningShown = true
-            save()
+            acceptedWarnings.insert(warning)
+            save(to: url, ofType: typeName, for: operation, completionHandler: completionHandler)
         }
     }
 
-    /// Shows the signature warning and reports whether to save anyway. Tests replace it.
-    lazy var askAboutSignatures: (@escaping (Bool) -> Void) -> Void = { [unowned self] reply in
-        guard let window = windowForSheet else { reply(true); return }
+    enum SaveWarning {
+        case protection, signatures
+
+        var title: String {
+            switch self {
+            case .protection: "Waddle can’t keep this PDF’s protection"
+            case .signatures: "This PDF contains signature fields"
+            }
+        }
+
+        var text: String {
+            switch self {
+            case .protection:
+                "After saving, only the password you typed will open the file. Any other password, such as the "
+                    + "owner’s, stops working, and the encryption is weaker (128-bit instead of 256-bit)."
+            case .signatures:
+                "Saving rewrites the whole file, so any digital signatures will no longer be valid."
+            }
+        }
+    }
+
+    /// Shows a warning and reports whether to save anyway. Tests replace it.
+    lazy var askBeforeSaving: (SaveWarning, @escaping (Bool) -> Void) -> Void = { [unowned self] warning, reply in
+        guard let window = windowForSheet else { reply(false); return }
         let alert = NSAlert()
-        alert.messageText = "This PDF contains signature fields"
-        alert.informativeText = "Saving rewrites the whole file, so any digital signatures will no longer be valid."
+        alert.messageText = warning.title
+        alert.informativeText = warning.text
         alert.addButton(withTitle: "Save Anyway")
         alert.addButton(withTitle: "Cancel")
         alert.beginSheetModal(for: window) { reply($0 == .alertFirstButtonReturn) }
