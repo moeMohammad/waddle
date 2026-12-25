@@ -32,8 +32,8 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 ChangesAssociations=yes
-; Never close a running Waddle, because it may hold unsaved annotations. Windows can't replace
-; files in use, so Setup then shows an error with the choice to try again.
+; Never close a running Waddle, because it may hold unsaved annotations. [Code] asks the user to
+; quit it instead, because Windows can't replace files in use.
 ; Waddle's own updater (engine/Updates.cs, UpdateInstall) relies on this: it quits through
 ; the usual Save/Discard/Cancel prompts, and a hidden helper starts this installer with
 ; /SILENT /SUPPRESSMSGBOXES /NORESTART only once Waddle has exited, then relaunches it.
@@ -73,3 +73,48 @@ Root: HKA; Subkey: "Software\Classes\.fb2\OpenWithProgids"; ValueType: none; Val
 ; Keep skipifsilent: after a silent install the updater's helper relaunches Waddle itself,
 ; so launching it here as well would start it twice.
 Filename: "{app}\Waddle.exe"; Description: "{cm:LaunchProgram,Waddle}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+{ Windows doesn't let anyone write to a running program, whichever version of Waddle it is. }
+function WaddleIsRunning: Boolean;
+var
+  Exe: String;
+begin
+  Result := False;
+  Exe := ExpandConstant('{app}\Waddle.exe');
+  if FileExists(Exe) then
+    try
+      TFileStream.Create(Exe, fmOpenReadWrite or fmShareDenyNone).Free;
+    except
+      Result := True;
+    end;
+end;
+
+{ False if the user cancelled, which is also the answer of a run that shows no messages. }
+function AskToQuitWaddle(Question: String; Silent: Boolean): Boolean;
+var
+  Seconds: Integer;
+begin
+  { A virus scanner can hold on to a program that has just ended, such as one that is updating. }
+  Seconds := 0;
+  if Silent then
+    while WaddleIsRunning and (Seconds < 5) do begin
+      Sleep(1000);
+      Seconds := Seconds + 1;
+    end;
+
+  Result := True;
+  while Result and WaddleIsRunning do
+    Result := SuppressibleMsgBox(FmtMessage(Question, ['Waddle']), mbError, MB_OKCANCEL, IDCANCEL) = IDOK;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  if not AskToQuitWaddle(SetupMessage(msgSetupAppRunningError), WizardSilent) then
+    Result := 'Waddle is still running. Quit it, then run Setup again.';
+end;
+
+function InitializeUninstall: Boolean;
+begin
+  Result := AskToQuitWaddle(SetupMessage(msgUninstallAppRunningError), UninstallSilent);
+end;
