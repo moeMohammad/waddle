@@ -209,6 +209,7 @@ private slots:
     void sidebarActionFollowsRestoredState();
     void ampersandsAndRecentFiles();
     void fullScreenKeepsMaximized();
+    void sessionRestoresCurrentTab();
     void mainWindowScreenshot();
     void updateInstallAndRestart();   // last: it quits every window
 
@@ -2225,6 +2226,20 @@ void WaddleTests::fullScreenKeepsMaximized()
     QVERIFY(!next.isFullScreen());
     next.showNormal();
     next.close();
+}
+
+void WaddleTests::sessionRestoresCurrentTab()
+{
+    const QString b = makePdf(QStringLiteral("session-b.pdf"), 1);
+    const QString c = makePdf(QStringLiteral("session-c.pdf"), 1);
+    Settings::setSession({{m_dir.filePath(QStringLiteral("deleted.pdf")), {}}, {b, {}}, {c, {}}}, 1);
+    MainWindow w;
+    w.show();
+    w.restoreSession();
+    auto* tabs = w.findChild<QTabWidget*>();
+    QCOMPARE(tabs->count(), 2);
+    QCOMPARE(tabs->tabText(tabs->currentIndex()), QStringLiteral("session-b.pdf"));
+    Settings::setSession({}, 0);
 }
 
 void WaddleTests::mainWindowScreenshot()

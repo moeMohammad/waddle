@@ -809,8 +809,12 @@ void MainWindow::restoreSession()
 {
     int current = 0;
     const auto entries = Settings::session(&current);
-    for (const auto& e : entries) openFile(e.path, e.state);
-    m_tabs->setCurrentIndex(current);
+    // Files that can't be opened get no tab, so `current` isn't a tab index.
+    QWidget* selected = nullptr;
+    for (int i = 0; i < entries.size(); ++i)
+        if (openFile(entries[i].path, entries[i].state) && (!selected || i <= current))
+            selected = m_tabs->currentWidget();
+    m_tabs->setCurrentWidget(selected);
 }
 
 void MainWindow::saveSession()
