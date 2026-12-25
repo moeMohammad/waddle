@@ -35,7 +35,8 @@ final class ReaderViewController: NSViewController {
                                                name: .PDFViewPageChanged, object: pdfView)
     }
 
-    func showDocument() {
+    /// `state` is how the document was being read before a reload. Without it, the remembered state counts.
+    func showDocument(state: Preferences.FileState?) {
         guard let document, let pdf = document.pdf else { return }
         loadViewIfNeeded()          // loadView starts listening for page changes
         pdfView.undoManagerForEdits = document.undoManager
@@ -43,7 +44,7 @@ final class ReaderViewController: NSViewController {
         pdfView.documentChanged()
         pdfView.minScaleFactor = 0.1                 // setting the document resets the limits
         pdfView.maxScaleFactor = 8.0
-        let state = document.fileURL.flatMap { Preferences.fileState(for: $0.path) } ?? Preferences.FileState()
+        let state = state ?? document.fileURL.flatMap { Preferences.fileState(for: $0.path) } ?? Preferences.FileState()
         document.setViewRotation(state.rotation)
         let page = pdf.page(at: min(max(state.page, 0), pdf.pageCount - 1))
         // After the window's first layout; going earlier lands on the wrong page once it resizes.
@@ -87,14 +88,19 @@ final class ReaderViewController: NSViewController {
         }
     }
 
-    func saveState() {
-        guard let document, let path = document.fileURL?.path, let i = currentPageIndex else { return }
+    var state: Preferences.FileState? {
+        guard let document, let i = currentPageIndex else { return nil }
         var state = Preferences.FileState()
         state.page = i
         state.zoomMode = pdfView.zoomMode.rawValue
         state.scale = Double(pdfView.scaleFactor)
         state.rotation = document.viewRotation
         state.twoUp = pdfView.twoUp
+        return state
+    }
+
+    func saveState() {
+        guard let path = document?.fileURL?.path, let state else { return }
         Preferences.setFileState(state, for: path)
     }
 }

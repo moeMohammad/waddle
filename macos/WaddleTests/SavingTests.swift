@@ -105,6 +105,72 @@ final class SavingTests: XCTestCase {
         if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) }
     }
 
+    /// Replaces the file with one of `pages` pages and lets the file watcher see it.
+    @MainActor private func replace(_ url: URL, pages: Int, until condition: () -> Bool) throws {
+        XCTAssertTrue(TestPDF.blank(pages: pages).write(to: url))
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 60)], ofItemAtPath: url.path)
+        wait(for: condition)
+    }
+
+    @MainActor func testChangedFileDoesNotReplaceTextBeingTyped() throws {
+        let (doc, view, url) = try open(TestPDF.blank(pages: 1))
+        view.placeOrEditNote(at: NSPoint(x: view.bounds.midX, y: view.bounds.midY))
+        try type("Not closed yet", into: view)
+        let window = try XCTUnwrap(view.window)
+        try replace(url, pages: 3) { window.subtitle.contains("Changed on disk") }
+        XCTAssertTrue(window.subtitle.contains("Changed on disk"))
+        view.endEditing()
+        XCTAssertEqual(doc.pdf?.page(at: 0)?.annotations.first?.contents, "Not closed yet")
+
+        let copy = TestPDF.tempURL()
+        defer { try? FileManager.default.removeItem(at: copy) }
+        var saved = false
+        doc.save(to: copy, ofType: "com.adobe.pdf", for: .saveAsOperation) { error in saved = error == nil }
+        wait { saved }
+        XCTAssertFalse(window.subtitle.contains("Changed on disk"), "nothing is unsaved any more")
+    }
+
+    @MainActor func testReloadStaysOnThePageWhenPagesAreNotRemembered() throws {
+        UserDefaults.standard.set(false, forKey: Preferences.Key.rememberLastPage)
+        defer { UserDefaults.standard.removeObject(forKey: Preferences.Key.rememberLastPage) }
+        let (doc, view, url) = try open(TestPDF.blank(pages: 5))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))        // the reader goes to the first page
+        view.scaleFactor = 2
+        view.go(to: try XCTUnwrap(doc.pdf?.page(at: 3)))
+        doc.setViewRotation(90)
+        try replace(url, pages: 6) { view.document?.pageCount == 6 }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        XCTAssertEqual(view.document?.pageCount, 6)
+        XCTAssertEqual(view.currentPage.flatMap { view.document?.index(for: $0) }, 3)
+        XCTAssertEqual(view.scaleFactor, 2, accuracy: 0.001)
+        XCTAssertEqual(doc.viewRotation, 90)
+    }
+
+    // MARK: Bookmarks
+
+    @MainActor func testRemovingABookmarkInTheSidebarLeavesTheOthersAlone() throws {
+        let (doc, view, url) = try open(TestPDF.blank(pages: 5))
+        let copy = TestPDF.tempURL()
+        defer {
+            for file in [url, copy] { Preferences.setBookmarks([], for: file.path) }
+            try? FileManager.default.removeItem(at: copy)
+        }
+        let split = try XCTUnwrap(view.window?.contentViewController as? DocumentSplitViewController)
+        let list = try XCTUnwrap(split.sidebar.children.compactMap { $0 as? ListPaneViewController }.first)
+        let table = try XCTUnwrap(list.view.subviews.compactMap { ($0 as? NSScrollView)?.documentView as? NSTableView }.first)
+
+        Preferences.setBookmarks([1, 3, 89], for: url.path)     // the last one is from when the file was longer
+        split.sidebar.reloadBookmarks()
+        list.onRemove?(0)
+        XCTAssertEqual(Preferences.bookmarks(for: url.path), [3, 89])
+
+        var saved = false
+        doc.save(to: copy, ofType: "com.adobe.pdf", for: .saveAsOperation) { error in saved = error == nil }
+        wait { saved }
+        XCTAssertEqual(table.numberOfRows, 0, "the new file has no bookmarks")
+        XCTAssertEqual(Preferences.bookmarks(for: url.path), [3, 89])
+    }
+
     // MARK: Encryption
 
     /// Opens the saved file with `password` and says what that allows; nil if it doesn't open.

@@ -115,7 +115,8 @@ final class SidebarViewController: NSViewController {
 
     private func removeBookmark(_ row: Int) {
         guard let path = document.fileURL?.path else { return }
-        Preferences.setBookmarks(Preferences.toggled(bookmarkedPages[row], in: bookmarkedPages), for: path)
+        Preferences.setBookmarks(Preferences.toggled(bookmarkedPages[row], in: Preferences.bookmarks(for: path)),
+                                 for: path)
         reloadBookmarks()
     }
 

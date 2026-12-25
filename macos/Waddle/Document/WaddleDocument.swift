@@ -121,10 +121,11 @@ final class WaddleDocument: NSDocument {
         guard let url = fileURL, let type = fileType else { return }
         let date = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
         guard date != fileModificationDate else { return }          // our own save
-        guard !isDocumentEdited else {
+        guard !isDocumentEdited, windowController?.pdfView.hasUncommittedText != true else {
             windowController?.showFileNote("Changed on disk, not reloaded: you have unsaved annotations")
             return
         }
+        windowController?.pdfView.endEditing()      // an editor without changes would stay open on the old document
         do {
             try revert(toContentsOf: url, ofType: type)
         } catch {
@@ -255,7 +256,10 @@ final class WaddleDocument: NSDocument {
                        completionHandler: @escaping (Error?) -> Void) {
         let warnings: [SaveWarning] = (savingKeepsProtection ? [] : [.protection]) + (hasSignatureFields ? [.signatures] : [])
         guard let warning = warnings.first(where: { !acceptedWarnings.contains($0) }) else {
-            super.save(to: url, ofType: typeName, for: operation, completionHandler: completionHandler)
+            super.save(to: url, ofType: typeName, for: operation) { [self] error in
+                if error == nil { windowController?.showFileNote("") }      // about a change on disk
+                completionHandler(error)
+            }
             return
         }
         askBeforeSaving(warning) { [self] saveAnyway in

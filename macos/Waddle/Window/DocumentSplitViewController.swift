@@ -19,8 +19,8 @@ final class DocumentSplitViewController: NSSplitViewController {
     required init?(coder: NSCoder) { fatalError() }
 
     /// Called once the PDF is readable (after unlocking an encrypted file).
-    func showDocument() {
-        reader.showDocument()
+    func showDocument(state: Preferences.FileState?) {
+        reader.showDocument(state: state)
         sidebar.reload()
     }
 }

@@ -50,8 +50,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
 
     required init?(coder: NSCoder) { fatalError() }
 
-    private func showDocument() {
-        split.showDocument()
+    private func showDocument(state: Preferences.FileState? = nil) {
+        split.showDocument(state: state)
         search.pdf = waddleDocument.pdf
         toolChanged()
         updateSubtitle()
@@ -63,14 +63,15 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
     override func synchronizeWindowTitleWithDocumentName() {
         super.synchronizeWindowTitleWithDocumentName()
         waddleDocument.watchCurrentFile()
+        split.sidebar.reloadBookmarks()
     }
 
     /// The file was re-read: from disk after an outside change, or by Revert to Saved.
     func documentReloaded() {
-        reader.saveState()
+        let state = reader.state
         pdfView.selected = nil
         fileNote = ""
-        showDocument()
+        showDocument(state: state)
     }
 
     func showFileNote(_ note: String) {
@@ -191,9 +192,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
 
     @objc func exportAnnotations(_ sender: Any?) {
         guard let window, let pdf = pdfView.document else { return }
+        waddleDocument.commitEditing()
         let title: String = waddleDocument.displayName
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = (title as NSString).deletingPathExtension + " annotations.md"
+        // Not from the title, which has no ".pdf" to remove when Finder hides it.
+        let name = waddleDocument.fileURL?.deletingPathExtension().lastPathComponent ?? title
+        panel.nameFieldStringValue = name + " annotations.md"
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
             let text = AnnotationIndex.markdown(title: title, items: AnnotationIndex.items(in: pdf))
@@ -245,7 +249,10 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
         p.onExit = { [weak self] page in
             guard let self else { return }
             self.presentation = nil
-            if let page { self.pdfView.go(to: page) }
+            // The tab has another document by now if the file was reloaded, maybe with fewer pages.
+            if let page, let pdf = self.pdfView.document, let current = pdf.page(at: min(page, pdf.pageCount - 1)) {
+                self.pdfView.go(to: current)
+            }
             self.window?.makeKeyAndOrderFront(nil)
             self.window?.makeFirstResponder(self.pdfView)
         }
