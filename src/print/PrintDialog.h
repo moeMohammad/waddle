@@ -33,6 +33,8 @@ public:
     QComboBox* colorCombo() const { return m_color; }
     QCheckBox* reverseCheck() const { return m_reverse; }
     QPushButton* printButton() const { return m_printBtn; }
+    // What happened when the dialog was accepted, for the status bar.
+    QString statusMessage() const { return m_statusMessage; }
     int previewPageCount() const { return int(m_selectedPages.size()); }
     int currentPreviewIndex() const { return m_previewIndex; }
     void setCurrentPreviewIndex(int index);
@@ -66,6 +68,7 @@ private:
     std::shared_ptr<Document> m_doc;
     int m_initialPage = 0;
     QString m_title;
+    QString m_statusMessage;
     bool m_autoLandscape = false;   // the first page is wider than tall
 
     QVector<DocumentPrinter::PrinterEntry> m_printers;

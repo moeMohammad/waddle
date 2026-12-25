@@ -39,6 +39,7 @@
 #include <QPainter>
 #include <QPdfWriter>
 #include <QPrinter>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QSettings>
 #include <QSignalSpy>
@@ -54,6 +55,7 @@
 #include <atomic>
 #include <csignal>
 #include <functional>
+#include <optional>
 #include <thread>
 #include <sys/resource.h>
 
@@ -203,6 +205,7 @@ private slots:
     void printPreviewWheel();
     void printPreviewOfDamagedPage();
     void printSheetCount();
+    void printingBlocksItsDialog();
     void printLayoutOnWidePaper();
     void updateFeedParsing();
     void updateDownloadVerifiesChecksum();
@@ -2128,6 +2131,22 @@ void WaddleTests::printSheetCount()
     for (QSpinBox* spin : dlg.findChildren<QSpinBox*>())
         if (spin->maximum() == 999) spin->setValue(2);   // copies
     QVERIFY(sheets(QStringLiteral("· 6 sheets")));
+}
+
+void WaddleTests::printingBlocksItsDialog()
+{
+    PrintDialog dlg(openDoc(makePdf(QStringLiteral("print-twice.pdf"), 2)), 0, QStringLiteral("print-twice.pdf"));
+    dlg.show();
+    std::optional<bool> enabled, progressEnabled;
+    QTimer::singleShot(0, &dlg, [&] {
+        enabled = dlg.printButton()->isEnabled();
+        progressEnabled = dlg.findChild<QProgressDialog*>()->isEnabled();
+    });
+    QString error;
+    QVERIFY2(dlg.printToPdfFile(m_dir.filePath(QStringLiteral("print-twice-out.pdf")), &error), qPrintable(error));
+    QCOMPARE(enabled, false);
+    QCOMPARE(progressEnabled, true);
+    QVERIFY(dlg.printButton()->isEnabled());
 }
 
 void WaddleTests::printLayoutOnWidePaper()

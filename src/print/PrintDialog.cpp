@@ -795,13 +795,9 @@ void PrintDialog::applyPrinterLayout(QPrinter& printer) const
 
 bool PrintDialog::printToPdfFile(const QString& path, QString* error)
 {
-    QPrinter printer(QPrinter::HighResolution);
-    printer.setOutputFormat(QPrinter::PdfFormat);
-    printer.setOutputFileName(path);
-    applyPrinterLayout(printer);
-
-    return DocumentPrinter::printWithProgress(m_doc.get(), printer, buildPrintPageSequence(false), currentOptions(),
-                                              tr("Saving %1…").arg(m_title), this, error);
+    const QPageLayout layout(currentPageSize(), paperOrientation(), currentMarginsPt(), QPageLayout::Point);
+    return DocumentPrinter::savePdfWithProgress(m_doc.get(), path, layout, m_title, buildPrintPageSequence(false),
+                                                currentOptions(), tr("Saving %1…").arg(m_title), this, error);
 }
 
 void PrintDialog::onPrintClicked()
@@ -817,6 +813,7 @@ void PrintDialog::onPrintClicked()
 
         QString err;
         if (printToPdfFile(path, &err)) {
+            m_statusMessage = DocumentPrinter::savedMessage(path);
             accept();
         } else if (!err.isEmpty()) {
             QMessageBox::critical(this, tr("Printing Failed"), err);
@@ -833,6 +830,7 @@ void PrintDialog::onPrintClicked()
     QString err;
     if (DocumentPrinter::printWithProgress(m_doc.get(), printer, pages, currentOptions(),
                                            tr("Printing %1…").arg(m_title), this, &err)) {
+        m_statusMessage = DocumentPrinter::sentMessage(m_title);
         accept();
     } else if (!err.isEmpty()) {
         QMessageBox::critical(this, tr("Printing Failed"), err);
@@ -842,10 +840,10 @@ void PrintDialog::onPrintClicked()
 void PrintDialog::onSystemDialogClicked()
 {
     QString err;
-    const auto res = DocumentPrinter::printWithSystemDialog(m_doc, m_initialPage, m_title, this, &err);
-    if (res == DocumentPrinter::Result::Printed) {
+    m_statusMessage = DocumentPrinter::printWithSystemDialog(m_doc, m_initialPage, m_title, this, &err);
+    if (!m_statusMessage.isEmpty()) {
         accept();
-    } else if (res == DocumentPrinter::Result::Failed) {
+    } else if (!err.isEmpty()) {
         QMessageBox::critical(this, tr("Printing Failed"), err);
     }
 }

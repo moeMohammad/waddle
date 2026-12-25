@@ -174,7 +174,9 @@ Rename **before** closing the document: if the rename fails, the open document i
 
 `DocumentTab::save()` asks first (Overwrite, Save As, Cancel) when `Document::changedOnDisk()` says the file isn't the one that was opened or last saved. That compares device, inode, size and modification time, and then the contents, because sync tools and network mounts change the first four on their own. A file that is gone is written again without asking.
 
-Save as PDF and print-to-file use `ReplacementFile` too (`DocumentPrinter::printPages`), so a cancelled or failed job leaves an existing file alone.
+Save as PDF and print-to-file use `ReplacementFile` too, so a cancelled or failed job leaves an existing file alone. Save as PDF paints on a `QPdfWriter`, because every `QPrinter` first asks CUPS for the default printer.
+
+Ending the painter always submits the CUPS job, and `QPrinter::abort()` does nothing. `DocumentPrinter::printPages` drops a cancelled or failed job by setting an option that CUPS refuses. Neither that nor the "Pages" field of the system dialog (`collectPages`) can be tested without a CUPS server, so check them against a test printer after changing them.
 
 ### Updates
 Behaviour shared with the other apps is in [shared-spec.md](shared-spec.md#updates). On Linux:
