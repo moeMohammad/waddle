@@ -4,12 +4,10 @@
 #include "SearchBar.h"
 #include "Sidebar.h"
 #include "mupdf/Document.h"
-#include "mupdf/MuError.h"
 #include "print/DocumentPrinter.h"
 #include "render/PageCache.h"
 #include "tools/AnnotationController.h"
 #include "tools/AnnotationExport.h"
-#include "tools/SearchController.h"
 
 #include <QApplication>
 #include <QDir>
@@ -53,10 +51,10 @@ DocumentTab* DocumentTab::open(const QString& path, QWidget* parent)
 DocumentTab::DocumentTab(std::shared_ptr<Document> doc, QWidget* parent)
     : QWidget(parent), m_doc(std::move(doc))
 {
-    m_splitter = new QSplitter(Qt::Horizontal, this);
-    m_sidebar = new Sidebar(m_doc, m_splitter);
+    auto* splitter = new QSplitter(Qt::Horizontal, this);
+    m_sidebar = new Sidebar(m_doc, splitter);
 
-    auto* right = new QWidget(m_splitter);
+    auto* right = new QWidget(splitter);
     auto* rlayout = new QVBoxLayout(right);
     rlayout->setContentsMargins(0, 0, 0, 0);
     rlayout->setSpacing(0);
@@ -66,16 +64,16 @@ DocumentTab::DocumentTab(std::shared_ptr<Document> doc, QWidget* parent)
     rlayout->addWidget(m_searchBar);
     rlayout->addWidget(m_view);
 
-    m_splitter->addWidget(m_sidebar);
-    m_splitter->addWidget(right);
-    m_splitter->setStretchFactor(0, 0);
-    m_splitter->setStretchFactor(1, 1);
-    m_splitter->setSizes({230, 900});
-    m_splitter->setCollapsible(1, false);
+    splitter->addWidget(m_sidebar);
+    splitter->addWidget(right);
+    splitter->setStretchFactor(0, 0);
+    splitter->setStretchFactor(1, 1);
+    splitter->setSizes({230, 900});
+    splitter->setCollapsible(1, false);
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->addWidget(m_splitter);
+    layout->addWidget(splitter);
 
     m_searchBar->setController(m_view->search(), [this] { return m_view->currentPage(); });
     connect(m_searchBar, &SearchBar::closed, m_view, qOverload<>(&QWidget::setFocus));
@@ -84,7 +82,8 @@ DocumentTab::DocumentTab(std::shared_ptr<Document> doc, QWidget* parent)
     connect(m_sidebar, &Sidebar::annotationActivated, m_view, &DocumentView::revealAnnotation);
     connect(m_sidebar, &Sidebar::annotationDeleteRequested, this, [this](int page, int index) {
         m_view->annotations()->clearSelection();
-        m_doc->deleteAnnot(page, index);
+        if (!m_doc->deleteAnnot(page, index))
+            emit statusMessage(tr("The annotation could not be deleted: %1").arg(m_doc->lastError()));
     });
     connect(m_sidebar, &Sidebar::exportAnnotationsRequested, this, &DocumentTab::exportAnnotations);
     connect(m_view, &DocumentView::currentPageChanged, m_sidebar, &Sidebar::setCurrentPage);
@@ -93,11 +92,11 @@ DocumentTab::DocumentTab(std::shared_ptr<Document> doc, QWidget* parent)
     connect(m_view->annotations(), &AnnotationController::textBoxEditingChanged, this, &DocumentTab::titleChanged);
 
     m_watcher = new QFileSystemWatcher(this);
-    m_reloadTimer = new QTimer(this);
-    m_reloadTimer->setSingleShot(true);
-    m_reloadTimer->setInterval(400);   // the writer may still be busy
-    connect(m_watcher, &QFileSystemWatcher::fileChanged, m_reloadTimer, qOverload<>(&QTimer::start));
-    connect(m_reloadTimer, &QTimer::timeout, this, &DocumentTab::onFileChanged);
+    auto* reloadTimer = new QTimer(this);
+    reloadTimer->setSingleShot(true);
+    reloadTimer->setInterval(400);   // the writer may still be busy
+    connect(m_watcher, &QFileSystemWatcher::fileChanged, reloadTimer, qOverload<>(&QTimer::start));
+    connect(reloadTimer, &QTimer::timeout, this, &DocumentTab::onFileChanged);
     // The watcher forgets deleted files, and a rebuild can keep one away for
     // a long time (make clean && make), so poll until it is back.
     m_missingTimer = new QTimer(this);
@@ -145,12 +144,9 @@ void DocumentTab::onFileChanged()
         m_missingTimer->start();   // deleted, or being replaced
         return;
     }
-    // Our own save also touches the file; ignore that.
-    if (m_lastSave.isValid() && m_lastSave.elapsed() < 2000) {
-        watchFile();
-        return;
-    }
     watchFile();
+    // Our own save also touches the file; ignore that.
+    if (m_lastSave.isValid() && m_lastSave.elapsed() < 2000) return;
     if (m_doc->isModified()) {
         emit statusMessage(tr("The file changed on disk; it was not reloaded because you have unsaved annotations."));
         return;
@@ -186,8 +182,6 @@ bool DocumentTab::save()
         if (box.clickedButton() != overwrite) return false;
     }
     if (m_doc->saveBreaksSignatures() && !confirmSignatureLoss()) return false;
-    const auto st = state();
-    m_lastSave.start();
     try {
         m_doc->save();
     } catch (const std::exception& e) {
@@ -197,7 +191,6 @@ bool DocumentTab::save()
     }
     m_lastSave.start();
     watchFile();
-    applyState(st);
     emit titleChanged();
     emit statusMessage(tr("Saved %1").arg(displayName()));
     return true;
@@ -213,8 +206,6 @@ bool DocumentTab::saveAs()
     if (m_doc->hasSignatures() && !confirmSignatureLoss()) return false;
     const QString target = QFileDialog::getSaveFileName(this, tr("Save As"), m_doc->path(), tr("PDF documents (*.pdf)"));
     if (target.isEmpty()) return false;
-    const auto st = state();
-    m_lastSave.start();
     try {
         m_doc->saveAs(target);
     } catch (const std::exception& e) {
@@ -224,7 +215,6 @@ bool DocumentTab::saveAs()
     }
     m_lastSave.start();
     watchFile();
-    applyState(st);
     emit titleChanged();
     Settings::addRecentFile(m_doc->path());
     return true;
@@ -262,7 +252,7 @@ void DocumentTab::exportAnnotations()
     QApplication::restoreOverrideCursor();
     QFile f(target);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
-        f.write(annotationsMarkdown(displayName(), items).toUtf8()) < 0) {
+        f.write(annotationsMarkdown(displayName(), items).toUtf8()) < 0 || !f.flush()) {
         QMessageBox::critical(this, tr("Export Failed"), f.errorString());
         return;
     }

@@ -266,7 +266,9 @@ void AnnotationController::eraseAt(int page, QPointF pt, double tolerance)
     const int hit = m_doc->annotationAt(page, pt, float(tolerance));
     if (hit < 0) return;
     if (m_selPage == page) clearSelection();
-    m_doc->deleteAnnot(page, hit);
+    // No message box: this runs on every mouse move of a drag.
+    if (!m_doc->deleteAnnot(page, hit))
+        emit m_view->statusMessage(tr("The annotation could not be deleted: %1").arg(m_doc->lastError()));
 }
 
 // ---------------------------------------------------------------- selection / move / delete
