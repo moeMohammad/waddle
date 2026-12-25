@@ -4,7 +4,8 @@ import PDFKit
 /// Hosts the WaddlePDFView and remembers how each file was being read.
 final class ReaderViewController: NSViewController {
     let pdfView = WaddlePDFView()
-    private unowned let document: WaddleDocument
+    /// Weak: `savePageTask` can still be waiting when the document closes.
+    private weak var document: WaddleDocument?
     private var savePageTask: Task<Void, Never>?
 
     /// Called when the page changes, so the window can update its subtitle.
@@ -35,7 +36,7 @@ final class ReaderViewController: NSViewController {
     }
 
     func showDocument() {
-        guard let pdf = document.pdf else { return }
+        guard let document, let pdf = document.pdf else { return }
         loadViewIfNeeded()          // loadView starts listening for page changes
         pdfView.undoManagerForEdits = document.undoManager
         pdfView.document = pdf
@@ -87,7 +88,7 @@ final class ReaderViewController: NSViewController {
     }
 
     func saveState() {
-        guard let path = document.fileURL?.path, let i = currentPageIndex else { return }
+        guard let document, let path = document.fileURL?.path, let i = currentPageIndex else { return }
         var state = Preferences.FileState()
         state.page = i
         state.zoomMode = pdfView.zoomMode.rawValue
