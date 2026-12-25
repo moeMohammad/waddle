@@ -138,8 +138,11 @@ final class SavingTests: XCTestCase {
         view.scaleFactor = 2
         view.go(to: try XCTUnwrap(doc.pdf?.page(at: 3)))
         doc.setViewRotation(90)
+        let isOnPage4 = { view.currentPage.flatMap { view.document?.index(for: $0) } == 3 }
+        wait(for: isOnPage4)
+        XCTAssertTrue(isOnPage4(), "before the reload")
         try replace(url, pages: 6) { view.document?.pageCount == 6 }
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        wait(for: isOnPage4)
         XCTAssertEqual(view.document?.pageCount, 6)
         XCTAssertEqual(view.currentPage.flatMap { view.document?.index(for: $0) }, 3)
         XCTAssertEqual(view.scaleFactor, 2, accuracy: 0.001)
