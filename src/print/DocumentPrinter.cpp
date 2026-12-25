@@ -22,7 +22,6 @@
 #include <QThreadPool>
 
 #include <algorithm>
-#include <cmath>
 #include <mutex>
 
 namespace DocumentPrinter {
