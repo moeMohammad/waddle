@@ -10,7 +10,7 @@ Each download contains the components below. Their full license texts are in the
 
 Copyright © 2006-2023 Artifex Software, Inc. Licensed under the GNU AGPL v3 or later (`licenses/mupdf/COPYING`). Waddle links MuPDF statically. Its source for each release is attached to the release as `mupdf-<version>-source.tar.gz`.
 
-MuPDF includes these libraries, whose notices are in `licenses/mupdf/thirdparty/`: Brotli (MIT), Extract (AGPL), FreeType (FreeType License), Gumbo (Apache 2.0), HarfBuzz (MIT), jbig2dec (AGPL), Little CMS (MIT), libjpeg (IJG License), MuJS (ISC), OpenJPEG (BSD 2-clause), zlib (zlib License), plus the others in that folder.
+MuPDF includes these libraries, whose notices are in `licenses/mupdf/thirdparty/`: Brotli (MIT), Extract (AGPL), FreeType (FreeType License), Gumbo (Apache 2.0), HarfBuzz (MIT), jbig2dec (AGPL), Little CMS (MIT), libjpeg (IJG License), MuJS (ISC), OpenJPEG (BSD 2-clause), zlib (zlib License), plus the others in that folder. The Windows build also links Leptonica (BSD 2-clause), Tesseract (Apache 2.0), Zint (BSD 3-clause) and ZXing-C++ (Apache 2.0).
 
 ## Linux AppImage only
 
