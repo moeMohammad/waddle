@@ -27,13 +27,15 @@ void SearchController::clear()
     emit currentChanged();
 }
 
-void SearchController::start(const QString& needle, int fromPage, SearchOptions options)
+void SearchController::start(const QString& needle, int fromPage, SearchOptions options, bool showFirst)
 {
     clear();
     m_needle = needle;
     if (needle.trimmed().isEmpty()) return;
 
+    m_options = options;
     m_fromPage = fromPage;
+    m_showFirst = showFirst;
     m_running = true;
     auto cancelFlag = std::make_shared<std::atomic<bool>>(false);
     m_cancel = cancelFlag;
@@ -60,6 +62,11 @@ void SearchController::start(const QString& needle, int fromPage, SearchOptions 
     });
 }
 
+void SearchController::repeat(int fromPage)
+{
+    if (const QString needle = m_needle; !needle.isEmpty()) start(needle, fromPage, m_options, false);
+}
+
 void SearchController::addPage(int page, const QVector<QVector<QuadF>>& hits)
 {
     for (const auto& h : hits) {
@@ -68,14 +75,14 @@ void SearchController::addPage(int page, const QVector<QVector<QuadF>>& hits)
     }
     emit resultsChanged();
     // Jump to the first match at or after the page the user was on.
-    if (m_current < 0 && page >= m_fromPage) setCurrent(m_byPage[page].first());
+    if (m_current < 0 && page >= m_fromPage) setCurrent(m_byPage[page].first(), m_showFirst);
 }
 
 void SearchController::finished()
 {
     m_running = false;
     m_cancel.reset();
-    if (m_current < 0 && !m_matches.isEmpty()) setCurrent(0);   // wrap around
+    if (m_current < 0 && !m_matches.isEmpty()) setCurrent(0, m_showFirst);   // wrap around
     emit resultsChanged();
 }
 
@@ -84,11 +91,11 @@ const SearchController::Match* SearchController::current() const
     return m_current >= 0 ? &m_matches[m_current] : nullptr;
 }
 
-void SearchController::setCurrent(int index)
+void SearchController::setCurrent(int index, bool show)
 {
     m_current = index;
     emit resultsChanged();
-    emit currentChanged();
+    if (show) emit currentChanged();
 }
 
 void SearchController::next()

@@ -87,7 +87,10 @@ DocumentView::DocumentView(std::shared_ptr<Document> doc, QWidget* parent)
         viewport()->update();
     });
     connect(m_doc.get(), &Document::pageSizesChanged, this, [this] { relayout(true); });
-    connect(m_doc.get(), &Document::reloaded, this, &DocumentView::invalidateRenders);
+    connect(m_doc.get(), &Document::reloaded, this, [this] {
+        invalidateRenders();
+        m_search->repeat(m_currentPage);
+    });
 
     relayout(false);
 }

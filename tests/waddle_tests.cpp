@@ -179,6 +179,7 @@ private slots:
     void thumbnailsKeepTheBiggerPlaceholder();
     void fileWatchSurvivesSlowRebuild();
     void failedReloadKeepsTheDocument();
+    void reloadRepeatsTheSearch();
     void saveCommitsOpenTextBox();
     void externalLinkSchemes();
     void mouseMoveKeepsStatusMessages();
@@ -1254,6 +1255,32 @@ void WaddleTests::failedReloadKeepsTheDocument()
     doc->save();
     QVERIFY(!isDamaged(path));
     QCOMPARE(openDoc(path)->annotations(0).size(), 1);
+}
+
+void WaddleTests::reloadRepeatsTheSearch()
+{
+    const QString path = makePdf(QStringLiteral("research.pdf"), 6);
+    std::unique_ptr<DocumentTab> tab(DocumentTab::open(path, nullptr));
+    tab->resize(1000, 600);
+    tab->show();
+    QVERIFY(QTest::qWaitForWindowExposed(tab.get()));
+    SearchController* search = tab->view()->search();
+    search->start(QStringLiteral("hello waddle"), 0);
+    QTRY_VERIFY(!search->isRunning());
+    QCOMPARE(search->count(), 6);
+    tab->view()->goToPage(2);
+    const int place = tab->view()->verticalScrollBar()->value() + 100;
+    tab->view()->verticalScrollBar()->setValue(place);
+    makePdf(QStringLiteral("research.pdf"), 4);
+    tab->document()->reload();
+    QTRY_VERIFY(!search->isRunning());
+    QCOMPARE(search->count(), 4);
+    QCOMPARE(search->current()->page, 2);
+    QCOMPARE(tab->view()->verticalScrollBar()->value(), place);
+    // No search is started by a reload after the bar was closed.
+    search->clear();
+    tab->document()->reload();
+    QVERIFY(!search->isRunning());
 }
 
 void WaddleTests::saveCommitsOpenTextBox()
