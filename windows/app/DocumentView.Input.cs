@@ -423,10 +423,11 @@ public sealed partial class DocumentView
     {
         // Keys typed into a text box bubble up to here. Tool letters would close it mid-word.
         if (_editor != null) return;
+        // Menu shortcuts such as Alt+Left only run if nothing handled the key first.
+        if (e.KeyStatus.IsMenuKeyDown || IsDown(VirtualKey.Control)
+            || IsDown(VirtualKey.LeftWindows) || IsDown(VirtualKey.RightWindows)) return;
 
-        var modifiers = e.KeyStatus.IsMenuKeyDown || IsDown(VirtualKey.Control)
-            || IsDown(VirtualKey.LeftWindows) || IsDown(VirtualKey.RightWindows);
-        if (!modifiers && KeyTool(e.Key) is { } tool) {
+        if (KeyTool(e.Key) is { } tool) {
             ToolRequested?.Invoke(tool);
             e.Handled = true;
             return;
