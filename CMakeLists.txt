@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(waddle VERSION 0.2.1 LANGUAGES C CXX)
+project(waddle VERSION 0.2.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -116,7 +116,6 @@ install(FILES data/${WADDLE_APP_ID}.metainfo.xml DESTINATION ${CMAKE_INSTALL_DAT
 install(DIRECTORY data/icons/hicolor DESTINATION ${CMAKE_INSTALL_DATADIR}/icons)
 
 # --- Packaging ---------------------------------------------------------
-set(CPACK_PACKAGE_NAME "waddle")
 set(CPACK_PACKAGE_VENDOR "moeMohammad")
 set(CPACK_PACKAGE_CONTACT "Mohammad Mohammad")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "PDF reader with tabs, annotations and presentation mode")
@@ -127,7 +126,6 @@ set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
 # RPM (Fedora)
 set(CPACK_RPM_PACKAGE_LICENSE "AGPL-3.0-or-later")
 set(CPACK_RPM_PACKAGE_GROUP "Applications/Office")
-set(CPACK_RPM_PACKAGE_AUTOREQ ON)                 # auto-detect library dependencies
 set(CPACK_RPM_PACKAGE_REQUIRES "qt6-qtwayland")  # plugin is loaded at runtime, so not auto-detected
 set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
 # Shared directories belong to filesystem / hicolor-icon-theme, not to us.
