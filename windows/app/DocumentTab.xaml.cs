@@ -24,7 +24,7 @@ public sealed partial class DocumentTab : UserControl, IDisposable
     private string[]? _labels;
     private long _lastSaveTicks;
     private bool _signatureWarningShown;
-    private bool _saving;
+    private Task<bool> _save = Task.FromResult(true);   // the last one, which may still be running
     private bool _reloading;
     private int _edits;                  // counts annotation changes, to spot those made during a save
     private static bool s_asking;        // a close prompt is open in some window
@@ -175,6 +175,7 @@ public sealed partial class DocumentTab : UserControl, IDisposable
     public async Task<bool> SaveAsync()
     {
         View.CommitTextBox();
+        while (!_save.IsCompleted) await _save;   // the one still running may be all that's needed
         if (!IsModified) return true;   // nothing to save, or the text box was empty
         if (View.Document.ChangedOnDisk) {
             switch (await Dialogs.ChangedOnDisk(XamlRoot, DisplayName)) {
@@ -184,7 +185,7 @@ public sealed partial class DocumentTab : UserControl, IDisposable
         }
         if (View.Document.SaveBreaksSignatures && !await ConfirmSignatureLossAsync()) return false;
 
-        var saved = await WriteAsync(View.Document.Save, $"“{DisplayName}” could not be saved.");
+        var saved = await (_save = WriteAsync(View.Document.Save, $"“{DisplayName}” could not be saved."));
         if (saved) StatusMessage?.Invoke($"Saved {DisplayName}");
         return saved;
     }
@@ -201,10 +202,10 @@ public sealed partial class DocumentTab : UserControl, IDisposable
 
         var target = result.Path;
         var bookmarks = Bookmarks;
-        var saved = await WriteAsync(() => View.Document.SaveAs(target), "The document could not be saved.");
+        var saved = await (_save = WriteAsync(() => View.Document.SaveAs(target), "The document could not be saved."));
         if (saved) {
             Watch();
-            App.Settings.FileStateFor(FilePath).Bookmarks = [.. bookmarks];   // the sidebar still shows them
+            App.Settings.FileStateFor(FilePath).Bookmarks = bookmarks;   // the sidebar still shows them
             App.Settings.AddRecentFile(FilePath);
             App.SaveSettings();
             RecentFilesChanged?.Invoke();
@@ -214,8 +215,6 @@ public sealed partial class DocumentTab : UserControl, IDisposable
 
     private async Task<bool> WriteAsync(Action write, string failure)
     {
-        if (_saving) return false;
-        _saving = true;
         _lastSaveTicks = Environment.TickCount64;
         var edits = _edits;
         try {
@@ -223,8 +222,6 @@ public sealed partial class DocumentTab : UserControl, IDisposable
         } catch (EngineException error) {
             await Dialogs.Message(XamlRoot, "Save failed", $"{failure}\n\n{error.Message}");
             return false;
-        } finally {
-            _saving = false;
         }
         _lastSaveTicks = Environment.TickCount64;
         IsModified = _edits != edits;   // an edit made meanwhile isn't in the file
@@ -339,7 +336,7 @@ public sealed partial class DocumentTab : UserControl, IDisposable
             return;
         }
         // Our own save also touches the file.
-        if (_saving || Environment.TickCount64 - _lastSaveTicks < OwnSaveQuietMs) return;
+        if (!_save.IsCompleted || Environment.TickCount64 - _lastSaveTicks < OwnSaveQuietMs) return;
         if (IsModified) {
             StatusMessage?.Invoke("The file changed on disk. It wasn't reloaded because you have unsaved annotations.");
             return;
