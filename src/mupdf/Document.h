@@ -131,7 +131,9 @@ public:
     bool changedOnDisk();
     void save();                          // throws MuError
     void saveAs(const QString& path);     // throws MuError
-    void reload();                        // throws MuError; re-reads the file from disk
+    // Reads the file from disk again. If that throws MuError, the open document
+    // stays. pageSizesChanged comes first and reloaded last.
+    void reload();
 
     QString lastError() const { return m_lastError; }
 
@@ -144,7 +146,7 @@ signals:
 
 private:
     Document() = default;
-    void openLocked(fz_context* ctx);
+    void openLocked(fz_context* ctx, const QString& path);   // throws MuError and keeps what was open
     void closeLocked(fz_context* ctx);
     void dropCachesLocked();
     void writeLocked(fz_context* ctx, const QString& path, bool incremental);

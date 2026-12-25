@@ -178,6 +178,7 @@ private slots:
     void rendersAnswerEveryOwner();
     void thumbnailsKeepTheBiggerPlaceholder();
     void fileWatchSurvivesSlowRebuild();
+    void failedReloadKeepsTheDocument();
     void saveCommitsOpenTextBox();
     void externalLinkSchemes();
     void mouseMoveKeepsStatusMessages();
@@ -1232,6 +1233,27 @@ void WaddleTests::fileWatchSurvivesSlowRebuild()
     QTest::qWait(2500);   // the file stays away for longer than a single retry
     makePdf(QStringLiteral("rebuilt.pdf"), 3);
     QTRY_COMPARE_WITH_TIMEOUT(tab->document()->pageCount(), 3, 5000);
+}
+
+void WaddleTests::failedReloadKeepsTheDocument()
+{
+    const QString path = makePdf(QStringLiteral("halfwritten.pdf"), 2);
+    const QByteArray good = readFile(path);
+    auto doc = openDoc(path);
+    const QImage page = RenderQueue::render(doc.get(), 1, doc->pageBounds(1), 1.0, 0, false, {});
+    const QByteArray noPages = readFile(writeRawPdf(QStringLiteral("nopages.pdf"), {
+        QStringLiteral("<< /Type /Catalog /Pages 2 0 R >>"), QStringLiteral("<< /Type /Pages /Kids [] /Count 0 >>")}));
+    for (const QByteArray& bad : {QByteArray(), good.left(300), noPages}) {
+        rewriteInPlace(path, bad);
+        QVERIFY_THROWS_EXCEPTION(std::exception, doc->reload());
+        QCOMPARE(doc->pageCount(), 2);
+        QCOMPARE(RenderQueue::render(doc.get(), 1, doc->pageBounds(1), 1.0, 0, false, {}), page);
+        QVERIFY(doc->changedOnDisk());   // saving still asks
+    }
+    QVERIFY(doc->addNote(0, QPointF(50, 50), QStringLiteral("note"), Qt::yellow));
+    doc->save();
+    QVERIFY(!isDamaged(path));
+    QCOMPARE(openDoc(path)->annotations(0).size(), 1);
 }
 
 void WaddleTests::saveCommitsOpenTextBox()

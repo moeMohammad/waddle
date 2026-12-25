@@ -264,39 +264,53 @@ std::shared_ptr<Document> Document::open(const QString& path)
     static std::atomic<quint64> nextUid{1};
     std::shared_ptr<Document> d(new Document, [](Document* p) { p->deleteLater(); });
     d->m_uid = nextUid++;
-    d->m_path = QFileInfo(path).absoluteFilePath();
     fz_context* ctx = MuContext::get();
     std::lock_guard lk(d->m_mutex);
-    d->openLocked(ctx);
+    d->openLocked(ctx, QFileInfo(path).absoluteFilePath());
     return d;
 }
 
-void Document::openLocked(fz_context* ctx)
+void Document::openLocked(fz_context* ctx, const QString& path)
 {
     // MuPDF reads pages when they're needed, so give it a copy that another
     // program can't change underneath it. The identity is taken before reading:
     // a file that changes meanwhile then counts as changed.
-    QFile f(m_path);
-    if (!f.open(QIODevice::ReadOnly) || fstat(f.handle(), &m_fileId) != 0)
+    QFile f(path);
+    struct stat id;
+    if (!f.open(QIODevice::ReadOnly) || fstat(f.handle(), &id) != 0)
         throw MuError(f.errorString().toStdString());
-    MU_TRY(ctx, m_file = fz_new_buffer(ctx, size_t(m_fileId.st_size)));
-    const qint64 n = f.read(reinterpret_cast<char*>(m_file->data), m_fileId.st_size);
-    if (n < 0) throw MuError(f.errorString().toStdString());
-    m_file->len = size_t(n);
-    m_doc = openFromMemory(ctx, QFile::encodeName(m_path).constData(), m_file);
-    if (m_ready) {
-        // Reopening (after a full save or a reload): unlock again with the
-        // password the user gave the first time.
-        volatile int ok = 1;
-        MU_TRY(ctx, if (fz_needs_password(ctx, m_doc)) ok = fz_authenticate_password(ctx, m_doc, m_password.constData()));
-        if (!ok) {
-            closeLocked(ctx);
-            throw MuError("The password for this document is no longer valid");
+    fz_buffer* volatile file = nullptr;
+    fz_document* volatile doc = nullptr;
+    pdf_document* volatile pdf = nullptr;   // stays null for EPUB, XPS, CBZ, images…
+    try {
+        MU_TRY(ctx, file = fz_new_buffer(ctx, size_t(id.st_size)));
+        const qint64 n = f.read(reinterpret_cast<char*>(file->data), id.st_size);
+        if (n < 0) throw MuError(f.errorString().toStdString());
+        file->len = size_t(n);
+        doc = openFromMemory(ctx, QFile::encodeName(path).constData(), file);
+        pdf = pdf_specifics(ctx, doc);
+        if (m_ready) {
+            // Reopening (after a save or a reload): unlock again with the
+            // password the user gave the first time.
+            volatile int ok = 1, pages = 0;
+            MU_TRY(ctx, if (fz_needs_password(ctx, doc)) ok = fz_authenticate_password(ctx, doc, m_password.constData()));
+            if (!ok) throw MuError("The password for this document is no longer valid");
+            MU_TRY(ctx, pages = fz_count_pages(ctx, doc));
+            if (pages <= 0) throw MuError("The document has no pages");
+            if (pdf) MU_TRY(ctx, pdf_enable_journal(ctx, pdf));
         }
+    } catch (...) {
+        fz_drop_document(ctx, doc);
+        fz_drop_buffer(ctx, file);
+        throw;
     }
-    m_pdf = pdf_specifics(ctx, m_doc);   // nullptr for EPUB, XPS, CBZ, images…
+    closeLocked(ctx);
+    m_path = path;
+    m_fileId = id;
+    m_file = file;
+    m_doc = doc;
+    m_pdf = pdf;
     m_needsFullSave = false;
-    if (m_pdf && m_ready) MU_TRY(ctx, pdf_enable_journal(ctx, m_pdf));
 }
 
 void Document::closeLocked(fz_context* ctx)
@@ -395,7 +409,6 @@ void Document::measurePages()
             if (!d) return;
             fz_context* c = MuContext::get();
             std::lock_guard lk(d->m_mutex);
-            if (!d->m_doc) return;
             b[i] = boundPage(c, d->m_doc, i, readLabels, &labels[i]);
         }
         QMetaObject::invokeMethod(
@@ -454,7 +467,6 @@ fz_display_list* Document::displayList(int page)
 {
     fz_context* ctx = MuContext::get();
     std::lock_guard lk(m_mutex);
-    if (!m_doc) return nullptr;
     if (const CachedList* cached = m_lists.object(page)) return fz_keep_display_list(ctx, cached->list);
     fz_page* volatile p = nullptr;
     fz_display_list* volatile list = nullptr;
@@ -472,7 +484,6 @@ fz_display_list* Document::displayList(int page)
 
 fz_stext_page* Document::textPageLocked(fz_context* ctx, int page)
 {
-    if (!m_doc) return nullptr;
     if (const CachedText* cached = m_texts.object(page)) return cached->text;
     fz_page* volatile p = nullptr;
     fz_stext_page* volatile st = nullptr;
@@ -660,7 +671,6 @@ bool Document::tryLinks(int page, QVector<LinkInfo>* out)
 
 QVector<LinkInfo> Document::linksLocked(fz_context* ctx, int page)
 {
-    if (!m_doc) return {};
     if (auto it = m_links.constFind(page); it != m_links.constEnd()) return it.value();
     fz_page* volatile p = nullptr;
     fz_link* volatile links = nullptr;
@@ -683,7 +693,6 @@ bool Document::resolveLink(const QString& uri, int* page, QPointF* pos)
 {
     fz_context* ctx = MuContext::get();
     std::lock_guard lk(m_mutex);
-    if (!m_doc) return false;
     const QByteArray u = uri.toUtf8();
     float x = NAN, y = NAN;
     volatile int pg = -1;
@@ -725,7 +734,6 @@ QVector<OutlineItem> Document::outline()
 {
     fz_context* ctx = MuContext::get();
     std::lock_guard lk(m_mutex);
-    if (!m_doc) return {};
     fz_outline* volatile o = nullptr;
     fz_try(ctx) { o = fz_load_outline(ctx, m_doc); }
     fz_catch(ctx) { o = nullptr; }
@@ -893,7 +901,7 @@ QVector<AnnotInfo> Document::annotations(int page, bool withText)
     QVector<AnnotInfo> out;
     fz_context* ctx = MuContext::get();
     std::lock_guard lk(m_mutex);
-    if (!m_pdf) return out;   // a reload failed while we waited
+    if (!m_pdf) return out;   // the file was replaced by another format while we waited
     fz_page* volatile fp = nullptr;
     fz_stext_page* volatile st = nullptr;
     fz_try(ctx)
@@ -1105,11 +1113,9 @@ void Document::writeLocked(fz_context* ctx, const QString& path, bool incrementa
     // a full rewrite next time if this save fails.
     m_needsFullSave = true;
     MU_TRY(ctx, pdf_save_document(ctx, m_pdf, temp.constData(), &o));
-    // Before closing: if this fails, the open document still holds the edits.
+    // Before reopening: if this fails, the open document still holds the edits.
     out.commit();
-    closeLocked(ctx);
-    m_path = path;
-    openLocked(ctx);
+    openLocked(ctx, path);
 }
 
 void Document::save()
@@ -1154,8 +1160,7 @@ void Document::reload()
     fz_context* ctx = MuContext::get();
     {
         std::lock_guard lk(m_mutex);
-        closeLocked(ctx);
-        openLocked(ctx);
+        openLocked(ctx, m_path);   // if this throws, nothing has changed
     }
     measurePages();
     setModified(false);
