@@ -167,7 +167,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
         let page = pdfView.currentPage
         waddleDocument.setViewRotation(waddleDocument.viewRotation + degrees)
         pdfView.layoutDocumentView()
-        pdfView.refreshZoom()
+        pdfView.applyZoom()
         if let page { pdfView.go(to: page) }
         split.sidebar.reloadThumbnails()
         reader.saveState()

@@ -133,7 +133,8 @@ final class WaddlePDFView: PDFView {
         didSet { applyZoom() }
     }
 
-    private func applyZoom() {
+    /// Also re-applies a fit mode after the page size changed.
+    func applyZoom() {
         applyingZoom = true
         defer { applyingZoom = false }
         switch zoomMode {
@@ -151,7 +152,7 @@ final class WaddlePDFView: PDFView {
             let s = bounds.size
             guard r.width > 0, r.height > 0 else { break }
             scaleFactor = min(s.width / r.width, s.height / r.height) * 0.97
-            if let page = currentPage { go(to: page) }
+            go(to: page)
         case .custom:
             break
         }
@@ -196,7 +197,6 @@ final class WaddlePDFView: PDFView {
     }
 
     /// Handles ⌘+scroll to zoom around the cursor. Returns true when the event was consumed.
-    @discardableResult
     func handleScrollWheel(_ event: NSEvent) -> Bool {
         guard document != nil else { return false }
         if event.phase == .began { zoomingScrollGesture = false }
@@ -228,12 +228,8 @@ final class WaddlePDFView: PDFView {
         let anchorPage = page(for: point, nearest: true)
         let anchorInPage = anchorPage.map { convert(point, to: $0) }
 
-        applyingZoom = true
         autoScales = false
         scaleFactor = target
-        applyingZoom = false
-        zoomMode = .custom
-        textBoxEditor?.commit()
         layoutSubtreeIfNeeded()
 
         if let anchorPage, let anchorInPage, let scrollView = documentView?.enclosingScrollView {
@@ -295,9 +291,6 @@ final class WaddlePDFView: PDFView {
             if let page { go(to: page) }
         }
     }
-
-    /// Re-applies a fit mode after the page size changed.
-    func refreshZoom() { applyZoom() }
 
     // MARK: Keys
 
