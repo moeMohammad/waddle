@@ -22,7 +22,8 @@ public partial class App : Application
         try {
             Settings.Save(AppSettings.DefaultPath);
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
-            // Losing a remembered page isn't worth interrupting the user for.
+            // Not a dialog, because this also runs while tabs and windows close.
+            Current?.NewestWindow?.ShowMessage($"Could not save the settings: {e.Message}");
         }
     }
 
