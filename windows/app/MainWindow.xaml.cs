@@ -472,6 +472,12 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private async Task OpenLinkedFileAsync(string path, string place)
+    {
+        await OpenFilesAsync(new[] { path });
+        if (place.Length > 0 && string.Equals(CurrentTab?.FilePath, path, StringComparison.OrdinalIgnoreCase)) CurrentView?.JumpToLink(place);
+    }
+
     private async Task OpenFileAsync(string path)
     {
         var fullPath = Path.GetFullPath(path);
@@ -534,6 +540,13 @@ public sealed partial class MainWindow : Window
         return pages;
     }
 
+    public static string[]? ReadLabels(PdfDocument document, int count)
+    {
+        var labels = new string[count];
+        for (var i = 0; i < count; ++i) labels[i] = document.GetPageLabel(i);
+        return PageLabels.Useful(labels);
+    }
+
     private static async Task MeasureInBackgroundAsync(DocumentTab tab, bool sizes)
     {
         var document = tab.View.Document;
@@ -541,9 +554,7 @@ public sealed partial class MainWindow : Window
         try {
             var (pages, labels) = await Task.Run(() => {
                 var bounds = sizes ? Measure(document, count) : null;
-                var names = new string[count];
-                for (var i = 0; i < count; ++i) names[i] = document.GetPageLabel(i);
-                return (bounds, PageLabels.Useful(names));
+                return (bounds, ReadLabels(document, count));
             });
             if (pages != null) tab.View.UpdatePageSizes(pages);
             tab.SetLabels(labels);
@@ -574,7 +585,9 @@ public sealed partial class MainWindow : Window
             if (content == CurrentTab) UpdateState();
         };
         content.StatusMessage += ShowMessage;
+        content.RecentFilesChanged += UpdateRecentMenu;
         content.View.ToolRequested += SetTool;
+        content.View.FileRequested += (path, place) => _ = OpenLinkedFileAsync(path, place);
         content.View.Tool = _tool;
         content.View.SetDarkPages(App.Settings.DarkPages);
         if (App.Settings.GetFileState(document.Path) is { } state) content.RestoreState(state);

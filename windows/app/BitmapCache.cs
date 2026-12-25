@@ -10,7 +10,7 @@ internal sealed class SharedBitmap(CanvasBitmap bitmap)
     private int _references = 1;
 
     public CanvasBitmap Bitmap { get; } = bitmap;
-    public long Bytes { get; } = (long)bitmap.SizeInPixels.Width * bitmap.SizeInPixels.Height * 4;
+    public long Bytes { get; } = PdfDocument.ImageBytes((int)bitmap.SizeInPixels.Width, (int)bitmap.SizeInPixels.Height);
 
     public SharedBitmap Retain()
     {
@@ -32,7 +32,7 @@ internal sealed class SharedBitmap(CanvasBitmap bitmap)
 /// </summary>
 internal static class BitmapCache
 {
-    private const long SharpBytes = 300L << 20;
+    public const long SharpBytes = 300L << 20;
     private const long FallbackBytes = 128L << 20;
 
     private static readonly LruCache<RenderRequest, SharedBitmap> s_sharp = new(SharpBytes, bitmap => bitmap.Release());

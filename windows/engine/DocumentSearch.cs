@@ -21,6 +21,8 @@ public sealed class DocumentSearch(PdfDocument document, Func<int> pageCount, Ac
     /// <summary>A different match became current, so the view should show it.</summary>
     public event Action? CurrentChanged;
 
+    /// <summary>What the matches are for. Empty when there has been no search since <see cref="Clear"/>.</summary>
+    public string Needle { get; private set; } = "";
     public IReadOnlyList<SearchMatch> Matches => _matches;
     public bool Running { get; private set; }
     public int CurrentIndex { get; private set; } = -1;
@@ -34,6 +36,7 @@ public sealed class DocumentSearch(PdfDocument document, Func<int> pageCount, Ac
         Clear();
         if (string.IsNullOrWhiteSpace(needle)) return;
 
+        Needle = needle;
         _fromPage = fromPage;
         _showFirst = showFirst;
         Running = true;
@@ -101,7 +104,7 @@ public sealed class DocumentSearch(PdfDocument document, Func<int> pageCount, Ac
 
     public void Previous()
     {
-        if (_matches.Count > 0) SetCurrent((CurrentIndex - 1 + _matches.Count) % _matches.Count);
+        if (_matches.Count > 0) SetCurrent(CurrentIndex > 0 ? CurrentIndex - 1 : _matches.Count - 1);
     }
 
     public void Clear()
@@ -109,6 +112,7 @@ public sealed class DocumentSearch(PdfDocument document, Func<int> pageCount, Ac
         _cancel?.Cancel();
         _cancel = null;
         Running = false;
+        Needle = "";
         _matches.Clear();
         _byPage.Clear();
         CurrentIndex = -1;

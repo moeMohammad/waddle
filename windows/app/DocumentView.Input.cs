@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -44,6 +45,9 @@ public sealed partial class DocumentView
 
     public bool HasTextSelection => _selectionQuads.Length > 0;
 
+    /// <summary>A drag or a text box is unfinished, so the pages can't be replaced now.</summary>
+    public bool IsBusy => _pressed || _editor != null;
+
     public ToolMode Tool
     {
         get => _tool;
@@ -58,6 +62,9 @@ public sealed partial class DocumentView
     /// <summary>Asks the window to change the tool, so the toolbar stays in step.</summary>
     public event Action<ToolMode>? ToolRequested;
 
+    /// <summary>A link to another file was followed: its path, and the place in it such as "#page=3", or "".</summary>
+    public event Action<string, string>? FileRequested;
+
     public void CopySelection()
     {
         if (!HasTextSelection) return;
@@ -66,6 +73,11 @@ public sealed partial class DocumentView
         var package = new DataPackage();
         package.SetText(text.Replace("\n", "\r\n"));
         Clipboard.SetContent(package);
+        try {
+            Clipboard.Flush();   // or the text goes when Waddle quits
+        } catch (COMException) {
+            // Another program has the clipboard open. The text stays while Waddle runs.
+        }
     }
 
     public void SelectAllOnPage()
@@ -142,6 +154,7 @@ public sealed partial class DocumentView
     private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
     {
         Focus(FocusState.Pointer);
+        e.Handled = true;   // or a ScrollViewer around the view takes the focus when the button is released
         var point = e.GetCurrentPoint(PageCanvas);
         var properties = point.Properties;
         if (properties.IsXButton1Pressed) {
@@ -166,7 +179,6 @@ public sealed partial class DocumentView
         _pressed = true;
         _dragged = false;
         _pressPosition = position;
-        CountClick(position);
 
         if (_tool == ToolMode.Hand || pan) {
             _panStart = position;
@@ -174,6 +186,7 @@ public sealed partial class DocumentView
             return;
         }
 
+        CountClick(position);
         CommitTextBox();
         var hit = PageAt(position);
         if (_tool == ToolMode.Pen) {
@@ -262,6 +275,7 @@ public sealed partial class DocumentView
             _boxEnd = PointOnPage(_boxPage, position);
             PageCanvas.Invalidate();
         } else if (_moving) {
+            if (!_dragged) return;   // a click can wobble
             var at = PointOnPage(_selectedPage, position);
             _moveDelta = new PagePoint(at.X - _moveStart.X, at.Y - _moveStart.Y);
             PageCanvas.Invalidate();
@@ -276,6 +290,15 @@ public sealed partial class DocumentView
     {
         PageCanvas.ReleasePointerCapture(e.Pointer);
         Release(e.GetCurrentPoint(PageCanvas).Position);
+    }
+
+    // A finger's press only starts panning, so the tool acts once it turns out to be a tap.
+    private void OnTapped(object sender, TappedRoutedEventArgs e)
+    {
+        if (e.PointerDeviceType != PointerDeviceType.Touch || _tool == ToolMode.Pen) return;
+        var position = e.GetPosition(PageCanvas);
+        Press(position, pan: false, pressure: 0);
+        Release(position);
     }
 
     internal void Release(Point position)
@@ -358,17 +381,26 @@ public sealed partial class DocumentView
         }
     }
 
+    /// <summary>Follows a link inside this document, such as "#page=3". False if it isn't one.</summary>
+    public bool JumpToLink(string uri)
+    {
+        if (_document.ResolveLink(uri) is not { } target) return false;
+        JumpToLocation(target.Page, target.X, target.Y);
+        return true;
+    }
+
     private async Task FollowLinkAsync(string uri)
     {
-        var target = _document.ResolveLink(uri);
-        if (target is { } inside) {
-            JumpToLocation(inside.Page, inside.X, inside.Y);
-            return;
-        }
+        if (JumpToLink(uri)) return;
         if (!PdfDocument.IsSafeExternalLink(uri)) {
             var open = await Dialogs.Confirm(XamlRoot, "Open link?",
                 $"This document wants to open:\n\n{uri}\n\nOnly open it if you trust this document.", "Open");
             if (!open) return;
+        }
+        if (_document.LinkedFile(uri) is { } file) {
+            var place = uri.IndexOf('#');
+            FileRequested?.Invoke(file, place >= 0 ? uri[place..] : "");
+            return;
         }
         if (!Uri.TryCreate(uri, UriKind.Absolute, out var parsed) || !await Launcher.LaunchUriAsync(parsed))
             await Dialogs.Message(XamlRoot, "Open link", $"This link could not be opened:\n\n{uri}");
@@ -408,10 +440,11 @@ public sealed partial class DocumentView
     {
         // Keys typed into a text box bubble up to here. Tool letters would close it mid-word.
         if (_editor != null) return;
+        // Menu shortcuts such as Alt+Left only run if nothing handled the key first.
+        if (e.KeyStatus.IsMenuKeyDown || IsDown(VirtualKey.Control)
+            || IsDown(VirtualKey.LeftWindows) || IsDown(VirtualKey.RightWindows)) return;
 
-        var modifiers = e.KeyStatus.IsMenuKeyDown || IsDown(VirtualKey.Control)
-            || IsDown(VirtualKey.LeftWindows) || IsDown(VirtualKey.RightWindows);
-        if (!modifiers && KeyTool(e.Key) is { } tool) {
+        if (KeyTool(e.Key) is { } tool) {
             ToolRequested?.Invoke(tool);
             e.Handled = true;
             return;

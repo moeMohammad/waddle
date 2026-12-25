@@ -48,19 +48,21 @@ public sealed partial class DocumentView
         _lastRequested = last;
 
         var ready = true;
+        var room = BitmapCache.SharpBytes;
         for (var page = first; page <= last; ++page) {
-            ready &= DrawPage(session, page, dpiScale);
+            ready &= DrawPage(session, page, dpiScale, ref room);
             DrawPageOverlays(session, page);
         }
         DrawLiveStroke(session);
 
         // Render ahead too, so scrolling reaches pages that are already sharp. Not before the visible
         // pages are done: while the zoom changes, that work would be for sizes that are never shown.
-        // OnRendered draws again, so this runs as soon as they are.
+        // OnRendered draws again, so this runs as soon as they are. And only what fits in the cache beside
+        // them: otherwise each image would push out one that is still needed, and rendering would never end.
         if (ready) {
             for (var i = 1; i <= PagesAhead; ++i) {
-                if (first - i >= 0) Prepare(first - i, dpiScale);
-                if (last + i < _pages.Length) Prepare(last + i, dpiScale);
+                if (first - i >= 0) Prepare(first - i, dpiScale, ref room);
+                if (last + i < _pages.Length) Prepare(last + i, dpiScale, ref room);
             }
         }
         LoadVisibleLinks(first, last);
@@ -70,8 +72,9 @@ public sealed partial class DocumentView
         new(_document.Uid, page, _pages[page], _zoom * PageLayout.DipsPerPoint * dpiScale, _rotation, _dark,
             Version: _versions[page]);
 
+    /// <param name="room">What the page's images take is subtracted from this.</param>
     /// <returns>False while the page still waits for its sharp image.</returns>
-    private bool DrawPage(CanvasDrawingSession session, int page, double dpiScale)
+    private bool DrawPage(CanvasDrawingSession session, int page, double dpiScale, ref long room)
     {
         var rect = _layout![page];
         // Snapped to physical pixels, so text stays sharp at 125% and 150%.
@@ -83,30 +86,40 @@ public sealed partial class DocumentView
         var request = PageRequest(page, dpiScale);
         var (width, height) = PdfDocument.PagePixelSize(request.Bounds, request.Scale, request.Rotation);
         if (Math.Max(width, height) > TileThreshold) {
-            DrawTiles(session, request, width, height, x, y, destination, dpiScale);
+            DrawTiles(session, request, width, height, x, y, destination, dpiScale, ref room);
             return true;   // neighbours this big aren't rendered ahead anyway
         }
 
+        room -= PdfDocument.ImageBytes(width, height);
         if (BitmapCache.Sharp(request) is { } sharp) {
             // Pixel for pixel, so nothing is resampled.
             var size = new Rect(x, y, sharp.SizeInPixels.Width / dpiScale, sharp.SizeInPixels.Height / dpiScale);
             session.DrawImage(sharp, size, sharp.Bounds, 1, CanvasImageInterpolation.NearestNeighbor);
             return true;
         }
-        if (BitmapCache.Fallback(request) is { } fallback)
-            session.DrawImage(fallback, destination, fallback.Bounds, 1, CanvasImageInterpolation.Linear);
+        DrawFallback(session, request, destination);
         Request(request, RenderPriority.Visible, dpiScale);
         return _failed.Contains(request);   // a page that can't render mustn't hold up the others
     }
 
-    private void DrawTiles(CanvasDrawingSession session, RenderRequest whole, int width, int height,
-                           double x, double y, Rect destination, double dpiScale)
+    /// <summary>The page's last image, scaled, so it doesn't flash white while the new one renders.</summary>
+    private static void DrawFallback(CanvasDrawingSession session, RenderRequest request, Rect destination)
     {
+        if (BitmapCache.Fallback(request) is { } fallback)
+            session.DrawImage(fallback, destination, fallback.Bounds, 1, CanvasImageInterpolation.Linear);
+    }
+
+    private void DrawTiles(CanvasDrawingSession session, RenderRequest whole, int width, int height,
+                           double x, double y, Rect destination, double dpiScale, ref long room)
+    {
+        room -= PdfDocument.ImageBytes(TileBaseSize, TileBaseSize);
         var baseRequest = whole with { Scale = whole.Scale * TileBaseSize / Math.Max(width, height) };
         if (BitmapCache.Sharp(baseRequest) is { } image)
             session.DrawImage(image, destination, image.Bounds, 1, CanvasImageInterpolation.Linear);
-        else
+        else {
+            DrawFallback(session, baseRequest, destination);
             Request(baseRequest, RenderPriority.Visible, dpiScale);
+        }
 
         var visibleLeft = Math.Max(0, -x * dpiScale);
         var visibleTop = Math.Max(0, -y * dpiScale);
@@ -117,6 +130,7 @@ public sealed partial class DocumentView
             for (var column = (int)(visibleLeft / TileSize); column * TileSize < visibleRight; ++column) {
                 var tile = new PixelRect(column * TileSize, row * TileSize, TileSize, TileSize);
                 var request = whole with { Tile = tile };
+                room -= PdfDocument.ImageBytes(TileSize, TileSize);
                 if (BitmapCache.Sharp(request) is { } bitmap) {
                     var size = new Rect(x + tile.X / dpiScale, y + tile.Y / dpiScale,
                                         bitmap.SizeInPixels.Width / dpiScale, bitmap.SizeInPixels.Height / dpiScale);
@@ -195,11 +209,13 @@ public sealed partial class DocumentView
         session.DrawGeometry(geometry, ToColor(ToolMode.Pen.Color()), (float)Math.Max(1, width), style);
     }
 
-    private void Prepare(int page, double dpiScale)
+    private void Prepare(int page, double dpiScale, ref long room)
     {
         var request = PageRequest(page, dpiScale);
         var (width, height) = PdfDocument.PagePixelSize(request.Bounds, request.Scale, request.Rotation);
-        if (Math.Max(width, height) > TileThreshold) return;
+        var bytes = PdfDocument.ImageBytes(width, height);
+        if (Math.Max(width, height) > TileThreshold || bytes > room) return;
+        room -= bytes;
         if (BitmapCache.Sharp(request) == null) Request(request, RenderPriority.Nearby, dpiScale);
     }
 
@@ -224,6 +240,7 @@ public sealed partial class DocumentView
         if (_disposed) return;
         if (image == null) {
             _failed.Add(request);   // don't ask again on every paint
+            PageCanvas.Invalidate();   // the pages ahead were waiting for this one
             return;
         }
         if (!PageCanvas.ReadyToDraw) return;
