@@ -1,3 +1,4 @@
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Waddle.Engine;
 
@@ -7,6 +8,7 @@ public partial class App : Application
 {
     private readonly string[] _files;
     private readonly List<MainWindow> _windows = [];
+    private readonly DispatcherQueue _dispatcher = DispatcherQueue.GetForCurrentThread();
 
     public App(string[] files)
     {
@@ -31,6 +33,8 @@ public partial class App : Application
     {
         Current = this;
         OpenWindow(_files);
+        // By then the window can show a dialog, and its own files are ahead in the queue.
+        ((FrameworkElement)_windows[0].Content).Loaded += (_, _) => Program.Ready.TrySetResult(this);
         // --new-window runs are for trying builds, so they only check when asked.
         if (!Program.Independent) _ = Updater.RunAutomaticChecksAsync();
     }
@@ -84,12 +88,10 @@ public partial class App : Application
     }
 
     /// <summary>Runs on a thread-pool thread, because the launch comes from another process.</summary>
-    public void OnFilesFromAnotherLaunch(string[] files)
-    {
-        var main = _windows.FirstOrDefault();
-        main?.DispatcherQueue.TryEnqueue(() => {
+    public void OnFilesFromAnotherLaunch(string[] files) =>
+        _dispatcher.TryEnqueue(() => {
+            if (NewestWindow is not { } window) return;   // the last one has just closed
             if (files.Length > 0 && Settings.OpenInNewWindow) OpenWindow(files);
-            else _windows[^1].ReceiveFiles(files);
+            else window.ReceiveFiles(files);
         });
-    }
 }
