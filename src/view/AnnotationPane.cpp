@@ -38,7 +38,6 @@ AnnotationPane::AnnotationPane(std::shared_ptr<Document> doc, QWidget* parent)
     m_timer->setInterval(300);
     connect(m_timer, &QTimer::timeout, this, &AnnotationPane::refresh);
     connect(m_doc.get(), &Document::pageChanged, this, &AnnotationPane::scheduleRefresh);
-    connect(m_doc.get(), &Document::reloaded, this, [this] { scheduleRefresh(-1); });
     connect(exportButton, &QPushButton::clicked, this, &AnnotationPane::exportRequested);
     connect(m_list, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
         const int page = item->data(PageRole).toInt();
@@ -55,14 +54,12 @@ AnnotationPane::~AnnotationPane()
 void AnnotationPane::cancel()
 {
     if (m_cancel) m_cancel->store(true);
-    m_cancel.reset();
-    m_scanning = false;
 }
 
 void AnnotationPane::showEvent(QShowEvent* e)
 {
     QWidget::showEvent(e);
-    if (m_allStale || !m_stalePages.isEmpty()) refresh();
+    refresh();
 }
 
 void AnnotationPane::scheduleRefresh(int page)
@@ -91,13 +88,12 @@ void AnnotationPane::refresh()
     cancel();
     if (all) m_list->clear();
     m_scanning = true;
-    const quint64 run = ++m_run;
     auto cancelFlag = std::make_shared<std::atomic<bool>>(false);
     m_cancel = cancelFlag;
     std::weak_ptr<Document> weak = m_doc;
     QPointer<AnnotationPane> self(this);
-    // Results hop to the UI thread via qApp (always alive); `self` is checked there.
-    QThreadPool::globalInstance()->start([weak, self, cancelFlag, scan, all, run] {
+    // Results hop to the UI thread via qApp (always alive); `self` and the flag are checked there.
+    QThreadPool::globalInstance()->start([weak, self, cancelFlag, scan, all] {
         for (int p : scan) {
             if (cancelFlag->load()) return;
             auto doc = weak.lock();
@@ -106,18 +102,17 @@ void AnnotationPane::refresh()
             auto annots = doc->annotations(p, true);
             if (all && annots.isEmpty()) continue;   // an edited page may have lost its last one
             QMetaObject::invokeMethod(
-                qApp, [self, run, p, annots] { if (self) self->setPage(run, p, annots); },
+                qApp, [self, cancelFlag, p, annots] { if (self && !cancelFlag->load()) self->setPage(p, annots); },
                 Qt::QueuedConnection);
         }
         QMetaObject::invokeMethod(
-            qApp, [self, run] { if (self) self->finished(run); }, Qt::QueuedConnection);
+            qApp, [self, cancelFlag] { if (self && !cancelFlag->load()) self->finished(); }, Qt::QueuedConnection);
     });
 }
 
 // Replaces the page's rows. The list is ordered by page.
-void AnnotationPane::setPage(quint64 run, int page, const QVector<AnnotInfo>& annots)
+void AnnotationPane::setPage(int page, const QVector<AnnotInfo>& annots)
 {
-    if (run != m_run) return;
     const auto pageAt = [this](int row) { return m_list->item(row)->data(PageRole).toInt(); };
     if (m_list->count() == 1 && pageAt(0) < 0) delete m_list->takeItem(0);   // "No annotations"
     int row = m_list->count();
@@ -135,9 +130,8 @@ void AnnotationPane::setPage(quint64 run, int page, const QVector<AnnotInfo>& an
     }
 }
 
-void AnnotationPane::finished(quint64 run)
+void AnnotationPane::finished()
 {
-    if (run != m_run) return;
     m_scanning = false;
     if (m_list->count() > 0) return;
     auto* item = new QListWidgetItem(tr("No annotations"), m_list);

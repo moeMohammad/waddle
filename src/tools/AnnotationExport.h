@@ -5,7 +5,7 @@
 #include <QString>
 #include <QVector>
 
-// One annotation with the page it is on, as listed in the sidebar and exported.
+// One annotation with the page it is on, as exported.
 struct ListedAnnot {
     int page = 0;
     QString pageName;   // printed label

@@ -951,7 +951,7 @@ void DocumentView::mousePressEvent(QMouseEvent* e)
         if (m_lastDoubleClick.isValid() && m_lastDoubleClick.elapsed() < QApplication::doubleClickInterval() &&
             QLineF(pos, m_lastDoubleClickPos).length() < 6) {
             m_lastDoubleClick.invalidate();
-            m_selection->selectLine(page, pt);
+            m_selection->selectAt(page, pt, FZ_SELECT_LINES);
             m_press = Press::WordSelected;
             return;
         }
@@ -1102,7 +1102,7 @@ void DocumentView::mouseDoubleClickEvent(QMouseEvent* e)
     int page = -1;
     const QPointF pt = viewToPage(e->position(), &page);
     if (page < 0 || pageAt(e->position()) < 0) return;
-    m_selection->selectWord(page, pt);
+    m_selection->selectAt(page, pt, FZ_SELECT_WORDS);
     m_lastDoubleClick.start();
     m_lastDoubleClickPos = e->position();
     m_press = Press::WordSelected;

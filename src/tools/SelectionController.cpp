@@ -22,19 +22,11 @@ void SelectionController::update(QPointF pt)
     recompute();
 }
 
-void SelectionController::selectWord(int page, QPointF pt)
+void SelectionController::selectAt(int page, QPointF pt, int mode)
 {
     m_page = page;
     m_a = m_b = pt;
-    m_doc->snapSelection(page, m_a, m_b, FZ_SELECT_WORDS);
-    recompute();
-}
-
-void SelectionController::selectLine(int page, QPointF pt)
-{
-    m_page = page;
-    m_a = m_b = pt;
-    m_doc->snapSelection(page, m_a, m_b, FZ_SELECT_LINES);
+    m_doc->snapSelection(page, m_a, m_b, mode);
     recompute();
 }
 
@@ -49,7 +41,7 @@ void SelectionController::clear()
 
 QString SelectionController::text() const
 {
-    if (m_page < 0 || m_quads.isEmpty()) return {};
+    if (m_quads.isEmpty()) return {};
     return m_doc->copySelection(m_page, m_a, m_b);
 }
 
