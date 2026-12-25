@@ -184,7 +184,7 @@ extension WaddlePDFView {
         guard let page = page(for: p, nearest: true) else { return }
         let a = AnnotationFactory.note(at: convert(p, to: page), color: Preferences.color(for: .note))
         // Added without undo: the undo step is registered when the note gets text (NoteEditor).
-        editor.withoutUndo { page.addAnnotation(a) }
+        page.addAnnotation(a)
         annotationsChanged(on: page)
         noteEditor.show(a, on: page, isNew: true)
     }
