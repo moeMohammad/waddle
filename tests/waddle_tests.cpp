@@ -91,6 +91,12 @@ void sendWheel(DocumentView& view, QPoint pixels, QPoint angle, Qt::KeyboardModi
     QApplication::sendEvent(view.viewport(), &ev);
 }
 
+void sendMouse(DocumentView& view, QEvent::Type type, QPointF pos, Qt::MouseButton button, Qt::MouseButtons buttons)
+{
+    QMouseEvent e(type, pos, view.viewport()->mapToGlobal(pos), button, buttons, Qt::NoModifier);
+    QApplication::sendEvent(view.viewport(), &e);
+}
+
 // MuPDF repairs a broken cross-reference table when it opens a file, so a
 // damaged save can still show every page and annotation.
 bool isDamaged(const QString& path)
@@ -186,6 +192,7 @@ private slots:
     void changeRightAfterSaveIsReloaded();
     void bookmarksFollowLateLabels();
     void saveCommitsOpenTextBox();
+    void tripleClickMarksTheLineOnce();
     void externalLinkSchemes();
     void mouseMoveKeepsStatusMessages();
     void sessionCoversEveryWindow();
@@ -1423,6 +1430,39 @@ void WaddleTests::saveCommitsOpenTextBox()
     QVERIFY(tab->document()->addNote(0, QPointF(50, 50), QStringLiteral("note"), Qt::yellow));
     QVERIFY(tab->save());
     QCOMPARE(tab->view()->verticalScrollBar()->value(), 100);
+}
+
+void WaddleTests::tripleClickMarksTheLineOnce()
+{
+    auto doc = openDoc(makePdf(QStringLiteral("triple.pdf"), 1));
+    DocumentView view(doc);
+    view.resize(900, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    view.setTool(ToolMode::Highlight);
+    const QPointF word = view.pageToView(0, QPointF(100, 95));
+    const auto clicks = [&](int count) {
+        for (int i = 1; i <= count; ++i) {
+            sendMouse(view, i == 2 ? QEvent::MouseButtonDblClick : QEvent::MouseButtonPress, word, Qt::LeftButton, Qt::LeftButton);
+            sendMouse(view, QEvent::MouseButtonRelease, word, Qt::LeftButton, Qt::NoButton);
+        }
+    };
+    clicks(2);
+    QCOMPARE(doc->annotations(0, true).size(), 1);
+    QCOMPARE(doc->annotations(0, true)[0].quoted.trimmed(), QStringLiteral("Hello"));
+    doc->undo();
+    QTest::qWait(QApplication::doubleClickInterval() + 50);
+
+    QVERIFY(doc->addNote(0, QPointF(300, 300), QStringLiteral("other"), Qt::yellow));
+    clicks(3);
+    const auto annots = doc->annotations(0, true);
+    QCOMPARE(annots.size(), 2);
+    QCOMPARE(annots[0].type, int(PDF_ANNOT_TEXT));
+    QCOMPARE(annots[1].quoted.trimmed(), QStringLiteral("Hello Waddle page 1"));
+    doc->undo();   // back to the word
+    QCOMPARE(doc->annotations(0, true)[1].quoted.trimmed(), QStringLiteral("Hello"));
+    doc->undo();
+    QCOMPARE(doc->annotations(0).size(), 1);
 }
 
 void WaddleTests::externalLinkSchemes()

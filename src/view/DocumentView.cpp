@@ -910,6 +910,8 @@ void DocumentView::mousePressEvent(QMouseEvent* e)
             QLineF(pos, m_lastDoubleClickPos).length() < 6) {
             m_lastDoubleClick.invalidate();
             m_selection->selectAt(page, pt, FZ_SELECT_LINES);
+            // The double click has marked the word: the line takes its place.
+            m_replaceMarkedWord = page == m_markedPage && m_doc->pageVersion(page) == m_markedVersion;
             m_press = Press::WordSelected;
             return;
         }
@@ -1019,7 +1021,10 @@ void DocumentView::mouseReleaseEvent(QMouseEvent* e)
         break;
     case Press::WordSelected:
         if (toolMarksText(m_tool)) {
-            m_annots->addMarkup(m_tool, m_selection->page(), m_selection->quads());
+            const int page = m_selection->page();
+            const bool marked = m_annots->addMarkup(m_tool, page, m_selection->quads(), m_replaceMarkedWord);
+            m_markedPage = marked ? page : -1;
+            m_markedVersion = m_doc->pageVersion(page);
             m_selection->clear();
         }
         break;
@@ -1061,6 +1066,8 @@ void DocumentView::mouseDoubleClickEvent(QMouseEvent* e)
     m_lastDoubleClick.start();
     m_lastDoubleClickPos = e->position();
     m_press = Press::WordSelected;
+    m_pressButton = Qt::LeftButton;
+    m_replaceMarkedWord = false;
 }
 
 void DocumentView::keyPressEvent(QKeyEvent* e)

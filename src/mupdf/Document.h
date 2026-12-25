@@ -109,7 +109,8 @@ public:
     void undo();
     void redo();
 
-    bool addMarkup(int page, MarkupKind kind, const QVector<QuadF>& quads, const QColor& color);
+    // replaceLast: instead of the annotation that was added to the page last
+    bool addMarkup(int page, MarkupKind kind, const QVector<QuadF>& quads, const QColor& color, bool replaceLast = false);
     bool addNote(int page, QPointF pos, const QString& text, const QColor& color);
     bool addFreeText(int page, const QRectF& rect, const QString& text, float fontSize, const QColor& color);
     bool addInk(int page, const QVector<QVector<QPointF>>& strokes, float width, const QColor& color);

@@ -20,7 +20,7 @@ public:
     AnnotationController(std::shared_ptr<Document> doc, DocumentView* view);
 
     // Text markup
-    void addMarkup(ToolMode tool, int page, const QVector<QuadF>& quads);
+    bool addMarkup(ToolMode tool, int page, const QVector<QuadF>& quads, bool replaceLast = false);   // true if added
 
     // Sticky notes
     void createNote(int page, QPointF pt);

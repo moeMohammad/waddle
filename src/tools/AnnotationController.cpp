@@ -36,13 +36,15 @@ void reportFailure(QWidget* parent, Document* doc)
 
 // ---------------------------------------------------------------- markup & notes
 
-void AnnotationController::addMarkup(ToolMode tool, int page, const QVector<QuadF>& quads)
+bool AnnotationController::addMarkup(ToolMode tool, int page, const QVector<QuadF>& quads, bool replaceLast)
 {
-    if (quads.isEmpty() || !m_doc->isPdf()) return;
+    if (quads.isEmpty() || !m_doc->isPdf()) return false;
     const MarkupKind kind = tool == ToolMode::Highlight ? MarkupKind::Highlight
                           : tool == ToolMode::Underline ? MarkupKind::Underline
                                                         : MarkupKind::StrikeOut;
-    if (!m_doc->addMarkup(page, kind, quads, ToolOptions::instance().color(tool))) reportFailure(m_view, m_doc.get());
+    if (m_doc->addMarkup(page, kind, quads, ToolOptions::instance().color(tool), replaceLast)) return true;
+    reportFailure(m_view, m_doc.get());
+    return false;
 }
 
 void AnnotationController::createNote(int page, QPointF pt)

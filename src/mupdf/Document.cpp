@@ -824,7 +824,7 @@ void Document::setModified(bool m)
     emit modifiedChanged(m);
 }
 
-bool Document::addMarkup(int page, MarkupKind kind, const QVector<QuadF>& quads, const QColor& color)
+bool Document::addMarkup(int page, MarkupKind kind, const QVector<QuadF>& quads, const QColor& color, bool replaceLast)
 {
     std::vector<fz_quad> q;
     for (const QuadF& x : quads) q.push_back(toFz(x));
@@ -836,6 +836,11 @@ bool Document::addMarkup(int page, MarkupKind kind, const QVector<QuadF>& quads,
     const char* name = kind == MarkupKind::Highlight ? "Highlight"
                      : kind == MarkupKind::Underline ? "Underline" : "Strike-out";
     return edit(page, name, [&](fz_context* ctx, pdf_page* pp) {
+        if (replaceLast) {
+            pdf_annot* last = pdf_first_annot(ctx, pp);
+            while (last && pdf_next_annot(ctx, last)) last = pdf_next_annot(ctx, last);
+            if (last) pdf_delete_annot(ctx, pp, last);
+        }
         pdf_annot* an = pdf_create_annot(ctx, pp, type);
         pdf_set_annot_quad_points(ctx, an, int(q.size()), q.data());
         pdf_set_annot_color(ctx, an, 3, rgb);

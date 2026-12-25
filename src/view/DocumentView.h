@@ -179,6 +179,9 @@ private:
     bool m_dragging = false;
     QElapsedTimer m_lastDoubleClick;
     QPointF m_lastDoubleClickPos;
+    int m_markedPage = -1;           // where a double click last marked a word,
+    quint64 m_markedVersion = 0;     // and the page's version after that
+    bool m_replaceMarkedWord = false;
     bool m_tabletDown = false;
     bool m_linkHintShown = false;   // the status bar shows the link under the cursor
 };
