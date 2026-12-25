@@ -60,6 +60,17 @@ enum TestPDF {
         ])
     }
 
+    /// One blank page with an ink annotation holding these strokes, as another PDF tool could write it.
+    static func withInk(strokes: [[NSPoint]]) -> PDFDocument {
+        let list = strokes.map { "[" + $0.map { "\($0.x) \($0.y)" }.joined(separator: " ") + "]" }.joined(separator: " ")
+        return fromObjects([
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>",
+            "<< /Type /Annot /Subtype /Ink /Rect [50 50 450 450] /InkList [\(list)] /C [1 0 0] /P 3 0 R >>",
+        ])
+    }
+
     private static func fromObjects(_ objects: [String]) -> PDFDocument {
         var out = "%PDF-1.7\n"
         var offsets: [Int] = []

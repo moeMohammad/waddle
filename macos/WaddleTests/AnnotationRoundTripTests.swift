@@ -47,6 +47,39 @@ final class AnnotationRoundTripTests: XCTestCase {
         XCTAssertFalse(AnnotationFactory.inkHit(a, at: NSPoint(x: 100, y: 170), tolerance: 1.5))
     }
 
+    /// What the eraser and Select hit: every stroke, rounded at its ends and corners, and single dots.
+    @MainActor func testInkHit() throws {
+        let doc = TestPDF.withInk(strokes: [
+            [NSPoint(x: 100, y: 100), NSPoint(x: 200, y: 100), NSPoint(x: 200, y: 200)],
+            [NSPoint(x: 300, y: 300)],
+            [NSPoint(x: 100, y: 400), NSPoint(x: 160, y: 400), NSPoint(x: 100, y: 400)],
+            [NSPoint(x: 400, y: 100), NSPoint(x: 400, y: 100)],
+        ])
+        let ink = try XCTUnwrap(annotations(doc).first)
+        XCTAssertEqual(ink.paths?.count, 4)
+        func assertHit(_ x: CGFloat, _ y: CGFloat, _ expected: Bool, _ what: String, line: UInt = #line) {
+            XCTAssertEqual(AnnotationFactory.inkHit(ink, at: NSPoint(x: x, y: y), tolerance: 5), expected, what, line: line)
+        }
+        assertHit(150, 104.8, true, "beside a segment")
+        assertHit(150, 105.2, false, "too far beside a segment")
+        assertHit(200, 150, true, "the second segment")
+        assertHit(150, 150, false, "inside the angle, not on the stroke")
+        assertHit(95.2, 100, true, "before the start")
+        assertHit(94.8, 100, false, "too far before the start")
+        assertHit(96, 96, false, "the ends are round")
+        assertHit(200, 204.8, true, "past the end")
+        assertHit(200, 205.2, false, "too far past the end")
+        assertHit(203.3, 96.7, true, "outside the corner")
+        assertHit(204, 96, false, "the corner is round")
+        assertHit(303.3, 303.3, true, "a dot")
+        assertHit(304, 304, false, "too far from a dot")
+        assertHit(130, 400, true, "a stroke that goes back over itself")
+        assertHit(164.8, 400, true, "where it turns back")
+        assertHit(165.2, 400, false, "too far from where it turns back")
+        assertHit(403.3, 103.3, true, "a dot written as two equal points")
+        assertHit(250, 250, false, "between the strokes")
+    }
+
     @MainActor func testHighlightKeepsQuadPoints() throws {
         let doc = TestPDF.blank()
         let rect = NSRect(x: 72, y: 600, width: 200, height: 18)

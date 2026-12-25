@@ -165,35 +165,13 @@ enum AnnotationFactory {
     static func inkHit(_ a: PDFAnnotation, at p: NSPoint, tolerance: CGFloat) -> Bool {
         let origin = a.bounds.origin
         let local = NSPoint(x: p.x - origin.x, y: p.y - origin.y)
-        for path in a.paths ?? [] {
-            let pts = polyline(path)
-            if pts.count == 1, hypot(pts[0].x - local.x, pts[0].y - local.y) <= tolerance { return true }
-            for (s, e) in zip(pts, pts.dropFirst())
-            where distance(local, segmentFrom: s, to: e) <= tolerance {
-                return true
+        return (a.paths ?? []).contains { path in
+            // Stroking a path of one point gives nothing, but other PDF tools write dots that way.
+            if path.elementCount == 1 {
+                return hypot(path.currentPoint.x - local.x, path.currentPoint.y - local.y) <= tolerance
             }
+            return path.cgPath.copy(strokingWithWidth: tolerance * 2, lineCap: .round, lineJoin: .round, miterLimit: 0)
+                .contains(local)
         }
-        return false
-    }
-
-    static func polyline(_ path: NSBezierPath) -> [NSPoint] {
-        let flat = path.flattened
-        var pts: [NSPoint] = []
-        var buf = [NSPoint](repeating: .zero, count: 3)
-        for i in 0..<flat.elementCount {
-            switch flat.element(at: i, associatedPoints: &buf) {
-            case .moveTo, .lineTo: pts.append(buf[0])
-            default: break
-            }
-        }
-        return pts
-    }
-
-    static func distance(_ p: NSPoint, segmentFrom a: NSPoint, to b: NSPoint) -> CGFloat {
-        let dx = b.x - a.x, dy = b.y - a.y
-        let len2 = dx * dx + dy * dy
-        guard len2 > 0 else { return hypot(p.x - a.x, p.y - a.y) }
-        let t = max(0, min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2))
-        return hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
     }
 }
