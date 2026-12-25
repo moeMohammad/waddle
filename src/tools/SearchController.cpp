@@ -107,5 +107,5 @@ void SearchController::next()
 void SearchController::previous()
 {
     if (m_matches.isEmpty()) return;
-    setCurrent((m_current - 1 + m_matches.size()) % m_matches.size());
+    setCurrent(m_current > 0 ? m_current - 1 : m_matches.size() - 1);   // -1: the search hasn't got to a first match
 }

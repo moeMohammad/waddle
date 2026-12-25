@@ -219,6 +219,8 @@ private slots:
     void navigationHistory();
     void jumpWithinCurrentPage();
     void destinationsOnRotatedPages();
+    void closingSearchBarStopsSearch();
+    void previousMatchBeforeTheFirst();
     void twoPageLayout();
     void tryLinksDoesNotBlock();
     void wheelZoomWithCtrlAndSuper();
@@ -2064,6 +2066,47 @@ void WaddleTests::destinationsOnRotatedPages()
         view.revealAnnotation(1, 0);
         QVERIFY(window.contains(view.pageRectToView(1, doc->annotations(1)[0].rect)));
     }
+}
+
+void WaddleTests::closingSearchBarStopsSearch()
+{
+    std::unique_ptr<DocumentTab> tab(DocumentTab::open(makePdf(QStringLiteral("closebar.pdf"), 1), nullptr));
+    tab->show();
+    QVERIFY(QTest::qWaitForWindowActive(tab.get()));
+    tab->showSearch();
+    QWidget* field = QApplication::focusWidget();
+    QTest::keyClicks(field, QStringLiteral("hello"));
+    QTest::keyClick(field, Qt::Key_Escape);
+    QTest::qWait(400);
+    QCOMPARE(tab->view()->search()->needle(), QString());
+
+    // Find Next searches at once, and the typing delay doesn't start it over.
+    tab->showSearch();
+    QTest::keyClicks(QApplication::focusWidget(), QStringLiteral("o"));
+    tab->findNext();
+    SearchController* search = tab->view()->search();
+    QTRY_VERIFY(!search->isRunning());
+    tab->findNext();
+    const int current = search->currentIndex();
+    QVERIFY(current > 0);
+    QTest::qWait(400);
+    QCOMPARE(search->currentIndex(), current);
+}
+
+void WaddleTests::previousMatchBeforeTheFirst()
+{
+    SearchController search(openDoc(makePdf(QStringLiteral("previous.pdf"), 5)));
+    int picked = -1;
+    connect(&search, &SearchController::resultsChanged, this, [&] {
+        if (picked >= 0 || search.count() != 3) return;
+        QCOMPARE(search.currentIndex(), -1);   // still before the page the search starts from
+        picked = 0;
+        search.previous();
+        picked = search.currentIndex();
+    });
+    search.start(QStringLiteral("Hello Waddle"), 4);
+    QTRY_VERIFY(!search.isRunning());
+    QCOMPARE(picked, 2);
 }
 
 void WaddleTests::twoPageLayout()
