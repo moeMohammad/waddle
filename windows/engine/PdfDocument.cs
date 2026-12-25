@@ -87,12 +87,14 @@ public sealed unsafe class PdfDocument : IDisposable
         return (width, height);
     }
 
+    public static long ImageBytes(int width, int height) => (long)width * height * BytesPerPixel;
+
     /// <summary>Renders to opaque BGRA. Renders of one document run in parallel.</summary>
     public RenderedImage Render(RenderRequest request)
     {
         var (width, height) = request.OutputSize();
         var stride = width * BytesPerPixel;
-        var pixels = new byte[(long)stride * height];
+        var pixels = new byte[ImageBytes(width, height)];
         var native = new NativeRenderRequest {
             Bounds = request.Bounds,
             Scale = request.Scale,
