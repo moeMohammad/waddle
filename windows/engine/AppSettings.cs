@@ -69,15 +69,13 @@ public sealed class AppSettings
     public int SessionIndex { get; set; }
     public Dictionary<string, FileState> Files { get; set; } = [];
 
-    public static string DefaultPath
-    {
-        get {
-            var directory = Environment.GetEnvironmentVariable(ConfigDirectoryVariable);
-            if (string.IsNullOrEmpty(directory))
-                directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Waddle");
-            return Path.Combine(directory, "settings.json");
-        }
-    }
+    /// <summary>WADDLE_CONFIG_DIR, or null when these are the user's real settings.</summary>
+    public static string? TestDirectory =>
+        Environment.GetEnvironmentVariable(ConfigDirectoryVariable) is { Length: > 0 } directory ? directory : null;
+
+    public static string DefaultPath => Path.Combine(
+        TestDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Waddle"),
+        "settings.json");
 
     /// <summary>
     /// Damaged or missing settings give the defaults, so they can never stop the app starting. A damaged

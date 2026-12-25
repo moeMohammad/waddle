@@ -21,6 +21,8 @@ public partial class App : Application
 
     public static void SaveSettings()
     {
+        // It would undo what the user's main Waddle has saved since this copy started.
+        if (Program.Independent && AppSettings.TestDirectory == null) return;
         try {
             Settings.Save(AppSettings.DefaultPath);
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
