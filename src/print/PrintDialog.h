@@ -27,13 +27,9 @@ public:
     // Exposed for tests to inspect and drive the live preview without blocking on CUPS.
     QWidget* previewWidget() const;
     bool hasRenderedPreview() const;
-    QComboBox* destinationCombo() const { return m_destination; }
     QComboBox* pagesCombo() const { return m_pagesMode; }
     QLineEdit* customRangeEdit() const { return m_customRange; }
     QComboBox* orientationCombo() const { return m_orientation; }
-    QComboBox* paperSizeCombo() const { return m_paperSize; }
-    QComboBox* marginsCombo() const { return m_margins; }
-    QComboBox* scaleCombo() const { return m_scale; }
     QComboBox* colorCombo() const { return m_color; }
     QCheckBox* reverseCheck() const { return m_reverse; }
     QPushButton* printButton() const { return m_printBtn; }
@@ -48,7 +44,7 @@ private:
     void populateDestinations(const QVector<DocumentPrinter::PrinterEntry>& printers, bool fromDiscovery);
     void populatePaperSizes();
     void updateDuplexAvailability();
-    void updateSelectedPages(bool keepCurrentDocPage = true);
+    void updateSelectedPages(bool keepCurrentDocPage);
     void updatePreview();
     void updateNavigationUi();
     void onPrintClicked();
@@ -84,9 +80,6 @@ private:
     QToolButton* m_nextBtn = nullptr;
     QSpinBox* m_pageSpin = nullptr;
     QLabel* m_pageTotalLabel = nullptr;
-    QToolButton* m_zoomOutBtn = nullptr;
-    QToolButton* m_zoomFitBtn = nullptr;
-    QToolButton* m_zoomInBtn = nullptr;
 
     // Controls sidebar
     QComboBox* m_destination = nullptr;
@@ -104,6 +97,5 @@ private:
     QLabel* m_duplexLabel = nullptr;
     QComboBox* m_duplex = nullptr;
     QCheckBox* m_reverse = nullptr;
-    QPushButton* m_systemDlgBtn = nullptr;
     QPushButton* m_printBtn = nullptr;
 };
