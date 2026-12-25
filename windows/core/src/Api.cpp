@@ -141,8 +141,8 @@ wdl_status wdl_page_pixel_size(const wdl_rect* bounds, double scale, int32_t rot
 wdl_status wdl_render(wdl_document* doc, int32_t page, const wdl_render_request* request, uint8_t* pixels,
                       int32_t width, int32_t height, int32_t stride)
 {
-    const bool valid = request && pixels && page >= 0 && width > 0 && height > 0 && width <= kMaxPixelSide &&
-                       height <= kMaxPixelSide && stride >= width * 4;
+    if (width > kMaxPixelSide || height > kMaxPixelSide) return fail("The page is too big to render at this size");
+    const bool valid = request && pixels && page >= 0 && width > 0 && height > 0 && stride >= width * 4;
     return call(doc, valid, [&](Document& d) { d.render(page, *request, pixels, width, height, stride); });
 }
 
