@@ -54,7 +54,7 @@ public class DocumentTests : IDisposable
     public void MissingFileGivesAMessage()
     {
         var error = Assert.Throws<EngineException>(() => PdfDocument.Open(Path.Combine(_folder.Path, "missing.pdf")));
-        Assert.NotEmpty(error.Message);
+        Assert.Contains("missing.pdf", error.Message);
     }
 
     [Fact]
@@ -66,6 +66,7 @@ public class DocumentTests : IDisposable
             _ = document.PageCount;
         });
         Assert.NotEmpty(error.Message);
+        Assert.NotEqual("Cannot open the file", error.Message);   // MuPDF's own reason, not the fallback
     }
 
     [Fact]
@@ -123,6 +124,11 @@ public class DocumentTests : IDisposable
         var (blue, green, red, alpha) = Pixel(image, 5, 5);
         Assert.True(blue < 16 && green < 16 && red < 16, $"The background is {red},{green},{blue}");
         Assert.Equal(255, alpha);
+
+        // The hue stays, so red turns into a lighter red and not into cyan.
+        var square = Pixel(image, TestPdf.SquareX + 10, 300 - TestPdf.SquareY - 10);
+        Assert.True(square.Red > square.Green + 60 && square.Red > square.Blue + 60, $"The red square is {square.Red},{square.Green},{square.Blue}");
+        Assert.True(square.Red > red + 60);
     }
 
     [Fact]
@@ -162,9 +168,18 @@ public class DocumentTests : IDisposable
     [Fact]
     public void ManyPagesAreMoreThanTheDisplayListCache()
     {
-        var pages = Enumerable.Repeat((200, 200), 100).ToArray();
+        // Every height is different, so each page has the square in another row.
+        var pages = Enumerable.Range(0, 100).Select(i => (200, 200 + i)).ToArray();
         using var document = OpenSample(pages);
-        for (var page = 0; page < pages.Length; ++page) Assert.NotNull(document.Render(Request(document, page)));
+        var first = document.Render(Request(document)).Pixels;
+        for (var page = 1; page < pages.Length; ++page) {
+            var image = document.Render(Request(document, page));
+            var top = image.Height - TestPdf.SquareY - TestPdf.SquareSize;
+            Assert.Equal((255, 255, 255, 255), Pixel(image, TestPdf.SquareX + 10, top - 1));
+            Assert.Equal((0, 0, 255, 255), Pixel(image, TestPdf.SquareX + 10, top));
+        }
+
+        Assert.Equal(first, document.Render(Request(document)).Pixels);   // its list was evicted long ago
     }
 
     [Fact]
@@ -198,19 +213,22 @@ public class DocumentTests : IDisposable
     {
         var document = OpenSample();
         var request = Request(document, scale: 3);
+        var rendering = new TaskCompletionSource();
         var workers = Enumerable.Range(0, 4).Select(_ => Task.Run(() => {
             while (true) {
                 try {
                     document.Render(request);
+                    rendering.TrySetResult();
                 } catch (ObjectDisposedException) {
                     return;
                 }
             }
         })).ToArray();
 
-        await Task.Delay(50);
+        var timeout = TimeSpan.FromSeconds(30);
+        await rendering.Task.WaitAsync(timeout);
         document.Dispose();
-        await Task.WhenAll(workers).WaitAsync(TimeSpan.FromSeconds(30));
+        await Task.WhenAll(workers).WaitAsync(timeout);
     }
 
     private static byte[] Zip(params (string Name, byte[] Contents)[] entries)
@@ -236,8 +254,7 @@ public class DocumentTests : IDisposable
         document.FinishOpen();
         Assert.False(document.IsPdf);
         Assert.True(document.PageCount >= 1);
-        var image = document.Render(new RenderRequest(document.Uid, 0, document.GetPageBounds(0), 1, 0, false));
-        Assert.True(image.Width > 0);
+        document.Render(Request(document));
         Assert.Empty(document.GetAnnotations(0));
         Assert.Throws<EngineException>(document.Save);
     }
@@ -262,6 +279,7 @@ public class DocumentTests : IDisposable
             """;
         using var document = PdfDocument.Open(_folder.Write("book.fb2", Utf8(book)));
         AssertReadOnlyDocument(document);
+        Assert.Single(document.Search(0, "Some text"));
     }
 
     [Fact]
@@ -286,6 +304,7 @@ public class DocumentTests : IDisposable
                        ("book.opf", Utf8(package)), ("c.xhtml", Utf8(chapter)));
         using var document = PdfDocument.Open(_folder.Write("book.epub", epub));
         AssertReadOnlyDocument(document);
+        Assert.Single(document.Search(0, "Some text"));
     }
 
     [Fact]
