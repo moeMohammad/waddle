@@ -37,6 +37,7 @@ PresentationWindow::PresentationWindow(std::shared_ptr<Document> doc, int startP
     });
     setCursor(Qt::BlankCursor);
     connect(m_doc.get(), &Document::pageChanged, this, qOverload<>(&QWidget::update));
+    connect(m_doc.get(), &Document::reloaded, this, [this] { m_page = std::min(m_page, m_doc->pageCount() - 1); });
     inhibitScreensaver(true);
 }
 
@@ -137,6 +138,7 @@ void PresentationWindow::paintEvent(QPaintEvent*)
 void PresentationWindow::setPage(int page)
 {
     page = std::clamp(page, 0, m_doc->pageCount() - 1);
+    m_digits.clear();
     m_blank = Blank::None;
     if (page == m_page) {
         update();
@@ -170,9 +172,7 @@ void PresentationWindow::keyPressEvent(QKeyEvent* e)
     case Qt::Key_Return:
     case Qt::Key_Enter:
         if (!m_digits.isEmpty()) {
-            const int target = m_digits.toInt() - 1;
-            m_digits.clear();
-            setPage(target);
+            setPage(m_digits.toInt() - 1);
         } else {
             setPage(m_page + 1);
         }

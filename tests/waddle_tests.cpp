@@ -8,6 +8,7 @@
 #include "app/Updater.h"
 #include "mupdf/Document.h"
 #include "mupdf/MuContext.h"
+#include "present/PresentationWindow.h"
 #include "print/DocumentPrinter.h"
 #include "print/PrintDialog.h"
 #include "render/PageCache.h"
@@ -210,6 +211,8 @@ private slots:
     void updateFeedParsing();
     void updateDownloadVerifiesChecksum();
     void updateReplacesAppImage();
+    void presentationKeepsToExistingPages();
+    void presentationForgetsTypedNumber();
     void zoomShortcutsAndBox();
     void settingsReachEveryWindow();
     void filesFromLauncher();
@@ -2499,6 +2502,39 @@ void WaddleTests::updateReplacesAppImage()
     QVERIFY(f.open(QIODevice::ReadOnly));
     QCOMPARE(f.readAll(), QByteArray("new"));
     QVERIFY(QFileInfo(target).isExecutable());
+}
+
+void WaddleTests::presentationKeepsToExistingPages()
+{
+    const QString path = makePdf(QStringLiteral("present-shrinks.pdf"), 5);
+    auto doc = openDoc(path);
+    PresentationWindow window(doc, 4, QGuiApplication::primaryScreen());
+    window.show();
+    rewriteInPlace(path, readFile(makePdf(QStringLiteral("present-short.pdf"), 2)));
+    doc->reload();
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    QSignalSpy finished(&window, &PresentationWindow::finished);
+    window.close();
+    QCOMPARE(finished.first().at(0).toInt(), 1);
+}
+
+void WaddleTests::presentationForgetsTypedNumber()
+{
+    PresentationWindow window(openDoc(makePdf(QStringLiteral("present-digits.pdf"), 9)), 0,
+                              QGuiApplication::primaryScreen());
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.show();
+    QSignalSpy finished(&window, &PresentationWindow::finished);
+    QTest::keyClicks(&window, QStringLiteral("5"));
+    QTest::keyClick(&window, Qt::Key_Right);
+    QTest::keyClick(&window, Qt::Key_Return);   // the next page, not page 5
+    window.close();
+    QCOMPARE(finished.takeFirst().at(0).toInt(), 2);
+    window.show();
+    QTest::keyClicks(&window, QStringLiteral("7"));
+    QTest::keyClick(&window, Qt::Key_Return);
+    window.close();
+    QCOMPARE(finished.first().at(0).toInt(), 6);
 }
 
 // Help → Check for Updates… through Install and Restart, offscreen: a local feed,
