@@ -174,14 +174,16 @@ Rename **before** closing the document: if the rename fails, the open document i
 
 `DocumentTab::save()` asks first (Overwrite, Save As, Cancel) when `Document::changedOnDisk()` says the file isn't the one that was opened or last saved. That compares device, inode, size and modification time, and then the contents, because sync tools and network mounts change the first four on their own. A file that is gone is written again without asking.
 
-Save as PDF and print-to-file use `ReplacementFile` too (`DocumentPrinter::printPages`), so a cancelled or failed job leaves an existing file alone.
+Save as PDF and print-to-file use `ReplacementFile` too, so a cancelled or failed job leaves an existing file alone. Save as PDF paints on a `QPdfWriter`, because every `QPrinter` first asks CUPS for the default printer.
+
+Ending the painter always submits the CUPS job, and `QPrinter::abort()` does nothing. `DocumentPrinter::printPages` drops a cancelled or failed job by setting an option that CUPS refuses. Neither that nor the "Pages" field of the system dialog (`collectPages`) can be tested without a CUPS server, so check them against a test printer after changing them.
 
 ### Updates
 Behaviour shared with the other apps is in [shared-spec.md](shared-spec.md#updates). On Linux:
 - Only the **AppImage** updates itself. The runtime sets `$APPIMAGE` to the file it runs from, and `Update::cannotSelfUpdateReason` also needs that file and its folder writable. Every other build (`~/.local` from `install-local.sh`, RPM, DEB) gets **Open Download Page**.
 - The new AppImage downloads to `.<asset>.part` in the AppImage's own folder, so the final `rename(2)` is atomic. It replaces the file in place, keeping its name, so menu entries and launchers that point at it keep working. The running process keeps the old file open and is unaffected.
 - The file is replaced **before** quitting. If the user cancels the Save/Discard/Cancel prompt, the update is already installed and starts next time, and Waddle says so.
-- Restart: `MainWindow::quitAll()` (the same code as File → Quit) saves the session and closes every window. After `app.exec()` returns, `main()` calls `SingleInstance::stop()`, so the new process doesn't hand its files back to the dying one, then starts the AppImage with the hidden `--restore-session` flag.
+- Restart: `MainWindow::quitAll()` (the same code as File → Quit) saves the session and closes every window. After `app.exec()` returns, `main()` calls `SingleInstance::stop()`, so the new process doesn't hand its files back to the dying one, then starts the AppImage with the hidden `--restore-session` flag, or with `--new-window` and its files if this is an independent instance (`MainWindow::restartArguments`).
 - `AppRun` is the Waddle binary itself (no wrapper script), and the AppImage bundles Qt's OpenSSL TLS backend (`plugins/tls`), which HTTPS needs.
 - Settings: `updates/checkAutomatically`, `updates/lastCheck`, `updates/skippedVersion`. Independent `--new-window` instances never check.
 
@@ -207,7 +209,7 @@ Behaviour shared with the other apps is in [shared-spec.md](shared-spec.md#updat
 - CI (`.github/workflows/ci.yml`) builds and runs `ctest` on Ubuntu 24.04 with Qt 6.8 on every push that affects it. It keeps compiled objects in a ccache between runs. It's a second check for portability, not a replacement for the local definition of done.
 - `build/waddle_tests` (via `ctest`, offscreen) covers: open/measure, the other formats, render (all rotations, tiles, dark), selection/snap/copy, search plus the controller, every annotation type, save→reopen, repeated saves with undo/redo, save-as, failed saves, files changed by another program, encrypted PDFs, broken files, coordinate round-trips, wheel phases and reversals, pixel alignment after scrolling (once more at 125% scale, as the ctest `fractional_scale`), printing to PDF, print preview, and a MainWindow smoke test.
 - **Add a test** when you change `Document`, rendering, coordinates or saving. Generate PDFs with `QPdfWriter` (see `makePdf`). Never write to the user's documents. System PDFs under `/usr/share/doc` are fine to *read*.
-- The update tests use `file://` URLs for the feed and downloads, and never touch the network. `updateInstallAndRestart` runs Help → Check for Updates… through Install and Restart with a fake `$APPIMAGE`. It quits every window, so it stays the last test.
+- The update tests use `file://` URLs and a server on localhost for the feed and downloads, and never touch the network. `updateInstallAndRestart` runs Help → Check for Updates… through Install and Restart with a fake `$APPIMAGE`. It quits every window, so it stays the last test.
 - To try the update prompt by hand, point `WADDLE_UPDATE_FEED` at a local JSON file shaped like GitHub's release API (see `updateInstallAndRestart`). Run the AppImage with an isolated `XDG_CONFIG_HOME`.
 - Things the tests can't cover (tell the user to check by hand when relevant): moving the window between monitors with different scales, stylus pressure, presentation on the second monitor, XDG activation focus when opening from Dolphin.
 

@@ -13,6 +13,7 @@ echo "Building Waddle $VERSION"
 # .rpm on the Fedora host
 cmake -B build-rpm -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DWADDLE_BUILD_TESTS=OFF ${CMAKE_ARGS:-}
 cmake --build build-rpm -j"$(nproc)"
+./packaging/write-notices.sh build-rpm/notices linux "$VERSION"
 (cd build-rpm && cpack -G RPM)
 
 mkdir -p dist
@@ -20,9 +21,10 @@ cp build-rpm/*.rpm dist/
 
 # .deb inside the Ubuntu container (shares your home folder)
 if command -v distrobox >/dev/null && distrobox list 2>/dev/null | grep -q ubuntu-build; then
-  distrobox enter ubuntu-build -- bash -c '
+  ./packaging/write-notices.sh build-deb/notices linux "$VERSION"
+  distrobox enter ubuntu-build -- env CMAKE_ARGS="${CMAKE_ARGS:-}" bash -c '
     set -e
-    cmake -B build-deb -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DWADDLE_BUILD_TESTS=OFF
+    cmake -B build-deb -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DWADDLE_BUILD_TESTS=OFF $CMAKE_ARGS
     cmake --build build-deb -j"$(nproc)"
     cd build-deb && cpack -G DEB
   '

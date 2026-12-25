@@ -9,10 +9,14 @@
 #include <QAbstractPrintDialog>
 #include <QCoreApplication>
 #include <QFile>
+#include <QFileInfo>
 #include <QImage>
 #include <QMetaObject>
 #include <QPageLayout>
+#include <QPageRanges>
 #include <QPainter>
+#include <QPdfWriter>
+#include <QPrintEngine>
 #include <QPrintDialog>
 #include <QPrinter>
 #include <QPrinterInfo>
@@ -29,6 +33,8 @@ namespace DocumentPrinter {
 namespace {
 constexpr double kPointsPerInch = 72.0;
 constexpr double kMaxRenderDpi = 300.0;   // finer printers need huge images for no visible gain
+// Extra options for CUPS: names and values in turn. PPK_CupsOptions in Qt's private qcups_p.h.
+constexpr auto kCupsOptions = QPrintEngine::PrintEnginePropertyKey(0xfe00);
 
 struct DiscoveryState {
     std::mutex mutex;
@@ -166,17 +172,13 @@ bool parsePageRange(const QString& spec, int pageCount, QVector<int>& outPages, 
     return true;
 }
 
-PagePlacement computePageLayout(const QRectF& pageBoundsPt, const QSizeF& basePaperPt, const QMarginsF& marginsPt,
-                                OrientationMode orientation, ScaleMode scaleMode,
-                                QPageLayout::Orientation paperOrientation)
+PagePlacement computePageLayout(const QRectF& pageBoundsPt, const QSizeF& paperPt, const QMarginsF& marginsPt,
+                                OrientationMode orientation, ScaleMode scaleMode)
 {
     PagePlacement out;
-    const double minSide = std::min(basePaperPt.width(), basePaperPt.height());
-    const double maxSide = std::max(basePaperPt.width(), basePaperPt.height());
-
-    out.paperPt = paperOrientation == QPageLayout::Landscape ? QSizeF(maxSide, minSide) : QSizeF(minSide, maxSide);
-    const double availW = std::max(1.0, out.paperPt.width() - marginsPt.left() - marginsPt.right());
-    const double availH = std::max(1.0, out.paperPt.height() - marginsPt.top() - marginsPt.bottom());
+    out.paperPt = paperPt;
+    const double availW = std::max(1.0, paperPt.width() - marginsPt.left() - marginsPt.right());
+    const double availH = std::max(1.0, paperPt.height() - marginsPt.top() - marginsPt.bottom());
     out.printablePt = QRectF(marginsPt.left(), marginsPt.top(), availW, availH);
 
     const double pageW = pageBoundsPt.width();
@@ -195,7 +197,19 @@ PagePlacement computePageLayout(const QRectF& pageBoundsPt, const QSizeF& basePa
     return out;
 }
 
-QVector<int> collectPages(const QPrinter& printer, int pageCount, int currentPage)
+// Removes an option the system dialog set for CUPS and returns its value.
+static QString takeCupsOption(QPrinter& printer, const QString& name)
+{
+    QStringList options = printer.printEngine()->property(kCupsOptions).toStringList();
+    const qsizetype i = options.indexOf(name);
+    if (i < 0) return {};
+    const QString value = options.value(i + 1);
+    options.remove(i, 2);
+    printer.printEngine()->setProperty(kCupsOptions, options);
+    return value;
+}
+
+QVector<int> collectPages(QPrinter& printer, int pageCount, int currentPage)
 {
     QVector<int> base;
     switch (printer.printRange()) {
@@ -220,6 +234,22 @@ QVector<int> collectPages(const QPrinter& printer, int pageCount, int currentPag
         break;
     }
 
+    // CUPS would apply the dialog's "Pages" and "Page Set" to the pages of the job, which aren't
+    // those of the document once some are left out or the order is reversed.
+    const QPageRanges ranges = QPageRanges::fromString(takeCupsOption(printer, QStringLiteral("page-ranges")));
+    if (!ranges.isEmpty()) {
+        base.clear();
+        for (int p = 0; p < pageCount; ++p)
+            if (ranges.contains(p + 1)) base.append(p);
+    }
+    const QString pageSet = takeCupsOption(printer, QStringLiteral("page-set"));
+    if (pageSet == QLatin1String("odd") || pageSet == QLatin1String("even")) {
+        // Qt swaps the two for a range that starts on an even page, as CUPS would count from there.
+        const bool swapped = printer.printRange() == QPrinter::PageRange && printer.fromPage() % 2 == 0;
+        const bool odd = (pageSet == QLatin1String("odd")) != swapped;
+        base.removeIf([odd](int p) { return ((p + 1) % 2 == 1) != odd; });
+    }
+
     if (printer.pageOrder() == QPrinter::LastPageFirst) std::reverse(base.begin(), base.end());
 
     return printer.supportsMultipleCopies() ? base : repeatPages(base, printer.copyCount(), printer.collateCopies());
@@ -238,8 +268,10 @@ QVector<int> repeatPages(const QVector<int>& pages, int copies, bool collate)
     return repeated;
 }
 
-static bool paintPages(Document* doc, QPrinter& printer, const QVector<int>& pages, const PrintOptions& options,
-                       const std::function<bool(int done, int total)>& onProgress, QString* error)
+// Ends the painter only once every page is on it.
+static bool paintPages(QPainter& painter, QPagedPaintDevice& device, Document* doc, const QVector<int>& pages,
+                       const PrintOptions& options, const std::function<bool(int done, int total)>& onProgress,
+                       QString* error)
 {
     error->clear();
     if (!doc || pages.isEmpty()) {
@@ -247,26 +279,20 @@ static bool paintPages(Document* doc, QPrinter& printer, const QVector<int>& pag
         return false;
     }
 
-    QPainter painter;
-    if (!painter.begin(&printer)) {
+    if (!painter.begin(&device)) {
         *error = QCoreApplication::translate("DocumentPrinter", "Could not start the print job.");
         return false;
     }
     painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
 
     const int total = int(pages.size());
-    const int dpi = std::max(1, printer.resolution());
+    const int dpi = std::max(1, device.logicalDpiX());
     const double renderDpi = std::min(kMaxRenderDpi, double(dpi));
     const double pxPerPt = double(dpi) / kPointsPerInch;
-    const QPageLayout::Orientation paperOrient = printer.pageLayout().orientation();
 
     for (int i = 0; i < total; ++i) {
-        if (onProgress && !onProgress(i, total)) {
-            printer.abort();
-            return false;
-        }
-        if (i > 0 && !printer.newPage()) {
-            printer.abort();
+        if (onProgress && !onProgress(i, total)) return false;
+        if (i > 0 && !device.newPage()) {
             *error = QCoreApplication::translate("DocumentPrinter", "The printer refused the next page.");
             return false;
         }
@@ -278,13 +304,12 @@ static bool paintPages(Document* doc, QPrinter& printer, const QVector<int>& pag
 
         const QSizeF areaPt(area.width() * kPointsPerInch / dpi, area.height() * kPointsPerInch / dpi);
         const PagePlacement place =
-            computePageLayout(bounds, areaPt, QMarginsF(0, 0, 0, 0), options.orientation, options.scale, paperOrient);
+            computePageLayout(bounds, areaPt, QMarginsF(0, 0, 0, 0), options.orientation, options.scale);
 
         const double scale = place.scale * renderDpi / kPointsPerInch;
 
         QImage img = RenderQueue::render(doc, page, bounds, scale, place.rotation, false, {});
         if (img.isNull()) {
-            printer.abort();
             *error = QCoreApplication::translate("DocumentPrinter", "Could not render page %1 for printing.").arg(page + 1);
             return false;
         }
@@ -296,10 +321,7 @@ static bool paintPages(Document* doc, QPrinter& printer, const QVector<int>& pag
         painter.restore();
     }
 
-    if (onProgress && !onProgress(total, total)) {
-        printer.abort();
-        return false;
-    }
+    if (onProgress && !onProgress(total, total)) return false;
 
     if (!painter.end()) {
         *error = QCoreApplication::translate("DocumentPrinter", "The printer did not finish the document.");
@@ -308,17 +330,12 @@ static bool paintPages(Document* doc, QPrinter& printer, const QVector<int>& pag
     return true;
 }
 
-bool printPages(Document* doc, QPrinter& printer, const QVector<int>& pages, const PrintOptions& options,
-                const std::function<bool(int done, int total)>& onProgress, QString* error)
+// Replaces `target` with the PDF that `paint` writes to the path it gets.
+static bool writePdf(const QString& target, QString* error, const std::function<bool(const QString& path)>& paint)
 {
-    const QString target = printer.outputFileName();
-    if (target.isEmpty()) return paintPages(doc, printer, pages, options, onProgress, error);
     try {
         ReplacementFile file(target);
-        printer.setOutputFileName(file.path());
-        const bool ok = paintPages(doc, printer, pages, options, onProgress, error);
-        printer.setOutputFileName(target);
-        if (!ok) return false;
+        if (!paint(file.path())) return false;
         // Qt doesn't report failed writes, so look for the end of the file.
         QFile written(file.path());
         if (!written.open(QIODevice::ReadOnly) || !written.seek(written.size() - 16) ||
@@ -332,30 +349,94 @@ bool printPages(Document* doc, QPrinter& printer, const QVector<int>& pages, con
     }
 }
 
+bool printPages(Document* doc, QPrinter& printer, const QVector<int>& pages, const PrintOptions& options,
+                const std::function<bool(int done, int total)>& onProgress, QString* error)
+{
+    const QString target = printer.outputFileName();
+    if (!target.isEmpty()) {
+        return writePdf(target, error, [&](const QString& path) {
+            printer.setOutputFileName(path);
+            QPainter painter;
+            const bool ok = paintPages(painter, printer, doc, pages, options, onProgress, error);
+            if (!ok) painter.end();
+            printer.setOutputFileName(target);
+            return ok;
+        });
+    }
+    QPainter painter;
+    if (paintPages(painter, printer, doc, pages, options, onProgress, error)) return true;
+    // Ending the painter still submits the pages painted so far, and QPrinter::abort() doesn't
+    // change that. CUPS refuses a job with a page range that runs backwards.
+    printer.printEngine()->setProperty(kCupsOptions,
+                                       QStringList{QStringLiteral("page-ranges"), QStringLiteral("2-1")});
+    return false;
+}
+
+namespace {
+// Progress dialog, called as the `onProgress` of printPages.
+class Progress {
+public:
+    Progress(const QString& label, int pages, QWidget* parent)
+        : m_parent(parent), m_dialog(label, QCoreApplication::translate("DocumentPrinter", "Cancel"), 0, pages, parent)
+    {
+        m_dialog.setWindowModality(Qt::WindowModal);
+        m_dialog.setMinimumDuration(400);
+        // Until then the dialog doesn't block its parent, where a second click would print again.
+        m_parent->setEnabled(false);
+        m_dialog.setEnabled(true);   // was disabled along with its parent
+    }
+    ~Progress() { m_parent->setEnabled(true); }
+    bool operator()(int done, int)
+    {
+        m_dialog.setValue(done);
+        QCoreApplication::processEvents();
+        return !m_dialog.wasCanceled();
+    }
+
+private:
+    QWidget* m_parent;
+    QProgressDialog m_dialog;
+};
+} // namespace
+
 bool printWithProgress(Document* doc, QPrinter& printer, const QVector<int>& pages, const PrintOptions& options,
                        const QString& label, QWidget* parent, QString* error)
 {
-    QProgressDialog progress(label, QCoreApplication::translate("DocumentPrinter", "Cancel"), 0, int(pages.size()),
-                             parent);
-    progress.setWindowModality(Qt::WindowModal);
-    progress.setMinimumDuration(400);
-    return printPages(
-        doc, printer, pages, options,
-        [&](int done, int) {
-            progress.setValue(done);
-            QCoreApplication::processEvents();
-            return !progress.wasCanceled();
-        },
-        error);
+    Progress progress(label, int(pages.size()), parent);
+    return printPages(doc, printer, pages, options, std::ref(progress), error);
 }
 
-Result printWithDialog(const std::shared_ptr<Document>& doc, int currentPage, const QString& title, QWidget* parent)
+bool savePdfWithProgress(Document* doc, const QString& path, const QPageLayout& layout, const QString& title,
+                         const QVector<int>& pages, const PrintOptions& options, const QString& label,
+                         QWidget* parent, QString* error)
+{
+    Progress progress(label, int(pages.size()), parent);
+    return writePdf(path, error, [&](const QString& temp) {
+        QPdfWriter writer(temp);
+        writer.setTitle(title);
+        writer.setPageLayout(layout);
+        QPainter painter;
+        return paintPages(painter, writer, doc, pages, options, std::ref(progress), error);
+    });
+}
+
+QString sentMessage(const QString& title)
+{
+    return QCoreApplication::translate("DocumentPrinter", "Sent %1 to the printer").arg(title);
+}
+
+QString savedMessage(const QString& path)
+{
+    return QCoreApplication::translate("DocumentPrinter", "Saved %1").arg(QFileInfo(path).fileName());
+}
+
+QString printWithDialog(const std::shared_ptr<Document>& doc, int currentPage, const QString& title, QWidget* parent)
 {
     PrintDialog dlg(doc, currentPage, title, parent);
-    return dlg.exec() == QDialog::Accepted ? Result::Printed : Result::Cancelled;
+    return dlg.exec() == QDialog::Accepted ? dlg.statusMessage() : QString();
 }
 
-Result printWithSystemDialog(const std::shared_ptr<Document>& doc, int currentPage, const QString& title,
+QString printWithSystemDialog(const std::shared_ptr<Document>& doc, int currentPage, const QString& title,
                              QWidget* parent, QString* error)
 {
     error->clear();
@@ -369,12 +450,13 @@ Result printWithSystemDialog(const std::shared_ptr<Document>& doc, int currentPa
                    QAbstractPrintDialog::PrintShowPageSize);
     dlg.setMinMax(1, doc->pageCount());
     dlg.setFromTo(1, doc->pageCount());
-    if (dlg.exec() != QDialog::Accepted) return Result::Cancelled;
+    if (dlg.exec() != QDialog::Accepted) return {};
 
     const QVector<int> pages = collectPages(printer, doc->pageCount(), currentPage);
     const QString label = QCoreApplication::translate("DocumentPrinter", "Printing %1…").arg(title);
-    if (printWithProgress(doc.get(), printer, pages, PrintOptions{}, label, parent, error)) return Result::Printed;
-    return error->isEmpty() ? Result::Cancelled : Result::Failed;
+    if (!printWithProgress(doc.get(), printer, pages, PrintOptions{}, label, parent, error)) return {};
+    const QString file = printer.outputFileName();
+    return file.isEmpty() ? sentMessage(title) : savedMessage(file);
 }
 
 } // namespace DocumentPrinter

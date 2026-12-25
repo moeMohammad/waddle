@@ -18,7 +18,7 @@ if(NOT EXISTS "/usr/lib64/cmake/Qt6Widgets/Qt6WidgetsConfig.cmake"
   list(PREPEND CMAKE_PREFIX_PATH "${WADDLE_QT_SYSROOT}")
 endif()
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Network DBus PrintSupport)
+find_package(Qt6 6.6 REQUIRED COMPONENTS Widgets Network DBus PrintSupport)
 
 # --- MuPDF -------------------------------------------------------------
 # Three ways to find MuPDF, in order:
@@ -82,9 +82,15 @@ else()
   if(MUPDF_THIRD_LIB)
     target_link_libraries(waddle_core PUBLIC ${MUPDF_THIRD_LIB})
   endif()
-  # Static distro builds (Debian/Ubuntu) need MuPDF's dependencies explicitly.
-  target_link_libraries(waddle_core PUBLIC
-    harfbuzz freetype jbig2dec openjp2 jpeg z gumbo mujs m)
+  # Static distro builds need MuPDF's dependencies explicitly. Those that aren't
+  # installed are part of MuPDF itself, as after its own `make install`.
+  foreach(lib IN ITEMS harfbuzz freetype jbig2dec openjp2 jpeg z gumbo mujs)
+    find_library(MUPDF_${lib}_LIB ${lib})
+    if(MUPDF_${lib}_LIB)
+      target_link_libraries(waddle_core PUBLIC ${MUPDF_${lib}_LIB})
+    endif()
+  endforeach()
+  target_link_libraries(waddle_core PUBLIC m)
 endif()
 
 add_executable(waddle src/main.cpp)
@@ -114,6 +120,8 @@ install(TARGETS waddle RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES ${CMAKE_BINARY_DIR}/${WADDLE_APP_ID}.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES data/${WADDLE_APP_ID}.metainfo.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
 install(DIRECTORY data/icons/hicolor DESTINATION ${CMAKE_INSTALL_DATADIR}/icons)
+# License files, only in packages (packaging/build-packages.sh writes them).
+install(DIRECTORY ${CMAKE_BINARY_DIR}/notices/ DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/waddle OPTIONAL)
 
 # --- Packaging ---------------------------------------------------------
 set(CPACK_PACKAGE_VENDOR "moeMohammad")

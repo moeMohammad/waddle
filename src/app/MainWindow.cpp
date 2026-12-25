@@ -14,6 +14,7 @@
 #include <QCloseEvent>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QCompleter>
 #include <QDoubleSpinBox>
 #include <QDragEnterEvent>
 #include <QFileDialog>
@@ -47,6 +48,9 @@ QIcon themeIcon(std::initializer_list<const char*> names)
     }
     return {};
 }
+
+// Tab and menu texts use & to mark a shortcut letter.
+QString escapeAmpersands(QString text) { return text.replace(QLatin1String("&"), QLatin1String("&&")); }
 
 const char* kOpenFilter = QT_TRANSLATE_NOOP("MainWindow",
     "Documents (*.pdf *.epub *.xps *.oxps *.cbz *.fb2 *.mobi *.svg);;PDF documents (*.pdf);;All files (*)");
@@ -152,8 +156,8 @@ void MainWindow::createActions()
 
     m_zoomIn = make(tr("Zoom &In"), {"zoom-in"}, QKeySequence(),
                     withView([](DocumentView* v) { v->zoomIn(); }));
-    m_zoomIn->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Equal), QKeySequence(Qt::CTRL | Qt::Key_Plus),
-                            QKeySequence::ZoomIn});
+    // Not QKeySequence::ZoomIn as well: that is Ctrl++ again, and a doubled shortcut never triggers.
+    m_zoomIn->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Equal), QKeySequence(Qt::CTRL | Qt::Key_Plus)});
     m_zoomOut = make(tr("Zoom &Out"), {"zoom-out"}, QKeySequence(Qt::CTRL | Qt::Key_Minus),
                      withView([](DocumentView* v) { v->zoomOut(); }));
     m_zoomReset = make(tr("&Actual Size"), {"zoom-original"}, QKeySequence(Qt::CTRL | Qt::Key_0),
@@ -169,8 +173,10 @@ void MainWindow::createActions()
     m_dark = make(tr("&Dark Pages"), {"weather-clear-night", "color-mode-invert-text"}, QKeySequence(Qt::CTRL | Qt::Key_D),
                   [this](bool on) {
                       Settings::setDarkMode(on);
-                      for (MainWindow* w : g_windows)
+                      for (MainWindow* w : g_windows) {
+                          w->m_dark->setChecked(on);
                           for (int i = 0; i < w->m_tabs->count(); ++i) w->tabAt(i)->view()->setDarkMode(on);
+                      }
                   });
     m_dark->setCheckable(true);
     m_dark->setChecked(Settings::darkMode());
@@ -279,6 +285,7 @@ void MainWindow::createMenus()
     QMenu* file = menuBar()->addMenu(tr("&File"));
     file->addAction(m_open);
     m_recentMenu = file->addMenu(themeIcon({"document-open-recent"}), tr("Open &Recent"));
+    m_recentMenu->setToolTipsVisible(true);   // the full path
     connect(m_recentMenu, &QMenu::aboutToShow, this, &MainWindow::updateRecentMenu);
     file->addSeparator();
     file->addAction(m_save);
@@ -391,6 +398,11 @@ void MainWindow::createToolBar()
     m_zoomBox->addItem(tr("Fit Width"), -1);
     m_zoomBox->addItem(tr("Fit Page"), -2);
     for (int z : {50, 75, 100, 125, 150, 200, 300, 400}) m_zoomBox->addItem(QStringLiteral("%1%").arg(z));
+    // Complete only the names. Qt's own completer also turns a typed 20 into 200%.
+    auto* completer = new QCompleter({tr("Fit Width"), tr("Fit Page")}, m_zoomBox);
+    completer->setCompletionMode(QCompleter::InlineCompletion);
+    completer->setCaseSensitivity(Qt::CaseInsensitive);
+    m_zoomBox->setCompleter(completer);
     m_zoomBox->setToolTip(tr("Zoom"));
     auto applyZoom = [this] {
         auto* t = currentTab();
@@ -408,6 +420,7 @@ void MainWindow::createToolBar()
             if (ok && z > 0) t->view()->setZoom(z / 100.0);
         }
         t->view()->setFocus();
+        updateZoomWidgets();
     };
     connect(m_zoomBox, &QComboBox::activated, this, applyZoom);
     connect(m_zoomBox->lineEdit(), &QLineEdit::returnPressed, this, applyZoom);
@@ -434,6 +447,8 @@ void MainWindow::createToolBar()
         if (currentTool() == ToolMode::FreeText) ToolOptions::instance().fontSize = v;
         else ToolOptions::instance().penWidth = v;
         Settings::saveToolOptions();
+        for (MainWindow* w : g_windows)
+            if (w != this) w->updateColorButton();   // here it would rewrite the number being typed
     });
     tb->addWidget(m_widthBox);
     tb->addSeparator();
@@ -470,6 +485,28 @@ void MainWindow::openFiles(const QStringList& paths)
     for (const QString& p : paths) openFile(p);
 }
 
+MainWindow* MainWindow::windowWithFile(const QString& path)
+{
+    for (MainWindow* w : g_windows)
+        if (w->findTab(path) >= 0) return w;
+    return nullptr;
+}
+
+void MainWindow::openFromLauncher(const QStringList& paths, const QByteArray& token)
+{
+    auto* target = qobject_cast<MainWindow*>(QApplication::activeWindow());
+    if (!target && !g_windows.isEmpty()) target = g_windows.last();
+    const bool anyNew = std::any_of(paths.cbegin(), paths.cend(), [](const QString& p) { return !windowWithFile(p); });
+    if (!target || (Settings::openInNewWindow() && anyNew)) {
+        target = new MainWindow;
+        target->show();
+    }
+    target->openFiles(paths);
+    // A file that was already open may be in another window.
+    if (MainWindow* w = paths.isEmpty() ? nullptr : windowWithFile(paths.last())) target = w;
+    target->activateWithToken(token);
+}
+
 bool MainWindow::openFile(const QString& path, const Settings::FileState& state)
 {
     if (!QFileInfo::exists(path)) {
@@ -490,7 +527,7 @@ bool MainWindow::openFile(const QString& path, const Settings::FileState& state)
     DocumentView* v = tab->view();
     v->setDarkMode(m_dark->isChecked());
 
-    const int idx = m_tabs->addTab(tab, tab->displayName());
+    const int idx = m_tabs->addTab(tab, escapeAmpersands(tab->displayName()));
     connect(tab, &DocumentTab::titleChanged, this, [this, tab] {
         updateTabTitle(tab);
         updateActions();
@@ -518,8 +555,9 @@ bool MainWindow::openFile(const QString& path, const Settings::FileState& state)
 
     const Settings::FileState st = state.valid ? state : Settings::fileState(path);
     // Apply after the tab got its real size, so fit modes and page positions are right.
-    QTimer::singleShot(0, tab, [tab, st] {
+    QTimer::singleShot(0, tab, [this, tab, st] {
         tab->applyState(st);
+        if (tab == currentTab()) m_sidebar->setChecked(tab->sidebarVisible());
         tab->view()->setFocus();
     });
     Settings::addRecentFile(tab->path());
@@ -551,7 +589,7 @@ void MainWindow::updateTabTitle(DocumentTab* tab)
     const int i = m_tabs->indexOf(tab);
     if (i < 0) return;
     const QString name = tab->displayName();
-    m_tabs->setTabText(i, (tab->isModified() ? QStringLiteral("• ") : QString()) + name);
+    m_tabs->setTabText(i, (tab->isModified() ? QStringLiteral("• ") : QString()) + escapeAmpersands(name));
     m_tabs->setTabToolTip(i, tab->path());
     if (tab == currentTab()) {
         const QString title = tab->document()->title();
@@ -638,7 +676,8 @@ void MainWindow::updateRecentMenu()
     m_recentMenu->clear();
     const QStringList files = Settings::recentFiles();
     for (const QString& f : files) {
-        QAction* a = m_recentMenu->addAction(QFileInfo(f).fileName(), this, [this, f] { openFile(f); });
+        QAction* a = m_recentMenu->addAction(escapeAmpersands(QFileInfo(f).fileName()), this,
+                                             [this, f] { openFile(f); });
         a->setToolTip(f);
         a->setEnabled(QFileInfo::exists(f));
     }
@@ -698,7 +737,7 @@ void MainWindow::chooseToolColor()
     if (!c.isValid()) return;
     ToolOptions::instance().colors[int(tool)] = c;
     Settings::saveToolOptions();
-    updateColorButton();
+    for (MainWindow* w : g_windows) w->updateColorButton();
 }
 
 // ---------------------------------------------------------------- presentation & window
@@ -727,8 +766,8 @@ void MainWindow::startPresentation(bool fromCurrent)
 
 void MainWindow::toggleFullScreen()
 {
-    if (isFullScreen()) showNormal();
-    else showFullScreen();
+    // showFullScreen() and showNormal() would forget that the window was maximized.
+    setWindowState(windowState() ^ Qt::WindowFullScreen);
     m_fullScreen->setChecked(isFullScreen());
 }
 
@@ -770,8 +809,12 @@ void MainWindow::restoreSession()
 {
     int current = 0;
     const auto entries = Settings::session(&current);
-    for (const auto& e : entries) openFile(e.path, e.state);
-    m_tabs->setCurrentIndex(current);
+    // Files that can't be opened get no tab, so `current` isn't a tab index.
+    QWidget* selected = nullptr;
+    for (int i = 0; i < entries.size(); ++i)
+        if (openFile(entries[i].path, entries[i].state) && (!selected || i <= current))
+            selected = m_tabs->currentWidget();
+    m_tabs->setCurrentWidget(selected);
 }
 
 void MainWindow::saveSession()
@@ -805,6 +848,16 @@ bool MainWindow::quitAll()
     return true;
 }
 
+QStringList MainWindow::restartArguments()
+{
+    // Reopens the saved session, even if the preference for that is off.
+    if (g_saveSessions) return {QStringLiteral("--restore-session")};
+    QStringList args{QStringLiteral("--new-window")};
+    for (const MainWindow* w : std::as_const(g_windows))
+        for (int i = 0; i < w->m_tabs->count(); ++i) args << w->tabAt(i)->path();
+    return args;
+}
+
 bool MainWindow::maybeSaveTabs()
 {
     const int current = m_tabs->currentIndex();
@@ -830,7 +883,7 @@ void MainWindow::closeEvent(QCloseEvent* e)
         return w != this && w->isVisible();
     });
     if (!g_quitting && lastWindow) saveSession();
-    if (isFullScreen()) showNormal();
+    setWindowState(windowState() & ~Qt::WindowFullScreen);
     Settings::setWindowGeometry(saveGeometry(), saveState());
     if (m_presentation) m_presentation->close();
     e->accept();

@@ -7,8 +7,9 @@ $Version = (Get-Content (Join-Path $RepoRoot 'mupdf-version.txt') -Raw).Trim()
 
 $dest = Join-Path $RepoRoot 'third_party\mupdf-win'
 $lib = Join-Path $dest 'platform\win32\x64\Release\libmupdf.lib'
-if (Test-Path $lib) {
-    Write-Host "MuPDF already built in third_party\mupdf-win"
+$header = Join-Path $dest 'include\mupdf\fitz\version.h'
+if ((Test-Path $lib) -and (Select-String -Quiet -SimpleMatch "#define FZ_VERSION `"$Version`"" $header)) {
+    Write-Host "MuPDF $Version already built in third_party\mupdf-win"
     exit 0
 }
 

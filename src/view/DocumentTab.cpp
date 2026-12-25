@@ -262,8 +262,8 @@ void DocumentTab::exportAnnotations()
 void DocumentTab::print()
 {
     m_view->annotations()->commitTextBox();
-    const auto result = DocumentPrinter::printWithDialog(m_doc, m_view->currentPage(), displayName(), this);
-    if (result == DocumentPrinter::Result::Printed) emit statusMessage(tr("Sent %1 to the printer").arg(displayName()));
+    const QString message = DocumentPrinter::printWithDialog(m_doc, m_view->currentPage(), displayName(), this);
+    if (!message.isEmpty()) emit statusMessage(message);
 }
 
 bool DocumentTab::maybeSave()

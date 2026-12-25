@@ -4,8 +4,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 VERSION=$(<mupdf-version.txt)
-if [[ -f third_party/mupdf/build/release/libmupdf.a ]]; then
-  echo "MuPDF already built in third_party/mupdf"; exit 0
+if [[ -f third_party/mupdf/build/release/libmupdf.a ]] &&
+  grep -qF "#define FZ_VERSION \"$VERSION\"" third_party/mupdf/include/mupdf/fitz/version.h; then
+  echo "MuPDF $VERSION already built in third_party/mupdf"; exit 0
 fi
 mkdir -p third_party/src
 curl -fL "https://mupdf.com/downloads/archive/mupdf-${VERSION}-source.tar.gz" -o "third_party/src/mupdf-${VERSION}.tar.gz"

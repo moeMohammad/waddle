@@ -70,7 +70,16 @@ int main(int argc, char** argv)
     Settings::loadToolOptions();
     QApplication::setWindowIcon(appIcon());
 
+    // A password prompt for a file opened below can take a while. Files that later launches send
+    // in the meantime open after it.
     SingleInstance instance;
+    bool started = false;
+    QList<std::pair<QStringList, QByteArray>> early;
+    QObject::connect(&instance, &SingleInstance::filesReceived, &app,
+                     [&](const QStringList& paths, const QByteArray& token) {
+                         if (started) MainWindow::openFromLauncher(paths, token);
+                         else early.append({paths, token});
+                     });
     if (!independent) instance.listen();
 
     auto* w = new MainWindow;
@@ -80,17 +89,8 @@ int main(int argc, char** argv)
     else
         w->openFiles(files);
 
-    QObject::connect(&instance, &SingleInstance::filesReceived, &app,
-                     [](const QStringList& paths, const QByteArray& token) {
-                         MainWindow* target = qobject_cast<MainWindow*>(QApplication::activeWindow());
-                         if (!target && !MainWindow::windows().isEmpty()) target = MainWindow::windows().last();
-                         if (!target || (Settings::openInNewWindow() && !paths.isEmpty())) {
-                             target = new MainWindow;
-                             target->show();
-                         }
-                         target->openFiles(paths);
-                         target->activateWithToken(token);
-                     });
+    started = true;
+    for (const auto& [paths, token] : early) MainWindow::openFromLauncher(paths, token);
     if (!independent) UpdateManager::instance()->startAutomaticChecks();
 
     const int rc = app.exec();

@@ -145,6 +145,7 @@ QNetworkRequest makeRequest(const QUrl& url, const char* accept)
     QNetworkRequest req(url);
     req.setRawHeader("User-Agent", "Waddle/" WADDLE_VERSION);
     req.setRawHeader("Accept", accept);
+    req.setRawHeader("Accept-Language", "en");   // else Qt sends the user's language
     req.setTransferTimeout(30000);   // no data for 30 s
     return req;
 }
@@ -184,6 +185,11 @@ UpdateDownloader::UpdateDownloader(const Update::Release& release, const QString
 {
     if (const Update::Asset* a = release.asset(assetName)) m_asset = *a;
     m_asset.name = assetName;
+}
+
+UpdateDownloader::~UpdateDownloader()
+{
+    if (!m_done && m_file.isOpen()) m_file.remove();   // Waddle quit during the download
 }
 
 void UpdateDownloader::start()

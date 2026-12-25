@@ -3,11 +3,13 @@
 
 #include "app/MainWindow.h"
 #include "app/PreferencesDialog.h"
+#include "app/SingleInstance.h"
 #include "app/Settings.h"
 #include "app/UpdateManager.h"
 #include "app/Updater.h"
 #include "mupdf/Document.h"
 #include "mupdf/MuContext.h"
+#include "present/PresentationWindow.h"
 #include "print/DocumentPrinter.h"
 #include "print/PrintDialog.h"
 #include "render/PageCache.h"
@@ -25,6 +27,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
+#include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
@@ -32,16 +35,20 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPdfWriter>
 #include <QPrinter>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QSpinBox>
 #include <QTabWidget>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTextEdit>
 #include <QScrollBar>
@@ -52,6 +59,7 @@
 #include <atomic>
 #include <csignal>
 #include <functional>
+#include <optional>
 #include <thread>
 #include <sys/resource.h>
 
@@ -198,9 +206,28 @@ private slots:
     void printDocument();
     void printPreview();
     void savedPdfReplacesTargetOnlyWhenDone();
+    void printPreviewWheel();
+    void printPreviewOfDamagedPage();
+    void printSheetCount();
+    void printingBlocksItsDialog();
+    void printLayoutOnWidePaper();
     void updateFeedParsing();
     void updateDownloadVerifiesChecksum();
     void updateReplacesAppImage();
+    void updateDownloadStoppedByQuitting();
+    void updateCheckAskedForDuringAutomaticOne();
+    void newWindowRestartsWithItsTabs();
+    void forwardedFileNames();
+    void presentationKeepsToExistingPages();
+    void presentationForgetsTypedNumber();
+    void zoomShortcutsAndBox();
+    void settingsReachEveryWindow();
+    void filesFromLauncher();
+    void sidebarActionFollowsRestoredState();
+    void ampersandsAndRecentFiles();
+    void fullScreenKeepsMaximized();
+    void sessionRestoresCurrentTab();
+    void unpluggedPresentationScreen();
     void mainWindowScreenshot();
     void updateInstallAndRestart();   // last: it quits every window
 
@@ -1938,8 +1965,7 @@ void WaddleTests::printPreview()
         const QSizeF a4(595.0, 842.0);
         const QMarginsF m(18.0, 18.0, 18.0, 18.0);
         const auto pAuto = DocumentPrinter::computePageLayout(
-            QRectF(0, 0, 800, 500), a4, m, DocumentPrinter::OrientationMode::Auto, DocumentPrinter::ScaleMode::Fit,
-            QPageLayout::Portrait);
+            QRectF(0, 0, 800, 500), a4, m, DocumentPrinter::OrientationMode::Auto, DocumentPrinter::ScaleMode::Fit);
         QCOMPARE(pAuto.rotation, 90);
 
         const auto pPortrait = DocumentPrinter::computePageLayout(
@@ -2070,6 +2096,248 @@ void WaddleTests::savedPdfReplacesTargetOnlyWhenDone()
         blank.fill(Qt::white);
         QVERIFY2(img != blank, qPrintable(QStringLiteral("page %1 is blank").arg(i + 1)));
     }
+}
+
+void WaddleTests::printPreviewWheel()
+{
+    PrintDialog dlg(openDoc(makePdf(QStringLiteral("print-wheel.pdf"), 5)), 0, QStringLiteral("print-wheel.pdf"));
+    const auto wheel = [&](int dy) {
+        const QPointF pos(100, 100);
+        QWheelEvent ev(pos, dlg.previewWidget()->mapToGlobal(pos), {}, {0, dy}, Qt::NoButton, {}, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(dlg.previewWidget(), &ev);
+    };
+    wheel(-120);
+    QCOMPARE(dlg.currentPreviewIndex(), 1);
+    // A touchpad sends a notch in small steps.
+    for (int i = 0; i < 8; ++i) wheel(-15);
+    QCOMPARE(dlg.currentPreviewIndex(), 2);
+    for (int i = 0; i < 8; ++i) wheel(15);
+    QCOMPARE(dlg.currentPreviewIndex(), 1);
+}
+
+void WaddleTests::printPreviewOfDamagedPage()
+{
+    // The page tree claims a page that doesn't exist.
+    PrintDialog dlg(openDoc(writeRawPdf(QStringLiteral("print-missing-page.pdf"), {
+        QStringLiteral("<< /Type /Catalog /Pages 2 0 R >>"), QStringLiteral("<< /Type /Pages /Kids [3 0 R] /Count 2 >>"),
+        QStringLiteral("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>")})), 0, QStringLiteral("missing-page.pdf"));
+    dlg.resize(980, 680);
+    dlg.show();
+    QTRY_VERIFY(dlg.hasRenderedPreview());
+    dlg.setCurrentPreviewIndex(1);
+    const QImage rendering = dlg.previewWidget()->grab().toImage();
+    QTRY_VERIFY(dlg.previewWidget()->grab().toImage() != rendering);   // no longer "Rendering preview…"
+    QVERIFY(!dlg.hasRenderedPreview());
+}
+
+void WaddleTests::printSheetCount()
+{
+    PrintDialog dlg(openDoc(makePdf(QStringLiteral("print-sheets.pdf"), 3)), 0, QStringLiteral("print-sheets.pdf"));
+    const auto sheets = [&](const QString& text) {
+        const auto labels = dlg.findChildren<QLabel*>();
+        return std::any_of(labels.cbegin(), labels.cend(), [&](const QLabel* l) { return l->text().endsWith(text); });
+    };
+    QVERIFY(sheets(QStringLiteral("· 3 sheets")));
+    for (QSpinBox* spin : dlg.findChildren<QSpinBox*>())
+        if (spin->maximum() == 999) spin->setValue(2);   // copies
+    QVERIFY(sheets(QStringLiteral("· 6 sheets")));
+}
+
+void WaddleTests::printingBlocksItsDialog()
+{
+    PrintDialog dlg(openDoc(makePdf(QStringLiteral("print-twice.pdf"), 2)), 0, QStringLiteral("print-twice.pdf"));
+    dlg.show();
+    std::optional<bool> enabled, progressEnabled;
+    QTimer::singleShot(0, &dlg, [&] {
+        enabled = dlg.printButton()->isEnabled();
+        progressEnabled = dlg.findChild<QProgressDialog*>()->isEnabled();
+    });
+    QString error;
+    QVERIFY2(dlg.printToPdfFile(m_dir.filePath(QStringLiteral("print-twice-out.pdf")), &error), qPrintable(error));
+    QCOMPARE(enabled, false);
+    QCOMPARE(progressEnabled, true);
+    QVERIFY(dlg.printButton()->isEnabled());
+}
+
+void WaddleTests::printLayoutOnWidePaper()
+{
+    // Ledger is 17 × 11 in even in portrait.
+    const QSizeF sheet = QPageLayout(QPageSize(QPageSize::Ledger), QPageLayout::Portrait, {}).fullRectPoints().size();
+    const auto place = DocumentPrinter::computePageLayout(QRectF(0, 0, 1224, 792), sheet, {},
+                                                          DocumentPrinter::OrientationMode::Portrait,
+                                                          DocumentPrinter::ScaleMode::Fit);
+    QCOMPARE(place.paperPt, QSizeF(1224, 792));
+    QCOMPARE(place.destPt, QRectF(0, 0, 1224, 792));
+}
+
+void WaddleTests::zoomShortcutsAndBox()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowActive(&w));
+    QVERIFY(w.openFile(makePdf(QStringLiteral("zoom.pdf"), 1)));
+    QTest::qWait(50);   // the saved state is applied from the event loop
+    DocumentView* view = w.findChild<DocumentView*>();
+    for (const Qt::Key key : {Qt::Key_Plus, Qt::Key_Equal}) {
+        view->setZoom(1.0);
+        QTest::keyClick(view, key, Qt::ControlModifier);
+        QVERIFY2(view->zoom() > 1.0, qPrintable(QKeySequence(key).toString()));
+    }
+
+    auto* box = w.findChild<QComboBox*>();
+    const auto type = [&](const QString& text) {
+        box->setFocus();
+        box->lineEdit()->selectAll();
+        QTest::keyClicks(box->lineEdit(), text);
+        QTest::keyClick(box->lineEdit(), Qt::Key_Return);
+    };
+    for (const int percent : {20, 12, 110}) {
+        type(QString::number(percent));
+        QCOMPARE(qRound(view->zoom() * 100), percent);
+        QCOMPARE(box->currentText(), QStringLiteral("%1%").arg(percent));
+    }
+    // What can't be applied as typed shows the zoom that is really used.
+    type(QStringLiteral("9999"));
+    QCOMPARE(box->currentText(), QStringLiteral("800%"));
+    type(QStringLiteral("abc"));
+    QCOMPARE(box->currentText(), QStringLiteral("800%"));
+    type(QStringLiteral("fit p"));   // completed to Fit Page
+    QCOMPARE(view->zoomMode(), DocumentView::ZoomMode::FitPage);
+}
+
+static QAction* actionWithText(const QWidget& w, const QString& text)
+{
+    for (QAction* a : w.actions())
+        if (a->text().remove(QLatin1Char('&')) == text) return a;
+    return nullptr;
+}
+
+void WaddleTests::settingsReachEveryWindow()
+{
+    MainWindow a, b;
+    a.show();
+    b.show();
+    QAction* darkA = actionWithText(a, QStringLiteral("Dark Pages"));
+    QAction* darkB = actionWithText(b, QStringLiteral("Dark Pages"));
+    QVERIFY(!darkB->isChecked());
+    darkA->trigger();
+    QVERIFY(darkB->isChecked());
+    darkB->trigger();
+    QVERIFY(!darkA->isChecked());
+
+    actionWithText(a, QStringLiteral("Pen"))->setEnabled(true);   // disabled without a document
+    actionWithText(b, QStringLiteral("Pen"))->setEnabled(true);
+    actionWithText(a, QStringLiteral("Pen"))->trigger();
+    actionWithText(b, QStringLiteral("Pen"))->trigger();
+    auto* widthA = a.findChild<QDoubleSpinBox*>();
+    auto* widthB = b.findChild<QDoubleSpinBox*>();
+    const double before = widthA->value();
+    widthA->setValue(before + 5);
+    QCOMPARE(widthB->value(), before + 5);
+    widthB->setValue(before);
+    QCOMPARE(widthA->value(), before);
+}
+
+void WaddleTests::filesFromLauncher()
+{
+    const QString a = makePdf(QStringLiteral("launched-a.pdf"), 1);
+    const QString b = makePdf(QStringLiteral("launched-b.pdf"), 1);
+    auto* first = new MainWindow;
+    first->show();
+    QVERIFY(first->openFile(a));
+    Settings::setOpenInNewWindow(true);
+    MainWindow::openFromLauncher({a}, {});   // already open: no empty window
+    QCOMPARE(MainWindow::windows().size(), 1);
+    MainWindow::openFromLauncher({b}, {});
+    QCOMPARE(MainWindow::windows().size(), 2);
+    Settings::setOpenInNewWindow(false);
+
+    // The window that has the file comes forward, not the last one.
+    QTRY_VERIFY(MainWindow::windows().last()->isActiveWindow());
+    MainWindow::openFromLauncher({a}, {});
+    QTRY_VERIFY(first->isActiveWindow());
+    for (MainWindow* w : MainWindow::windows()) delete w;
+}
+
+void WaddleTests::sidebarActionFollowsRestoredState()
+{
+    const QString path = makePdf(QStringLiteral("sidebar.pdf"), 1);
+    Settings::FileState hidden;
+    hidden.valid = true;
+    hidden.sidebarVisible = false;
+    Settings::setFileState(path, hidden);
+    MainWindow w;
+    w.show();
+    QVERIFY(w.openFile(path));
+    auto* tab = w.findChild<DocumentTab*>();
+    QTRY_VERIFY(!tab->sidebarVisible());
+    QAction* action = actionWithText(w, QStringLiteral("Show Sidebar"));
+    QVERIFY(!action->isChecked());
+    action->trigger();
+    QVERIFY(tab->sidebarVisible());
+}
+
+void WaddleTests::ampersandsAndRecentFiles()
+{
+    const QString path = makePdf(QStringLiteral("R&D.pdf"), 1);
+    MainWindow w;
+    w.show();
+    QVERIFY(w.openFile(path));
+    auto* tabs = w.findChild<QTabWidget*>();
+    QCOMPARE(tabs->tabText(0), QStringLiteral("R&&D.pdf"));
+    QVERIFY(w.windowTitle().contains(QStringLiteral("R&D.pdf")));
+
+    QMenu* recent = nullptr;
+    for (QMenu* m : w.findChildren<QMenu*>())
+        if (m->title() == QStringLiteral("Open &Recent")) recent = m;
+    QVERIFY(recent);
+    emit recent->aboutToShow();
+    QCOMPARE(recent->actions().first()->text(), QStringLiteral("R&&D.pdf"));
+    QCOMPARE(recent->actions().first()->toolTip(), path);
+    QVERIFY(recent->toolTipsVisible());
+}
+
+void WaddleTests::fullScreenKeepsMaximized()
+{
+    auto* w = new MainWindow;
+    w->showMaximized();
+    QVERIFY(QTest::qWaitForWindowExposed(w));
+    QAction* fullScreen = actionWithText(*w, QStringLiteral("Full Screen"));
+    fullScreen->trigger();
+    QVERIFY(w->isFullScreen());
+    fullScreen->trigger();
+    QVERIFY(!w->isFullScreen());
+    QVERIFY(w->isMaximized());
+    fullScreen->trigger();
+    w->close();   // the next window starts maximized, not in full screen
+    MainWindow next;
+    QVERIFY(next.isMaximized());
+    QVERIFY(!next.isFullScreen());
+    next.showNormal();
+    next.close();
+}
+
+void WaddleTests::sessionRestoresCurrentTab()
+{
+    const QString b = makePdf(QStringLiteral("session-b.pdf"), 1);
+    const QString c = makePdf(QStringLiteral("session-c.pdf"), 1);
+    Settings::setSession({{m_dir.filePath(QStringLiteral("deleted.pdf")), {}}, {b, {}}, {c, {}}}, 1);
+    MainWindow w;
+    w.show();
+    w.restoreSession();
+    auto* tabs = w.findChild<QTabWidget*>();
+    QCOMPARE(tabs->count(), 2);
+    QCOMPARE(tabs->tabText(tabs->currentIndex()), QStringLiteral("session-b.pdf"));
+    Settings::setSession({}, 0);
+}
+
+void WaddleTests::unpluggedPresentationScreen()
+{
+    Settings::setPresentationScreen(QStringLiteral("HDMI-9"));
+    PreferencesDialog dlg;
+    dlg.accept();
+    QCOMPARE(Settings::presentationScreen(), QStringLiteral("HDMI-9"));
+    Settings::setPresentationScreen(QString());
 }
 
 void WaddleTests::mainWindowScreenshot()
@@ -2241,6 +2509,120 @@ void WaddleTests::updateReplacesAppImage()
     QVERIFY(f.open(QIODevice::ReadOnly));
     QCOMPARE(f.readAll(), QByteArray("new"));
     QVERIFY(QFileInfo(target).isExecutable());
+}
+
+void WaddleTests::updateDownloadStoppedByQuitting()
+{
+    QTcpServer server;   // sends the start of the file, and then nothing
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    connect(&server, &QTcpServer::newConnection, &server, [&server] {
+        QTcpSocket* socket = server.nextPendingConnection();
+        connect(socket, &QTcpSocket::readyRead, socket, [socket] {
+            socket->write("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nstart");
+        });
+    });
+    const QString sums = m_dir.filePath(QStringLiteral("quit-SHA256SUMS"));
+    rewriteInPlace(sums, QByteArray(64, 'a') + "  file\n");
+    Update::Release release;
+    release.version = QStringLiteral("9.0.0");
+    release.assets = {{QStringLiteral("file"), QUrl(QStringLiteral("http://127.0.0.1:%1/").arg(server.serverPort()))},
+                      {QStringLiteral("SHA256SUMS"), QUrl::fromLocalFile(sums)}};
+    const QString dest = m_dir.filePath(QStringLiteral("quit.part"));
+    auto* downloader = new UpdateDownloader(release, QStringLiteral("file"), dest);
+    downloader->start();
+    QTRY_VERIFY(QFile::exists(dest));
+    delete downloader;
+    QVERIFY(!QFile::exists(dest));
+}
+
+void WaddleTests::updateCheckAskedForDuringAutomaticOne()
+{
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    qputenv("WADDLE_UPDATE_FEED", QByteArray("http://127.0.0.1:") + QByteArray::number(server.serverPort()));
+    UpdateManager::instance()->automaticCheck();
+    QTRY_VERIFY(server.hasPendingConnections());
+    QTcpSocket* socket = server.nextPendingConnection();
+    QByteArray request;
+    QTRY_VERIFY((request += socket->readAll()).endsWith("\r\n\r\n"));
+    // Nothing about the user: Qt adds the system's language unless it is set.
+    QVERIFY2(request.toLower().contains("\r\naccept-language: en\r\n"), request.constData());
+
+    MainWindow w;
+    w.show();
+    UpdateManager::instance()->checkNow(&w);
+    QString shown;
+    QTimer closer;
+    connect(&closer, &QTimer::timeout, this, [&] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            shown = box->text();
+            box->accept();
+        }
+    });
+    closer.start(20);
+    socket->write("HTTP/1.1 500 Error\r\nContent-Length: 0\r\n\r\n");
+    QTRY_VERIFY(shown.startsWith(QStringLiteral("Couldn't check for updates.")));
+    qunsetenv("WADDLE_UPDATE_FEED");
+}
+
+void WaddleTests::newWindowRestartsWithItsTabs()
+{
+    const QStringList files{makePdf(QStringLiteral("restart-a.pdf"), 1), makePdf(QStringLiteral("restart-b.pdf"), 1)};
+    MainWindow w;
+    w.openFiles(files);
+    QCOMPARE(MainWindow::restartArguments(), QStringList{QStringLiteral("--restore-session")});
+    MainWindow::setSessionSavingEnabled(false);
+    const QStringList args = MainWindow::restartArguments();
+    MainWindow::setSessionSavingEnabled(true);
+    QCOMPARE(args, QStringList{QStringLiteral("--new-window")} + files);
+}
+
+void WaddleTests::forwardedFileNames()
+{
+    const QByteArray runtime = qgetenv("XDG_RUNTIME_DIR");
+    QTemporaryDir dir;
+    qputenv("XDG_RUNTIME_DIR", QFile::encodeName(dir.path()));
+    SingleInstance instance;
+    instance.listen();
+    QSignalSpy received(&instance, &SingleInstance::filesReceived);
+    const QStringList files{QStringLiteral("/a dir/50% ü.pdf"), QStringLiteral("/a dir/50%\n#ü.pdf")};
+    QVERIFY(SingleInstance::forwardToRunningInstance(files));
+    QVERIFY(received.count() == 1 || received.wait(5000));
+    QCOMPARE(received.first().at(0).toStringList(), files);
+    qputenv("XDG_RUNTIME_DIR", runtime);
+}
+
+void WaddleTests::presentationKeepsToExistingPages()
+{
+    const QString path = makePdf(QStringLiteral("present-shrinks.pdf"), 5);
+    auto doc = openDoc(path);
+    PresentationWindow window(doc, 4, QGuiApplication::primaryScreen());
+    window.show();
+    rewriteInPlace(path, readFile(makePdf(QStringLiteral("present-short.pdf"), 2)));
+    doc->reload();
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    QSignalSpy finished(&window, &PresentationWindow::finished);
+    window.close();
+    QCOMPARE(finished.first().at(0).toInt(), 1);
+}
+
+void WaddleTests::presentationForgetsTypedNumber()
+{
+    PresentationWindow window(openDoc(makePdf(QStringLiteral("present-digits.pdf"), 9)), 0,
+                              QGuiApplication::primaryScreen());
+    window.setAttribute(Qt::WA_DeleteOnClose, false);
+    window.show();
+    QSignalSpy finished(&window, &PresentationWindow::finished);
+    QTest::keyClicks(&window, QStringLiteral("5"));
+    QTest::keyClick(&window, Qt::Key_Right);
+    QTest::keyClick(&window, Qt::Key_Return);   // the next page, not page 5
+    window.close();
+    QCOMPARE(finished.takeFirst().at(0).toInt(), 2);
+    window.show();
+    QTest::keyClicks(&window, QStringLiteral("7"));
+    QTest::keyClick(&window, Qt::Key_Return);
+    window.close();
+    QCOMPARE(finished.first().at(0).toInt(), 6);
 }
 
 // Help → Check for Updates… through Install and Restart, offscreen: a local feed,
