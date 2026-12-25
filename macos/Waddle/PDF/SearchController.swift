@@ -86,7 +86,7 @@ final class SearchController: NSObject, NSSearchFieldDelegate, NSMenuItemValidat
     @objc func toggleMatchCase(_ sender: Any?) { matchCase.toggle() }
     @objc func toggleWholeWord(_ sender: Any?) { wholeWord.toggle() }
 
-    /// Whether the characters on either side of a match are not part of a word.
+    /// Whether a match neither starts nor ends in the middle of a word.
     static func isWholeWord(_ sel: PDFSelection) -> Bool {
         guard let text = sel.string, let before = sel.copy() as? PDFSelection,
               let after = sel.copy() as? PDFSelection else { return true }
@@ -97,7 +97,7 @@ final class SearchController: NSObject, NSSearchFieldDelegate, NSMenuItemValidat
         let leading = before.selectionsByLine().count > lines ? nil : before.string?.dropLast(text.count).last
         let trailing = after.selectionsByLine().count > lines ? nil : after.string?.dropFirst(text.count).first
         let inWord: (Character?) -> Bool = { $0.map { $0.isLetter || $0.isNumber } ?? false }
-        return !inWord(leading) && !inWord(trailing)
+        return !(inWord(leading) && inWord(text.first)) && !(inWord(text.last) && inWord(trailing))
     }
 
     /// "Match 3 of 47", "No matches", or "" when not searching.

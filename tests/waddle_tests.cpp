@@ -1798,6 +1798,7 @@ void WaddleTests::searchOptionsIgnoreSpacing()
         QCOMPARE(doc->search(0, QStringLiteral("lazyduck"), options).size(), 0);
     }
     QCOMPARE(doc->search(0, QStringLiteral("lazy duck"), exact)[0].size(), 2);   // a quad on each line
+    QCOMPARE(doc->search(0, QStringLiteral(" duck "), exact).size(), 1);
 }
 
 void WaddleTests::searchOptionsRightToLeft()

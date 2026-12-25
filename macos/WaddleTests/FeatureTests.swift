@@ -74,6 +74,8 @@ final class FeatureTests: XCTestCase {
         let matches = doc.findString("cat", withOptions: [.caseInsensitive])
         XCTAssertEqual(matches.count, 4)
         XCTAssertEqual(matches.filter(SearchController.isWholeWord).count, 2, "also at the end of a line")
+        let spaced = doc.findString(" cat ", withOptions: [.caseInsensitive])
+        XCTAssertEqual(spaced.map(SearchController.isWholeWord), [true], "typed with spaces")
     }
 
     @MainActor private func finish(_ search: SearchController) {

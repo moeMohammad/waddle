@@ -637,9 +637,10 @@ QVector<QVector<QuadF>> Document::searchExact(int page, const QString& needle, S
     const auto inWord = [&text](int i) {
         return i >= 0 && i < text.size() && text[i].isLetterOrNumber();
     };
+    const auto splitsWord = [&inWord](int i) { return inWord(i - 1) && inWord(i); };
     for (int pos = text.indexOf(wanted, 0, cs); pos >= 0; pos = text.indexOf(wanted, pos + 1, cs)) {
         const int end = pos + int(wanted.size());
-        if (options.wholeWord && (inWord(pos - 1) || inWord(end))) continue;
+        if (options.wholeWord && (splitsWord(pos) || splitsWord(end))) continue;
         QVector<QuadF> quads;
         const fz_stext_line* line = nullptr;   // the one the last quad is on
         for (int i = pos; i < end; ++i) {
