@@ -193,7 +193,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
 
     @objc func exportAnnotations(_ sender: Any?) {
         guard let window, let pdf = pdfView.document else { return }
-        let title = waddleDocument.displayName ?? "Document"
+        let title: String = waddleDocument.displayName
         let panel = NSSavePanel()
         panel.nameFieldStringValue = (title as NSString).deletingPathExtension + " annotations.md"
         panel.beginSheetModal(for: window) { response in

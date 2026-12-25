@@ -1,6 +1,5 @@
 import AppKit
 import PDFKit
-import UniformTypeIdentifiers
 
 final class WaddleDocument: NSDocument {
     private(set) var pdf: PDFDocument?
@@ -17,9 +16,6 @@ final class WaddleDocument: NSDocument {
     }
 
     nonisolated override class var autosavesInPlace: Bool { false }
-    override class var readableTypes: [String] { [UTType.pdf.identifier] }
-    override class var writableTypes: [String] { [UTType.pdf.identifier] }
-    override class func isNativeType(_ type: String) -> Bool { true }
 
     // Loaded from data, not a URL: PDFKit reads URLs lazily, and safe-save replaces the file.
     // Concurrent reading is off, so NSDocument calls this on the main thread.
@@ -98,7 +94,6 @@ final class WaddleDocument: NSDocument {
 
     override func revert(toContentsOf url: URL, ofType typeName: String) throws {
         try super.revert(toContentsOf: url, ofType: typeName)
-        undoManager?.removeAllActions()
         windowController?.documentReloaded()
     }
 
@@ -148,7 +143,7 @@ final class WaddleDocument: NSDocument {
             throw CocoaError(.featureUnsupported)
         }
         configureDefaultPrintOrientationIfNeeded()
-        let info = (printInfo.copy() as? NSPrintInfo) ?? printInfo
+        let info = printInfo.copy() as! NSPrintInfo
         info.leftMargin = 0
         info.rightMargin = 0
         info.topMargin = 0
@@ -159,10 +154,8 @@ final class WaddleDocument: NSDocument {
         info.dictionary().addEntries(from: printSettings)
 
         let printable = printablePDF(from: pdf)
-        let view = PrintView(document: printable, printInfo: info, jobTitle: displayName ?? "Document")
+        let view = PrintView(document: printable, printInfo: info, jobTitle: displayName)
         let op = NSPrintOperation(view: view, printInfo: info)
-        op.showsPrintPanel = true
-        op.showsProgressPanel = true
         op.printPanel.options = [
             .showsCopies,
             .showsPageRange,
