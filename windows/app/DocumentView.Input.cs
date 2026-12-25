@@ -269,6 +269,7 @@ public sealed partial class DocumentView
             _boxEnd = PointOnPage(_boxPage, position);
             PageCanvas.Invalidate();
         } else if (_moving) {
+            if (!_dragged) return;   // a click can wobble
             var at = PointOnPage(_selectedPage, position);
             _moveDelta = new PagePoint(at.X - _moveStart.X, at.Y - _moveStart.Y);
             PageCanvas.Invalidate();

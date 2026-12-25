@@ -16,7 +16,6 @@ public sealed partial class DocumentView
     private const double MinBoxHeight = 6;
     private const double ClickBoxLines = 2.2;
     private const double ClickBoxCharacters = 16;
-    private const float MoveClickDistance = 0.5f;
 
     private AnnotationInfo? _selectedAnnotation;
     private int _selectedPage = -1;
@@ -123,6 +122,7 @@ public sealed partial class DocumentView
         _selectedPage = -1;
         _selectedAnnotation = null;
         _moving = false;
+        _moveDelta = default;
         if (page >= 0 && index >= 0) {
             _selectedAnnotation = Array.Find(_document.GetAnnotations(page), item => item.Index == index);
             if (_selectedAnnotation != null) _selectedPage = page;
@@ -160,7 +160,7 @@ public sealed partial class DocumentView
         _moving = false;
         var delta = _moveDelta;
         _moveDelta = default;
-        if (Math.Abs(delta.X) + Math.Abs(delta.Y) < MoveClickDistance) {   // just a click on it
+        if (!_dragged) {   // just a click on it
             if (_selectedAnnotation?.Type == AnnotationType.Text) _ = EditSelectedAsync();
             PageCanvas.Invalidate();
             return;
