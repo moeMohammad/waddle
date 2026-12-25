@@ -87,6 +87,7 @@ public:
     // Text
     QVector<QuadF> highlightSelection(int page, QPointF a, QPointF b);
     QString copySelection(int page, QPointF a, QPointF b);
+    QString pageText(int page, QVector<QuadF>* quads);   // all of it, in reading order; one quad per line
     void snapSelection(int page, QPointF& a, QPointF& b, int mode);   // FZ_SELECT_*
     QVector<QVector<QuadF>> search(int page, const QString& needle, SearchOptions options = {});
 

@@ -521,6 +521,29 @@ QString Document::copySelection(int page, QPointF a, QPointF b)
     return out;
 }
 
+QString Document::pageText(int page, QVector<QuadF>* quads)
+{
+    fz_context* ctx = MuContext::get();
+    std::lock_guard lk(m_mutex);
+    quads->clear();
+    fz_stext_page* st = textPageLocked(ctx, page);
+    if (!st) return {};
+    QString out;
+    for (fz_stext_block* block = st->first_block; block; block = block->next) {
+        if (block->type != FZ_STEXT_BLOCK_TEXT) continue;
+        for (fz_stext_line* line = block->u.t.first_line; line; line = line->next) {
+            if (!out.isEmpty()) out += QLatin1Char('\n');
+            quads->append(toQ(line->first_char->quad));
+            for (fz_stext_char* ch = line->first_char; ch; ch = ch->next) {
+                const char32_t c = ch->c < 32 ? QChar::ReplacementCharacter : char32_t(ch->c);
+                out += QString::fromUcs4(&c, 1);
+                addChar(quads->last(), ch->quad, line->dir);
+            }
+        }
+    }
+    return out;
+}
+
 void Document::snapSelection(int page, QPointF& a, QPointF& b, int mode)
 {
     fz_context* ctx = MuContext::get();
@@ -994,6 +1017,7 @@ bool Document::setAnnotColor(int page, int index, const QColor& color)
             pdf_set_annot_default_appearance(ctx, a, font, size, 3, rgb);
         } else {
             pdf_set_annot_color(ctx, a, 3, rgb);
+        }
         pdf_update_annot(ctx, a);
     });
 }

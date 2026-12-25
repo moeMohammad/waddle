@@ -1188,7 +1188,5 @@ void DocumentView::copySelection()
 
 void DocumentView::selectAll()
 {
-    const QRectF b = m_doc->pageBounds(m_currentPage);
-    m_selection->begin(m_currentPage, b.topLeft());
-    m_selection->update(b.bottomRight());
+    m_selection->selectPage(m_currentPage);
 }
