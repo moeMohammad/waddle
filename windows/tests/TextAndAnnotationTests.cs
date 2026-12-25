@@ -470,6 +470,27 @@ public class AnnotationTests : IDisposable
     }
 
     [Fact]
+    public void ChangingATextBoxKeepsItsFont()
+    {
+        var path = _folder.Write("times.pdf", TestPdf.CreateWithTextBox("/TiRo 12 Tf 0 g"));
+        using var document = Open(path);
+        document.SetAnnotationColor(0, 0, s_blue);
+        document.SetAnnotationFontSize(0, 0, 20);
+        document.Save();
+        Assert.Contains("/DA(/TiRo 20 Tf 0 0 1 rg)", File.ReadAllText(path));
+    }
+
+    [Theory]
+    [InlineData("1e50", 0)]
+    [InlineData("nan", 0)]
+    [InlineData("5e37", 5e37f)]
+    public void AnAbsurdFontSizeIsStillReadable(string size, float expected)
+    {
+        using var document = Open(_folder.Write("absurd.pdf", TestPdf.CreateWithTextBox($"/Helv {size} Tf 0 g")));
+        Assert.Equal(expected, Assert.Single(document.GetAnnotations(0)).FontSize);
+    }
+
+    [Fact]
     public void SaveAsMovesToTheNewFileAndLeavesTheOldOneAlone()
     {
         var path = Sample();

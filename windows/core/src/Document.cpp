@@ -46,7 +46,7 @@ void appendNumber(std::string& out, double value)
         out += "null";
         return;
     }
-    char text[40];
+    char text[64];   // the biggest float has 39 digits before the point
     std::snprintf(text, sizeof text, "%.4f", value);
     out += text;
 }
@@ -85,27 +85,32 @@ std::string colorHex(int components, const float c[4])
     return text;
 }
 
-std::string annotationColor(fz_context* ctx, pdf_annot* a)
-{
+// A text box's font, size and colour, from its /DA string.
+struct TextStyle {
+    const char* font = nullptr;
+    float size = 0;
     int components = 0;
-    float c[4] = {0, 0, 0, 0};
-    if (pdf_annot_type(ctx, a) == PDF_ANNOT_FREE_TEXT) {   // /C is the box; the text colour is in /DA
-        const char* font = nullptr;
-        float size = 0;
-        pdf_annot_default_appearance(ctx, a, &font, &size, &components, c);
-    } else {
-        pdf_annot_color(ctx, a, &components, c);
-    }
-    return colorHex(components, c);
+    float color[4] = {0, 0, 0, 0};
+};
+
+TextStyle textStyle(fz_context* ctx, pdf_annot* a)
+{
+    TextStyle style;
+    pdf_annot_default_appearance(ctx, a, &style.font, &style.size, &style.components, style.color);
+    if (!std::isfinite(style.size)) style.size = 0;   // MuPDF takes "1e50" and "nan" as they are
+    return style;
 }
 
-float annotationFontSize(fz_context* ctx, pdf_annot* a)
+std::string annotationColor(fz_context* ctx, pdf_annot* a)
 {
-    const char* font = nullptr;
-    float size = 0, color[4];
+    if (pdf_annot_type(ctx, a) == PDF_ANNOT_FREE_TEXT) {   // /C is the box; the text colour is in /DA
+        const TextStyle style = textStyle(ctx, a);
+        return colorHex(style.components, style.color);
+    }
     int components = 0;
-    pdf_annot_default_appearance(ctx, a, &font, &size, &components, color);
-    return size;
+    float c[4] = {0, 0, 0, 0};
+    pdf_annot_color(ctx, a, &components, c);
+    return colorHex(components, c);
 }
 
 bool isTextMarkup(int type)
@@ -217,7 +222,7 @@ int pageNumberOf(fz_context* ctx, fz_document* doc, fz_location location)
     return page;
 }
 
-void appendOutline(fz_context* ctx, fz_document* doc, fz_outline* item, std::string& out)
+void appendOutline(fz_context* ctx, fz_document* doc, fz_outline* item, std::string& out, int depth = 1)
 {
     out += '[';
     for (bool first = true; item; item = item->next, first = false) {
@@ -647,7 +652,7 @@ std::string Document::annotationsJson(int page, bool withText)
             out += ",\"lineWidth\":";
             appendNumber(out, pdf_annot_has_ink_list(ctx, a) ? pdf_annot_border_width(ctx, a) : 0);
             out += ",\"fontSize\":";
-            appendNumber(out, type == PDF_ANNOT_FREE_TEXT ? annotationFontSize(ctx, a) : 0);
+            appendNumber(out, type == PDF_ANNOT_FREE_TEXT ? textStyle(ctx, a).size : 0);
             out += ",\"quoted\":";
             if (withText && isTextMarkup(type)) {
                 char* quoted = markupText(ctx, text, a);
@@ -831,10 +836,12 @@ void Document::setAnnotationColor(int page, int index, wdl_color color)
     edit(page, "Change colour", [&](fz_context* ctx, pdf_page* p) {
         pdf_annot* a = nthAnnotation(ctx, p, index);
         if (!a) return;
-        if (pdf_annot_type(ctx, a) == PDF_ANNOT_FREE_TEXT)   // /C is the box; the text colour is in /DA
-            pdf_set_annot_default_appearance(ctx, a, kFreeTextFont, annotationFontSize(ctx, a), 3, components.data());
-        else
+        if (pdf_annot_type(ctx, a) == PDF_ANNOT_FREE_TEXT) {   // /C is the box; the text colour is in /DA
+            const TextStyle old = textStyle(ctx, a);
+            pdf_set_annot_default_appearance(ctx, a, old.font, old.size, 3, components.data());
+        } else {
             pdf_set_annot_color(ctx, a, 3, components.data());
+        }
         pdf_update_annot(ctx, a);
     });
 }
@@ -854,11 +861,8 @@ void Document::setAnnotationFontSize(int page, int index, float size)
     edit(page, "Change font size", [&](fz_context* ctx, pdf_page* p) {
         pdf_annot* a = nthAnnotation(ctx, p, index);
         if (!a) return;
-        const char* font = nullptr;
-        float oldSize = 0, color[4] = {0, 0, 0, 0};
-        int components = 0;
-        pdf_annot_default_appearance(ctx, a, &font, &oldSize, &components, color);
-        pdf_set_annot_default_appearance(ctx, a, kFreeTextFont, size, components, color);
+        const TextStyle old = textStyle(ctx, a);
+        pdf_set_annot_default_appearance(ctx, a, old.font, size, old.components, old.color);
         pdf_update_annot(ctx, a);
     });
 }
