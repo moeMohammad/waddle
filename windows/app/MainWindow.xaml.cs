@@ -120,7 +120,7 @@ public sealed partial class MainWindow : Window
         _pdfItems.Add(AddItem(file, "Export Annotations…", VirtualKey.None, None, () => _ = CurrentTab?.ExportAnnotationsAsync()));
         _documentItems.Add(AddItem(file, "Print…", VirtualKey.P, Ctrl, () => _ = PrintAsync()));
         file.Items.Add(new MenuFlyoutSeparator());
-        AddItem(file, "Quit", VirtualKey.Q, Ctrl, Close);
+        AddItem(file, "Quit", VirtualKey.Q, Ctrl, () => _ = App.Current?.QuitAsync(this));
 
         var edit = AddMenu("Edit");
         _undoItem = AddItem(edit, "Undo", VirtualKey.Z, Ctrl, () => CurrentTab?.Undo());

@@ -24,6 +24,7 @@ public sealed partial class DocumentTab : UserControl, IDisposable
     private long _lastSaveTicks;
     private bool _signatureWarningShown;
     private bool _saving;
+    private static bool s_asking;        // a close prompt is open in some window
 
     public DocumentTab(PdfDocument document, PageBounds[] pages, bool isPdf, WindowId window)
     {
@@ -238,11 +239,20 @@ public sealed partial class DocumentTab : UserControl, IDisposable
     {
         View.CommitTextBox();   // otherwise closing would lose it without a prompt
         if (!IsModified) return true;
-        return await Dialogs.UnsavedChanges(XamlRoot, DisplayName) switch {
-            SavePromptResult.Save => await SaveAsync(),
-            SavePromptResult.Discard => true,
-            _ => false,
-        };
+        if (s_asking) return false;   // closing again while the prompt is open mustn't ask twice
+        s_asking = true;
+        try {
+            do {
+                switch (await Dialogs.UnsavedChanges(XamlRoot, DisplayName)) {
+                case SavePromptResult.Discard: return true;
+                case SavePromptResult.Cancel: return false;
+                }
+                if (!await SaveAsync()) return false;
+            } while (HasUnsavedWork);   // something was added while it saved
+            return true;
+        } finally {
+            s_asking = false;
+        }
     }
 
     // ---- Annotations list ----------------------------------------------------------------

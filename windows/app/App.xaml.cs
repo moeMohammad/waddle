@@ -70,6 +70,12 @@ public partial class App : Application
         return true;
     }
 
+    /// <summary>File → Quit: like closing every window, starting with this one.</summary>
+    public async Task QuitAsync(MainWindow first)
+    {
+        if (await PrepareToQuitAsync(first)) QuitConfirmed();
+    }
+
     /// <summary>Closes every window without asking. Call after <see cref="PrepareToQuitAsync"/>.</summary>
     public void QuitConfirmed()
     {
