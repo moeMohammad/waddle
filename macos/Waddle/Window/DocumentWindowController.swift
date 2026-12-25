@@ -272,7 +272,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
             item.state = pdfView.zoomMode == .fitPage ? .on : .off
             return hasPDF
         case #selector(delete(_:)):
-            return pdfView.selected != nil
+            return pdfView.selected != nil && pdfView.commentingAllowed
         case #selector(findNext(_:)), #selector(findPrevious(_:)):
             return search.hasMatches
         case #selector(presentFromCurrentPage(_:)), #selector(presentFromStart(_:)):
@@ -303,6 +303,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
     }
 
     // MARK: NSWindowDelegate
+
+    /// Settings or another window may have changed the tool's colour.
+    func windowDidBecomeKey(_ notification: Notification) { toolChanged() }
 
     func windowWillClose(_ notification: Notification) {
         presentation?.stop()

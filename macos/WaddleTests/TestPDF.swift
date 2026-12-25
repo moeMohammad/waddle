@@ -38,11 +38,12 @@ enum TestPDF {
         return PDFDocument(data: data as Data)!
     }
 
-    /// One page of text that needs a password. The owner password lifts the ban on copying.
-    static func encrypted(user: String, owner: String) -> Data {
-        withText(["Secret"]).dataRepresentation(options: [
+    /// A PDF that needs a password. The owner password lifts the ban on copying.
+    static func encrypted(user: String, owner: String, permissions: PDFAccessPermissions = .allowsCommenting,
+                          _ pdf: PDFDocument = withText(["Secret"])) -> Data {
+        pdf.dataRepresentation(options: [
             PDFDocumentWriteOption.userPasswordOption: user, PDFDocumentWriteOption.ownerPasswordOption: owner,
-            PDFDocumentWriteOption.accessPermissionsOption: PDFAccessPermissions.allowsCommenting.rawValue,
+            PDFDocumentWriteOption.accessPermissionsOption: permissions.rawValue,
         ])!
     }
 

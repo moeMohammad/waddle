@@ -53,14 +53,26 @@ extension WaddlePDFView {
     }
 
     func endAnnotationDrag() {
-        guard let d = drag, let s = selected else { drag = nil; return }
-        drag = nil
+        defer { drag = nil }
+        guard let d = drag, let s = selected else { return }
         if d.moved {
-            editor.setBounds(s.annotation, s.annotation.bounds, from: d.original, on: s.page)
-            refreshOverlay()
+            registerMove()
         } else if AnnotationFactory.subtype(s.annotation) == "Text" {
             noteEditor.show(s.annotation, on: s.page, isNew: false)
         }
+    }
+
+    private func registerMove() {
+        guard let d = drag, d.moved, let s = selected else { return }
+        drag?.moved = false
+        editor.setBounds(s.annotation, s.annotation.bounds, from: d.original, on: s.page)
+        refreshOverlay()
+    }
+
+    /// A key can end a move or an erase before the mouse button is up. What it did so far becomes the undo step.
+    func registerInterruptedGesture() {
+        registerMove()
+        endErase()
     }
 
     // MARK: Changing an existing annotation
@@ -180,7 +192,7 @@ extension WaddlePDFView {
             noteEditor.show(hit.annotation, on: hit.page, isNew: false)
             return
         }
-        guard let page = page(for: p, nearest: true) else { return }
+        guard let page = page(for: p, nearest: false) else { return }
         let a = AnnotationFactory.note(at: convert(p, to: page), color: Preferences.color(for: .note))
         // Added without undo: the undo step is registered when the note gets text (NoteEditor).
         page.addAnnotation(a)

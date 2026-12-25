@@ -102,7 +102,6 @@ final class EditingTests: XCTestCase {
         view.endEditing()
         XCTAssertGreaterThan(text.bounds.height, 5 * 18)
         XCTAssertEqual(text.bounds.maxY, 540, accuracy: 0.01)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))       // ends the undo group
         XCTAssertEqual(doc.undoManager?.undoActionName, "Edit Text")
         doc.undoManager?.undo()
         XCTAssertEqual(text.bounds, NSRect(x: 72, y: 500, width: 200, height: 40))
@@ -122,5 +121,124 @@ final class EditingTests: XCTestCase {
             window.sendEvent(try XCTUnwrap(NSApp.nextEvent(matching: .keyDown, until: nil, inMode: .default, dequeue: true)))
         }
         XCTAssertNil(view.textBoxEditor)
+    }
+
+    // MARK: Mouse and keys
+
+    @MainActor private func key(_ characters: String, code: UInt16 = 0, in view: WaddlePDFView) throws {
+        view.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+            characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)))
+    }
+
+    @MainActor private func mouse(_ type: NSEvent.EventType, at p: NSPoint, in view: WaddlePDFView) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.mouseEvent(
+            with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: 0,
+            windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    }
+
+    @MainActor private func withHighlight() -> PDFDocument {
+        let pdf = TestPDF.blank(pages: 1)
+        pdf.page(at: 0)!.addAnnotation(AnnotationFactory.markup(
+            bounds: NSRect(x: 200, y: 500, width: 100, height: 20), type: .highlight, color: .yellow))
+        return pdf
+    }
+
+    /// Esc or a tool letter before the mouse button is up.
+    @MainActor func testKeyDuringAMoveKeepsItAsAnUndoStep() throws {
+        for (characters, code) in [("\u{1B}", 53), ("e", 14)] as [(String, UInt16)] {
+            let (doc, view, _) = try open(withHighlight())
+            let (page, highlight) = try firstAnnotation(doc.pdf)
+            let start = view.convert(NSPoint(x: 250, y: 510), from: page), end = NSPoint(x: start.x + 60, y: start.y)
+            view.mouseDown(with: try mouse(.leftMouseDown, at: start, in: view))
+            view.mouseDragged(with: try mouse(.leftMouseDragged, at: end, in: view))
+            XCTAssertGreaterThan(highlight.bounds.minX, 210)
+            let moved = highlight.bounds
+            try key(characters, code: code, in: view)
+            view.mouseDragged(with: try mouse(.leftMouseDragged, at: start, in: view))
+            view.mouseUp(with: try mouse(.leftMouseUp, at: start, in: view))
+            XCTAssertNil(view.drag)
+            if code == 53 { XCTAssertEqual(highlight.bounds, moved) }
+            XCTAssertEqual(doc.undoManager?.canUndo, true)
+            while doc.undoManager?.canUndo == true { doc.undoManager?.undo() }
+            XCTAssertEqual(highlight.bounds.minX, 200, accuracy: 0.01)
+            XCTAssertEqual(page.annotations.count, 1)
+        }
+    }
+
+    @MainActor func testToolKeyWhileErasingKeepsTheUndoStep() throws {
+        let (doc, view, _) = try open(withHighlight())
+        let (page, _) = try firstAnnotation(doc.pdf)
+        view.tool = .eraser
+        view.mouseDown(with: try mouse(.leftMouseDown, at: view.convert(NSPoint(x: 250, y: 510), from: page), in: view))
+        XCTAssertEqual(page.annotations.count, 0)
+        try key("s", in: view)
+        XCTAssertEqual(doc.undoManager?.canUndo, true)
+        doc.undoManager?.undo()
+        XCTAssertEqual(page.annotations.count, 1)
+    }
+
+    @MainActor func testNoteToolIgnoresClicksBesideThePage() throws {
+        let (doc, view, _) = try open(TestPDF.blank(pages: 1))
+        let page = try XCTUnwrap(doc.pdf?.page(at: 0))
+        view.zoomMode = .fitPage
+        view.layoutSubtreeIfNeeded()
+        let beside = NSPoint(x: 5, y: view.bounds.midY)
+        XCTAssertNil(view.page(for: beside, nearest: false))
+        view.placeOrEditNote(at: beside)
+        XCTAssertEqual(page.annotations.count, 0)
+    }
+
+    @MainActor func testPageMenuUsesTheAppsOwnZoomAndLayout() throws {
+        let (doc, view, _) = try open(TestPDF.blank(pages: 1))
+        view.zoomMode = .custom
+        let page = try XCTUnwrap(doc.pdf?.page(at: 0))
+        let click = try mouse(.rightMouseDown, at: view.convert(NSPoint(x: 300, y: 400), from: page), in: view)
+        let menu = try XCTUnwrap(view.menu(for: click))
+        let layouts = menu.items.compactMap(\.action).map(NSStringFromSelector).filter { $0.hasPrefix("_set") }
+        XCTAssertEqual(layouts, [], "PDFKit's own actions bypass zoomMode and twoUp")
+        for item in menu.items where item.target == nil && item.action != nil {
+            XCTAssertTrue(view.tryToPerform(item.action!, with: nil), item.title)
+        }
+        XCTAssertTrue(view.twoUp)
+        XCTAssertNotEqual(view.zoomMode, .custom)
+    }
+
+    // MARK: Toolbar
+
+    @MainActor private func toolbarItem<T: NSToolbarItem>(_ id: String, of view: WaddlePDFView) throws -> T {
+        try XCTUnwrap(view.window?.toolbar?.items.first { $0.itemIdentifier.rawValue == id } as? T)
+    }
+
+    @MainActor func testColourWellFollowsUndo() throws {
+        let (doc, view, _) = try open(withHighlight())
+        let (page, highlight) = try firstAnnotation(doc.pdf)
+        let well = try XCTUnwrap(toolbarItem("color", of: view).view as? NSColorWell)
+        view.selected = (highlight, page)
+        let before = well.color.hexString
+        view.editor.setColor(highlight, .red, on: page)
+        view.onSelectionChanged?()
+        XCTAssertNotEqual(well.color.hexString, before)
+        doc.undoManager?.undo()
+        XCTAssertEqual(well.color.hexString, before)
+    }
+
+    @MainActor func testPDFThatForbidsCommentingCantBeEdited() throws {
+        let data = TestPDF.encrypted(user: "user", owner: "owner", permissions: .allowsContentCopying, withHighlight())
+        let (doc, view, _) = try open(data, password: "user")
+        let (page, highlight) = try firstAnnotation(doc.pdf)
+        let window = try XCTUnwrap(view.window)
+        window.alphaValue = 0
+        window.orderFront(nil)
+        window.toolbar?.validateVisibleItems()
+        let group: NSToolbarItemGroup = try toolbarItem("tools", of: view)
+        XCTAssertEqual(group.subitems.map(\.isEnabled), ToolMode.allCases.map { !$0.editsAnnotations })
+        group.selectedIndex = ToolMode.highlight.rawValue
+        view.tool = .highlight
+        XCTAssertEqual(group.selectedIndex, ToolMode.select.rawValue)
+
+        view.selected = (highlight, page)
+        try key("\u{7F}", in: view)
+        XCTAssertEqual(doc.undoManager?.canUndo, false)
     }
 }

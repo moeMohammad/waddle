@@ -143,6 +143,7 @@ final class SidebarViewController: NSViewController {
     }
 
     private func removeAnnotation(_ row: Int) {
+        guard pdfView.commentingAllowed else { NSSound.beep(); return }
         let item = annotationItems[row]
         if pdfView.selected?.annotation === item.annotation { pdfView.selected = nil }
         pdfView.editor.remove(item.annotation, from: item.page, name: "Delete")
