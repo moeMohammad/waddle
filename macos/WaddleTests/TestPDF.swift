@@ -1,15 +1,16 @@
 import AppKit
 import PDFKit
 import XCTest
+@testable import Waddle
 
 @MainActor
 enum TestPDF {
     static let pageSize = NSSize(width: 612, height: 792)
 
-    static func blank(pages: Int = 2, size: NSSize = pageSize) -> PDFDocument {
+    static func blank(pages: Int = 2) -> PDFDocument {
         let doc = PDFDocument()
         for i in 0..<pages {
-            let img = NSImage(size: size, flipped: false) { r in
+            let img = NSImage(size: pageSize, flipped: false) { r in
                 NSColor.white.setFill(); r.fill(); return true
             }
             doc.insert(PDFPage(image: img)!, at: i)
@@ -96,6 +97,18 @@ enum TestPDF {
     static func defaultAppearances(in raw: String) -> String {
         let found = raw.components(separatedBy: "/DA").dropFirst().map { String($0.prefix(40)) }
         return found.isEmpty ? "no /DA in the file (compressed object streams?)" : found.map { "/DA\($0)" }.joined(separator: " | ")
+    }
+
+    /// An editor whose undo steps don't wait for the run loop: each `step` is one of them.
+    static func undoableEditor() -> (undo: UndoManager, editor: AnnotationEditor, step: (() -> Void) -> Void) {
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        let editor = AnnotationEditor(pdfView: nil, undoManager: undo)
+        return (undo, editor, { change in
+            undo.beginUndoGrouping()
+            change()
+            undo.endUndoGrouping()
+        })
     }
 
     static func tempURL(_ name: String = UUID().uuidString) -> URL {
