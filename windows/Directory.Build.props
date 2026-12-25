@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
-    <!-- The Windows app's version. Bump it for every release. -->
+    <!-- The version of all three apps. packaging/set-version.sh sets it (see docs/releasing.md). -->
     <Version>0.2.1</Version>
     <Platforms>x64</Platforms>
     <Nullable>enable</Nullable>

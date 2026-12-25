@@ -55,7 +55,7 @@ public sealed partial class DocumentView : UserControl, IDisposable
         _versions = new long[pages.Length];
         Array.Fill(_versions, _nextVersion = 1);
         IsPdf = isPdf;
-        _dispatcher = DispatcherQueue;   // kept because workers can't read the property
+        _dispatcher = DispatcherQueue;
         InitializeComponent();
         ActualThemeChanged += (_, _) => UpdateBackground();
         UpdateBackground();

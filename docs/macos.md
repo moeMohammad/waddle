@@ -117,14 +117,14 @@ NSApplication
       ├── FileWatcher
       └── DocumentWindowController (native window tabs)
            ├── ToolbarController
+           ├── SearchController
            └── DocumentSplitViewController
                 ├── SidebarViewController
                 └── ReaderViewController
                      └── WaddlePDFView
                           ├── OverlayView
                           ├── AnnotationEditor
-                          ├── NoteEditor, TextBoxEditor
-                          └── SearchController
+                          └── NoteEditor, TextBoxEditor
 PresentationController ── PresentationPDFView, sharing the tab's PDFDocument
 ```
 
@@ -142,7 +142,7 @@ PDF page space is in points with the origin at the **bottom left** of the page. 
 - PDFKit rewrites the whole file on save, which invalidates digital signatures, so `WaddleDocument` warns first. The warning is in `save(to:ofType:for:completionHandler:)`, which every save goes through: Save, Save As (after its panel) and the Save button of a close, quit or update prompt.
 
 ### PDFKit quirks the code works around
-`AnnotationRoundTripTests` covers each of these.
+`AnnotationRoundTripTests` covers these, except the search merging (`FeatureTests`) and the rotated thumbnails (`ViewThreadingTests`).
 - Highlight QuadPoints and ink paths are relative to the bounds.
 - A FreeText `/DA` that starts with `/` is written as a name, so it starts with the colour. macOS 26 ignores that value and writes its own string (`/Helvetica 12 Tf 0 0 1 rg`, sometimes after a line break), while macOS 27 writes it unchanged (`0.000 0.000 1.000 rg /Helv 12 Tf`). MuPDF parses both the same way. So tests check a `/DA`'s font, size and colour numbers (`TestPDF.hasDefaultAppearance`), not its exact bytes.
 - Moving an ink annotation read from a file needs its paths and colour set again (`AnnotationEditor.refreshAfterMove`).
@@ -154,19 +154,18 @@ PDF page space is in points with the origin at the **bottom left** of the page. 
 - The app has no entitlements file. Don't add `com.apple.security.app-sandbox` back: a sandboxed app can't replace its own bundle, and everything it downloads is quarantined, so every update would hit Gatekeeper's Open Anyway block. Don't set `LSFileQuarantineEnabled` in the Info.plist properties (`project.yml`) for the same reason.
 - Up to 0.2.0 the settings lived in `~/Library/Containers/io.github.moeMohammad.Waddle/Data/Library/Preferences/io.github.moeMohammad.Waddle.plist`. `SettingsMigration` runs in `applicationWillFinishLaunching` (before Finder opens or restored windows read any setting): if `didMigrateSandboxSettings` isn't set and that plist exists, it copies every key the normal domain doesn't have yet into `UserDefaults.standard`, then sets the flag. The app keeps nothing else in its container (no Application Support or Caches files of its own). Saved window state in the container isn't migrated, so the first launch without the sandbox opens no windows.
 - macOS may ask "Waddle would like to access data from other apps" the first time, because the ad-hoc signature changes with every build. Allowing it lets the settings migrate; refusing leaves the defaults. The flag is set either way.
-- Reopen Closed Tab opens the plain file URL; it no longer goes through the recent list for sandbox access. Open Recent uses NSDocumentController's list, whose bookmarks from the sandboxed versions should still resolve without the sandbox (not yet checked on a real upgrade).
+- Open Recent uses NSDocumentController's list, whose bookmarks from the sandboxed versions should still resolve without the sandbox.
 
 ### Updates
 The shared behaviour is in [shared-spec.md](shared-spec.md) (Updates). On the Mac:
 - **Menu and setting:** Waddle ▸ Check for Updates… (under About). Settings ▸ General ▸ "Check for updates automatically" (`checkForUpdatesAutomatically`, default on). `lastUpdateCheck` holds the time of the last *successful* check and `skippedUpdateVersion` the skipped version.
-- **When:** `UpdateController.start()` runs an automatic check 5 seconds after launch and then every hour. A run reaches the network only when the setting is on and the last successful check was 24 hours ago or more. Errors are silent and don't count as a check. If there's an update to offer while a presentation, a full-screen window, a modal window or a sheet is up, the run doesn't record the check, so the next hourly run asks again. Manual checks always show their result, including "You're using the latest version (X)." and errors.
-- **Feed:** `GET https://api.github.com/repos/moeMohammad/waddle/releases/latest` with an ephemeral URLSession (no cookies or cache), `Accept: application/vnd.github+json` and `User-Agent: Waddle/<version>`. Set `WADDLE_UPDATE_FEED` to a URL or file path to use another feed; with a local file feed the downloads don't have to be HTTPS.
-- **Prompt:** "Update Available", "Waddle <new> is available. You have <current>.", the release notes up to `## Downloads` (headings bold, bullets, inline Markdown reduced to text), and **Install and Restart** / **Skip This Version** / **Later** (Esc). When this copy can't update itself the first button is **Open Download Page** and the reason is shown: the app runs from `/AppTranslocation/` ("Move Waddle to the Applications folder to enable updates."), its folder isn't writable, the Mac isn't Apple silicon (checked with `hw.optional.arm64`, so a universal build under Rosetta still updates), or the release has no `Waddle-<v>-macos-arm64.dmg` or no `SHA256SUMS`.
+- **When:** `UpdateController.start()` runs an automatic check 5 seconds after launch and then every hour. The spec's "don't interrupt" also covers a modal window or a sheet. A run held back that way doesn't record the check, so the next hourly run asks again.
+- **Feed:** an ephemeral URLSession (no cookies or cache). `WADDLE_UPDATE_FEED` can be a URL or a file path; with a local file feed the downloads don't have to be HTTPS.
+- **Prompt:** Esc means Later. In the notes, headings are bold and inline Markdown is reduced to text. When this copy can't update itself the first button is **Open Download Page** and the reason is shown: the app runs from `/AppTranslocation/` ("Move Waddle to the Applications folder to enable updates."), its folder isn't writable, the Mac isn't Apple silicon (checked with `hw.optional.arm64`, so a universal build under Rosetta still updates), or the release has no `Waddle-<v>-macos-arm64.dmg` or no `SHA256SUMS`.
 - **Install:** download `SHA256SUMS`, then the dmg (`FileDownload`, progress window with Cancel) into a temporary folder, check the size and SHA-256, mount it with `hdiutil attach -nobrowse -readonly -noautoopen -mountpoint`, `ditto` its `Waddle.app` to a hidden `.Waddle-update-<uuid>.app` next to the running app (same volume, so the swap is a rename), detach, check the copy's bundle identifier and version, and run `xattr -dr com.apple.quarantine` on it.
 - **Quit and swap:** each edited document gets the normal Save / Don't Save / Cancel sheet (`canClose`). Cancel aborts the update and deletes the staged copy. Don't Save marks the document clean so quitting doesn't ask again; its window stays open and is restored from the file on disk. Then `NSApp.terminate`. In `applicationWillTerminate` the app starts `/bin/sh -c UpdateInstaller.swapScript` with its PID and the paths as arguments (nothing is pasted into the script). The script waits up to 60 seconds for the PID to exit, moves the old app to `.Waddle-old-<uuid>.app`, moves the staged copy into place (putting the old app back if that fails), deletes the old app and runs `open` on the app. If it couldn't swap, it writes `updateFailedVersion` with `defaults write` (the app sets it itself if the script can't start), and the next launch says so and offers the download page.
-- **Privacy:** Waddle contacts api.github.com about once a day to check for updates (after a failed check it tries again the next hour), sends only its version in the User-Agent, and the Settings checkbox turns it off. Downloads only happen after the user clicks Install and Restart.
 - Blocking work (`hdiutil`, `ditto`, hashing) runs in `Task.detached` and the helpers in `UpdateFeed`, `UpdateInstaller`, `UpdateVerification` and `FileDownload` are `nonisolated`. With approachable concurrency a plain `nonisolated async` function runs on the caller's actor, so it would block the main thread.
-- macOS's App Management protection may stop the swap for an app with no Team ID. The script then restores the old app and the next launch reports it. Not verified on a real install yet.
+- macOS's App Management protection may stop the swap for an app with no Team ID. The script then restores the old app and the next launch reports it.
 
 ---
 

@@ -21,8 +21,8 @@ Every download carries `LICENSE.txt`, [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_
 | MuPDF and its bundled libraries | AGPL-3.0, plus permissive licenses | Their license files, and MuPDF's source attached to the release |
 | Qt 6 (Linux) | LGPL-3.0, shared libraries | LGPL and GPL texts and a link to Qt's source. Users can replace the libraries by extracting the AppImage |
 | Bundled Linux system libraries | Mostly MIT, LGPL and BSD | The copyright file of each package |
-| Windows App SDK 2.6.5 and WebView2 loader (Windows) | Microsoft Software License Terms; WebView2 loader BSD 3-clause | Microsoft's `license.txt` and `NOTICE.txt` files. Microsoft's terms forbid removing them |
-| Win2D 1.4.0 (Windows) | Microsoft Software License Terms (the package ships only a link) | A file with the link to its terms |
+| Windows App SDK and WebView2 loader (Windows) | Microsoft Software License Terms; WebView2 loader BSD 3-clause | Microsoft's `license.txt` and `NOTICE.txt` files. Microsoft's terms forbid removing them |
+| Win2D (Windows) | Microsoft Software License Terms (the package ships only a link) | A file with the link to its terms |
 | .NET runtime (Windows) | MIT | `LICENSE.TXT` and `THIRD-PARTY-NOTICES.TXT` |
 | Visual C++ runtime (Windows) | Microsoft distributable code | Nothing extra is required |
 

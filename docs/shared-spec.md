@@ -8,8 +8,7 @@ Waddle is one product built as separate native apps that share no code. This fil
 |---|---|
 | Name | Waddle |
 | App ID | `io.github.moeMohammad.Waddle` |
-| Master logo | `logo.svg`, copied to `macos/shared/waddle.svg` and `data/icons/hicolor/scalable/apps/`. `windows/app/Assets/waddle.ico` is packed from the PNGs in `data/icons` |
-| Current version | 0.2.1 on Linux, macOS and Windows |
+| Master logo | `logo.svg`, copied to `data/icons/hicolor/scalable/apps/`. `macos/scripts/make-icons.sh` makes the Mac icon from it. `windows/app/Assets/waddle.ico` is packed from the PNGs in `data/icons` |
 
 ## Features
 
@@ -85,8 +84,9 @@ This is the contract that lets a file annotated in one app open correctly in ano
 - Links, form widgets and popups are never erased, moved or deleted. macOS edits only the six types above, while Linux and Windows also edit types such as squares, stamps and carets that other tools created.
 - View state stays out of the file. Rotation, zoom and page position are reader state, kept in the app's settings.
 - Nothing changes on disk without an explicit save. Saving keeps encrypted files encrypted, and warns before a save that would invalidate a digital signature.
+- If another program has changed the file since it was opened or last saved, saving asks before replacing that version.
 
-When you change how an annotation is written, check that the file still opens correctly in the other app's engine. `mutool` shows a file the way MuPDF sees it. `AnnotationRoundTripTests` on macOS and `annotateSaveReopen` on Linux cover the round trip within each app.
+When you change how an annotation is written, check that the file still opens correctly in the other engine (PDFKit on macOS, MuPDF on Linux and Windows). `mutool` shows a file the way MuPDF sees it. `AnnotationRoundTripTests` on macOS, `annotateSaveReopen` on Linux and `AnnotationsSurviveSavingAndReopening` on Windows cover the round trip within each app.
 
 ## Markdown export
 

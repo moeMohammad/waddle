@@ -4,7 +4,7 @@
 # Linux:   project(waddle VERSION …) in CMakeLists.txt, plus a <release> in the metainfo
 # macOS:   MARKETING_VERSION in macos/project.yml, and CURRENT_PROJECT_VERSION + 1
 # Windows: <Version> in windows/Directory.Build.props
-# Docs:    "Current version" in docs/shared-spec.md and docs/releasing.md
+# Docs:    "Current version" in docs/releasing.md
 # The release workflow refuses a tag that doesn't match the four build files. See docs/releasing.md.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -26,8 +26,6 @@ if ! grep -q "MARKETING_VERSION: \"$V\"" macos/project.yml; then
 fi
 
 sed -i -E "s|<Version>[0-9.]+</Version>|<Version>$V</Version>|" windows/Directory.Build.props
-
-sed -i -E "s/^\| Current version \| [0-9.]+ on Linux, macOS and Windows \|/| Current version | $V on Linux, macOS and Windows |/" docs/shared-spec.md
 
 if ! grep -q "^Current version: \*\*$V\*\*" docs/releasing.md; then
   sed -i -E "s/^Current version: \*\*[0-9.]+\*\* \(released [0-9-]+\)/Current version: **$V** (released $(date +%F))/" docs/releasing.md

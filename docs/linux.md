@@ -1,6 +1,6 @@
 # Waddle for Linux
 
-Read this before changing anything outside `macos/`. The Linux app lives at the repository root (`src/`, `tests/`, `data/`, `packaging/`, `CMakeLists.txt`). It is a Wayland-native PDF reader written in **C++20 + Qt 6 Widgets + MuPDF 1.26 (C API)**, with tabs, HiDPI rendering, search, text selection, PDF annotations with undo/redo, and a presentation mode.
+Read this before changing the Linux app. It lives at the repository root (`src/`, `tests/`, `data/`, `packaging/`, `CMakeLists.txt`). It is a Wayland-native PDF reader written in **C++20 + Qt 6 Widgets + MuPDF 1.26 (C API)**, with tabs, HiDPI rendering, search, text selection, PDF annotations with undo/redo, and a presentation mode.
 
 The owner uses the installed build every day as their PDF viewer. **Any change you make is only "done" once it's rebuilt, tested, and reinstalled on this machine** (see [Rebuild & install](#rebuild--install-do-this-after-every-change)).
 
@@ -52,7 +52,7 @@ Other rules for installing:
   ```bash
   XDG_CONFIG_HOME=/tmp/waddle-cfg QT_FORCE_STDERR_LOGGING=1 timeout 8 ./build/waddle --new-window some.pdf
   ```
-  This puts a window on the user's screen, so use it only for a brief, isolated smoke test. To see what the UI looks like, use the offscreen screenshot test instead of launching a window. For screenshots without a display, the test suite can render the main window offscreen:
+  This puts a window on the user's screen, so use it only for a brief, isolated smoke test. To see what the UI looks like, don't launch a window: the test suite renders the main window offscreen, with no display needed:
   ```bash
   cd build && QT_QPA_PLATFORM=offscreen WADDLE_SCREENSHOT_DIR=/tmp/shots \
     WADDLE_SAMPLE_PDF=/usr/share/doc/VirtualBox-7.2/UserManual.pdf ./waddle_tests mainWindowScreenshot
@@ -168,7 +168,7 @@ So `m_needsFullSave` forces a full rewrite after any undo, redo or failed save.
 
 Side effect: undo history resets after every save. `saveAs` does a full save, then reopens from the new path. Passwords are remembered so reopening can re-authenticate.
 
-`save()` warns first when it would invalidate signatures, which only a full rewrite does.
+`DocumentTab::save()` warns first when saving would invalidate signatures, which only a full rewrite does (`Document::saveBreaksSignatures`). Save As always rewrites, so it warns whenever the file has signatures.
 
 Rename **before** closing the document: if the rename fails, the open document is the only copy of the user's edits. `ReplacementFile` does the temp file and the rename. It writes through symlinks, keeps the old file's permissions, and refuses read-only files, because a rename over them would succeed.
 
@@ -184,7 +184,6 @@ Behaviour shared with the other apps is in [shared-spec.md](shared-spec.md#updat
 - Restart: `MainWindow::quitAll()` (the same code as File → Quit) saves the session and closes every window. After `app.exec()` returns, `main()` calls `SingleInstance::stop()`, so the new process doesn't hand its files back to the dying one, then starts the AppImage with the hidden `--restore-session` flag.
 - `AppRun` is the Waddle binary itself (no wrapper script), and the AppImage bundles Qt's OpenSSL TLS backend (`plugins/tls`), which HTTPS needs.
 - Settings: `updates/checkAutomatically`, `updates/lastCheck`, `updates/skippedVersion`. Independent `--new-window` instances never check.
-- Privacy: the check sends one request a day to `api.github.com`, with only `User-Agent: Waddle/<version>`. Preferences → "Check for updates automatically" turns it off.
 
 ### UI conventions
 - Every command is a `QAction` added to the main window itself, not only to a menu or the toolbar. Tool letter shortcuts (S H U K N T P E) are safe because text fields swallow printable keys through ShortcutOverride.
