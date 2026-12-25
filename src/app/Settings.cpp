@@ -33,12 +33,12 @@ FileState readState(QSettings& s)
 {
     FileState st;
     st.valid = s.contains("page");
-    st.page = s.value("page", 0).toInt();
-    st.zoomMode = s.value("zoomMode", 0).toInt();
-    st.zoom = s.value("zoom", 1.0).toDouble();
-    st.rotation = s.value("rotation", 0).toInt();
-    st.sidebarVisible = s.value("sidebar", true).toBool();
-    st.twoPage = s.value("twoPage", false).toBool();
+    st.page = s.value("page", st.page).toInt();
+    st.zoomMode = s.value("zoomMode", st.zoomMode).toInt();
+    st.zoom = s.value("zoom", st.zoom).toDouble();
+    st.rotation = s.value("rotation", st.rotation).toInt();
+    st.sidebarVisible = s.value("sidebar", st.sidebarVisible).toBool();
+    st.twoPage = s.value("twoPage", st.twoPage).toBool();
     return st;
 }
 }
@@ -167,7 +167,7 @@ int wheelSpeedPercent() { return wheelSpeed(); }
 
 void setWheelSpeedPercent(int percent)
 {
-    wheelSpeed() = std::clamp(percent, kMinWheelSpeed, kMaxWheelSpeed);
+    wheelSpeed() = percent;
     QSettings().setValue("wheelSpeedPercent", wheelSpeed());
 }
 
