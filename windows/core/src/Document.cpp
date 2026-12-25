@@ -307,7 +307,7 @@ void Document::adopt(fz_context* ctx, fz_document* fresh)
     fz_drop_document(ctx, m_doc);
     m_doc = fresh;
     m_pdf = pdf_specifics(ctx, m_doc);
-    m_usedUndo = false;
+    m_needsFullSave = false;
     if (m_pdf && m_ready) MU_TRY(ctx, pdf_enable_journal(ctx, m_pdf));
 }
 
@@ -901,7 +901,7 @@ void Document::undo()
     fz_context* ctx = muContext();
     std::lock_guard lock(m_mutex);
     if (!m_pdf) return;
-    m_usedUndo = true;
+    m_needsFullSave = true;
     MU_TRY(ctx, pdf_undo(ctx, m_pdf));
     m_lists.clear(ctx);   // we don't know which page changed
     m_texts.clear(ctx);
@@ -912,7 +912,7 @@ void Document::redo()
     fz_context* ctx = muContext();
     std::lock_guard lock(m_mutex);
     if (!m_pdf) return;
-    m_usedUndo = true;
+    m_needsFullSave = true;
     MU_TRY(ctx, pdf_redo(ctx, m_pdf));
     m_lists.clear(ctx);
     m_texts.clear(ctx);
@@ -942,7 +942,7 @@ bool Document::saveBreaksSignatures()
     fz_context* ctx = muContext();
     std::lock_guard lock(m_mutex);
     if (!hasSignaturesLocked(ctx)) return false;
-    if (m_usedUndo) return true;
+    if (m_needsFullSave) return true;
     volatile int incremental = 0;
     fz_try(ctx) { incremental = pdf_can_be_saved_incrementally(ctx, m_pdf); }
     fz_catch(ctx) { incremental = 0; }
@@ -963,6 +963,9 @@ void Document::writeAndReplace(fz_context* ctx, const std::string& target, bool 
         options.do_garbage = 1;
         options.do_compress = 1;
     }
+    // From here on MuPDF counts this save as done, even if it fails. Until the document is
+    // reopened, another incremental save would point at changes the file doesn't have.
+    m_needsFullSave = true;
     char failure[512] = "";
     fz_try(ctx) { pdf_save_document(ctx, m_pdf, temp.c_str(), &options); }
     fz_catch(ctx) { std::snprintf(failure, sizeof failure, "%s", fz_caught_message(ctx)); }
@@ -974,7 +977,6 @@ void Document::writeAndReplace(fz_context* ctx, const std::string& target, bool 
         files::replace(temp, target);
     } catch (const MuError&) {
         files::remove(temp);
-        m_usedUndo = true;   // MuPDF has seen this save, so the next one must be a full rewrite
         throw;
     }
 }
@@ -990,7 +992,7 @@ void Document::save()
     MU_TRY(ctx, incremental = pdf_can_be_saved_incrementally(ctx, m_pdf));
     // MuPDF 1.26 can drop redone changes from an incremental save, so
     // after any undo/redo the whole file is rewritten instead.
-    writeAndReplace(ctx, target, incremental != 0 && !m_usedUndo);
+    writeAndReplace(ctx, target, incremental != 0 && !m_needsFullSave);
     // MuPDF's state doesn't follow its own appends, so a second incremental
     // save into the same open document would corrupt the file. Reopen instead.
     adopt(ctx, openFile(ctx, m_path));

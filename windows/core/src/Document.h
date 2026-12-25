@@ -130,7 +130,7 @@ private:
     std::string m_path;
     std::string m_password;
     bool m_ready = false;       // finishOpen() done
-    bool m_usedUndo = false;    // undo/redo since (re)open: forces a full save
+    bool m_needsFullSave = false;   // undo, redo or a failed save since (re)open: an incremental save would be damaged
     fz_document* m_doc = nullptr;
     pdf_document* m_pdf = nullptr;
 
