@@ -286,6 +286,7 @@ void AnnotationController::selectAnnotation(int page, int index)
     m_selPage = -1;
     m_selInfo = {};
     m_moving = false;
+    m_moveDelta = {};
     if (page >= 0 && index >= 0) {
         for (const AnnotInfo& a : m_doc->annotations(page)) {
             if (a.index != index) continue;

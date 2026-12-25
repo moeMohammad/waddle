@@ -879,6 +879,7 @@ void DocumentView::stopGlide()
 
 void DocumentView::mousePressEvent(QMouseEvent* e)
 {
+    if (m_press != Press::None && e->buttons() != e->button()) return;   // a second button during a drag
     stopGlide();
     setFocus();
     const QPointF pos = e->position();
@@ -886,6 +887,7 @@ void DocumentView::mousePressEvent(QMouseEvent* e)
     m_dragging = false;
     m_pressAnnot = -1;
     m_press = Press::None;
+    m_pressButton = e->button();
 
     if (e->button() == Qt::MiddleButton || (e->button() == Qt::LeftButton && m_tool == ToolMode::Browse)) {
         m_press = Press::Pan;
@@ -996,6 +998,7 @@ void DocumentView::mouseMoveEvent(QMouseEvent* e)
 
 void DocumentView::mouseReleaseEvent(QMouseEvent* e)
 {
+    if (e->button() != m_pressButton) return;
     const QPointF pos = e->position();
     const Press press = m_press;
     m_press = Press::None;
@@ -1055,7 +1058,7 @@ void DocumentView::mouseReleaseEvent(QMouseEvent* e)
 
 void DocumentView::mouseDoubleClickEvent(QMouseEvent* e)
 {
-    if (e->button() != Qt::LeftButton) return;
+    if (e->buttons() != Qt::LeftButton) return;
     if (m_tool != ToolMode::Select && !toolMarksText(m_tool)) {
         mousePressEvent(e);
         return;
@@ -1102,6 +1105,7 @@ void DocumentView::keyPressEvent(QKeyEvent* e)
 
 void DocumentView::contextMenuEvent(QContextMenuEvent* e)
 {
+    if (m_press != Press::None) return;   // it would swallow the end of the drag
     QMenu menu(this);
     const QPointF pos = e->pos();
     const int page = pageAt(pos);

@@ -196,6 +196,8 @@ private slots:
     void saveCommitsOpenTextBox();
     void leavingTextBoxKeepsTheNewFocus();
     void textBoxContextMenu();
+    void abandonedMoveLeavesNoOffset();
+    void secondMouseButtonDuringStroke();
     void tripleClickMarksTheLineOnce();
     void externalLinkSchemes();
     void mouseMoveKeepsStatusMessages();
@@ -1495,6 +1497,52 @@ void WaddleTests::textBoxContextMenu()
     QVERIFY(!annots->isEditingTextBox());
     other.close();
     QCOMPARE(view.document()->annotations(0).size(), 1);
+}
+
+void WaddleTests::abandonedMoveLeavesNoOffset()
+{
+    auto doc = openDoc(makePdf(QStringLiteral("abandoned.pdf"), 1));
+    QVERIFY(doc->addNote(0, QPointF(200, 300), QStringLiteral("note"), Qt::yellow));
+    DocumentView view(doc);
+    view.resize(900, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    AnnotationController* annots = view.annotations();
+    const auto selected = [&] {
+        annots->selectAnnotation(0, 0);
+        QImage outline(900, 700, QImage::Format_ARGB32_Premultiplied);
+        outline.fill(Qt::transparent);
+        QPainter p(&outline);
+        annots->paintOverlay(p, 0);
+        return outline;
+    };
+    const QImage outline = selected();
+    annots->beginMove(QPointF(210, 310));
+    annots->updateMove(QPointF(260, 360));
+    annots->clearSelection();   // Escape
+    annots->endMove();
+    QCOMPARE(selected(), outline);
+}
+
+void WaddleTests::secondMouseButtonDuringStroke()
+{
+    auto doc = openDoc(makePdf(QStringLiteral("buttons.pdf"), 1));
+    DocumentView view(doc);
+    view.resize(900, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    view.setTool(ToolMode::Pen);
+    for (Qt::MouseButton other : {Qt::RightButton, Qt::MiddleButton}) {
+        sendMouse(view, QEvent::MouseButtonPress, {300, 300}, Qt::LeftButton, Qt::LeftButton);
+        sendMouse(view, QEvent::MouseMove, {350, 300}, Qt::NoButton, Qt::LeftButton);
+        sendMouse(view, QEvent::MouseButtonPress, {350, 300}, other, Qt::LeftButton | other);
+        sendMouse(view, QEvent::MouseButtonRelease, {350, 300}, other, Qt::LeftButton);
+        sendMouse(view, QEvent::MouseMove, {400, 300}, Qt::NoButton, Qt::LeftButton);
+        sendMouse(view, QEvent::MouseButtonRelease, {400, 300}, Qt::LeftButton, Qt::NoButton);
+    }
+    const auto strokes = doc->annotations(0);
+    QCOMPARE(strokes.size(), 2);
+    for (const AnnotInfo& a : strokes) QVERIFY(a.rect.width() * view.logicalScale() >= 100);
 }
 
 void WaddleTests::tripleClickMarksTheLineOnce()

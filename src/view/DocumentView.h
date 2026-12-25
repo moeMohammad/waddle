@@ -172,6 +172,7 @@ private:
 
     // input state
     Press m_press = Press::None;
+    Qt::MouseButton m_pressButton = Qt::NoButton;   // the one that ends m_press
     QPointF m_pressPos;
     QPoint m_panLast;
     int m_pressPage = -1;
