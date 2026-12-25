@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -72,6 +73,11 @@ public sealed partial class DocumentView
         var package = new DataPackage();
         package.SetText(text.Replace("\n", "\r\n"));
         Clipboard.SetContent(package);
+        try {
+            Clipboard.Flush();   // or the text goes when Waddle quits
+        } catch (COMException) {
+            // Another program has the clipboard open. The text stays while Waddle runs.
+        }
     }
 
     public void SelectAllOnPage()
