@@ -66,6 +66,26 @@ final class SavingTests: XCTestCase {
         XCTAssertEqual(try notes(in: url), ["Old and new"])
     }
 
+    /// AppKit closes the note's popover before it asks the document whether it can close.
+    @MainActor func testCloseButtonAsksAboutANoteStillOpen() throws {
+        let pdf = TestPDF.blank(pages: 1)
+        pdf.page(at: 0)!.addAnnotation(AnnotationFactory.note(at: NSPoint(x: 300, y: 400), color: .yellow, contents: "Old"))
+        let (doc, view, _) = try open(pdf)
+        let window = try XCTUnwrap(doc.windowForSheet)
+        window.alphaValue = 0
+        window.orderFront(nil)                                  // AppKit skips the popover of a window that isn't shown
+        let page = try XCTUnwrap(doc.pdf?.page(at: 0))
+        let note = try XCTUnwrap(page.annotations.first { AnnotationFactory.subtype($0) == "Text" })
+        view.noteEditor.show(note, on: page, isNew: false)
+        try type(" and new", into: view)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.5))
+        window.performClose(nil)
+        wait { window.attachedSheet != nil }
+        XCTAssertNotNil(window.attachedSheet, "closing must ask about the note")
+        XCTAssertEqual(note.contents, "Old and new")
+        if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) }
+    }
+
     /// The first popover's closing animation is still running when the second note opens.
     @MainActor func testOpeningAnotherNoteKeepsBothTexts() throws {
         let (doc, view, _) = try open(TestPDF.blank(pages: 1))

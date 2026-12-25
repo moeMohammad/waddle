@@ -109,7 +109,9 @@ final class WaddleDocument: NSDocument {
     /// marks the document edited only when the event ends, which is too late for a save or close.
     func commitEditing() {
         guard let view = windowController?.pdfView else { return }
-        let changed = view.hasUncommittedText
+        // An open undo group means that something was committed in this same event: the close button
+        // closes a note's popover first.
+        let changed = view.hasUncommittedText || (undoManager?.groupingLevel ?? 0) > 0
         view.endEditing()
         if changed { updateChangeCount(.changeDone) }
     }
