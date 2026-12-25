@@ -100,6 +100,9 @@ if(WADDLE_BUILD_TESTS)
     target_link_libraries(waddle_tests PRIVATE waddle_core Qt6::Test)
     add_test(NAME waddle_tests COMMAND waddle_tests)
     set_tests_properties(waddle_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    # Pixel alignment again, as on a screen scaled to 125%.
+    add_test(NAME fractional_scale COMMAND waddle_tests scrolledPagePixels)
+    set_tests_properties(fractional_scale PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.25")
   endif()
 endif()
 

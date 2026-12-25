@@ -37,6 +37,7 @@
 #include <QPdfWriter>
 #include <QPrinter>
 #include <QPushButton>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QSpinBox>
 #include <QTabWidget>
@@ -46,8 +47,10 @@
 #include <QWheelEvent>
 #include <QtTest>
 
+#include <atomic>
 #include <csignal>
 #include <functional>
+#include <thread>
 #include <sys/resource.h>
 
 namespace {
@@ -90,6 +93,9 @@ int countPixels(const QImage& img, const std::function<bool(QColor)>& matches)
         for (int x = 0; x < img.width(); ++x) n += matches(img.pixelColor(x, y));
     return n;
 }
+
+bool isBlue(QColor c) { return c.blue() > 150 && c.red() < 100 && c.green() < 100; }
+bool isRed(QColor c) { return c.red() > 150 && c.green() < 100 && c.blue() < 100; }
 
 // Makes writes past `bytes` in any file fail, like a full disk.
 class FileSizeLimit {
@@ -312,8 +318,7 @@ void WaddleTests::openOtherFormats()
         doc->finishOpen();
         QVERIFY2(!doc->isPdf() && doc->pageCount() == 1, name);
         const QImage img = RenderQueue::render(doc.get(), 0, doc->pageBounds(0), 1.0, 0, false, {});
-        const int pixels = countPixels(img, [](QColor c) { return c.red() > 200 && c.green() < 50 && c.blue() < 50; });
-        QVERIFY2(pixels > 10000, name);
+        QVERIFY2(countPixels(img, isRed) > 10000, name);
     }
 }
 
@@ -327,7 +332,16 @@ void WaddleTests::render()
         QVERIFY(!img.isNull());
         const QSize expected = RenderQueue::pagePixelSize(b, 1.5, rot);
         QCOMPARE(img.size(), expected);
-        if (rot % 180) QVERIFY(img.width() > img.height());
+        const QSize a4 = rot % 180 ? QSize(1263, 893) : QSize(893, 1263);   // 595 × 842 pt at 1.5
+        QVERIFY(qAbs(img.width() - a4.width()) <= 1 && qAbs(img.height() - a4.height()) <= 1);
+        // The blue rectangle at the bottom left of the page goes round clockwise.
+        QRect blue;
+        for (int y = 0; y < img.height(); ++y)
+            for (int x = 0; x < img.width(); ++x)
+                if (isBlue(img.pixelColor(x, y))) blue |= QRect(x, y, 1, 1);
+        QVERIFY(!blue.isEmpty());
+        QCOMPARE(blue.center().x() < img.width() / 2, rot == 0 || rot == 90);
+        QCOMPARE(blue.center().y() < img.height() / 2, rot == 90 || rot == 180);
         // Something dark was drawn (the text).
         int dark = 0;
         for (int y = 0; y < img.height(); y += 3)
@@ -339,7 +353,7 @@ void WaddleTests::render()
     const QImage full = RenderQueue::render(doc.get(), 0, b, 2.0, 0, false, {});
     const QImage tile = RenderQueue::render(doc.get(), 0, b, 2.0, 0, false, QRect(256, 256, 512, 512));
     QCOMPARE(tile.size(), QSize(512, 512));
-    QCOMPARE(tile.pixel(100, 100), full.pixel(356, 356));
+    QCOMPARE(tile, full.copy(256, 256, 512, 512));
     // Dark mode inverts luminance: the white background becomes dark.
     const QImage darkImg = RenderQueue::render(doc.get(), 0, b, 0.5, 0, true, {});
     QVERIFY(qGray(darkImg.pixel(2, 2)) < 50);
@@ -377,7 +391,9 @@ void WaddleTests::searchController()
     QCOMPARE(sc.count(), 6);
     QVERIFY(sc.current());
     QCOMPARE(sc.current()->page, 3);   // first match at/after the starting page
+    current.clear();
     sc.next();
+    QCOMPARE(current.count(), 1);   // makes the view scroll to the match
     QCOMPARE(sc.current()->page, 4);
     sc.next();
     sc.next();
@@ -632,9 +648,11 @@ void WaddleTests::scrolledPagePixels()
         const QImage page = PageCache::instance().get(key);
         QImage painted = view.viewport()->grab().toImage().convertToFormat(page.format());
         painted.setDevicePixelRatio(1);   // compare raw pixels with the cache
-        const QPoint origin = (view.pageViewRect(0).topLeft() * dpr).toPoint();
-        // The first line of text must match the cached pixels exactly, even
-        // on a fractional-scale screen and when the page is tiled.
+        const QPointF exactOrigin = view.pageViewRect(0).topLeft() * dpr;
+        const QPoint origin = exactOrigin.toPoint();
+        QVERIFY2((exactOrigin - origin).manhattanLength() < 1e-6, "the page is between two physical pixels");
+        // The visible part must match the cached pixels exactly, even when the
+        // page is tiled and on a fractional-scale screen (ctest also runs this at 125%).
         const QRect sample = QRect(origin, page.size()).intersected(painted.rect());
         QVERIFY(!sample.isEmpty());
         QCOMPARE(painted.copy(sample), page.copy(sample.translated(-origin)));
@@ -1276,6 +1294,19 @@ void WaddleTests::tryLinksDoesNotBlock()
     QVector<LinkInfo> links;
     QVERIFY(doc->tryLinks(0, &links));
     QVERIFY(links.isEmpty());
+
+    // While a worker keeps the document busy, it gives up instead of waiting.
+    std::atomic<bool> stop{false};
+    std::thread worker([&] {
+        while (!stop) doc->search(0, QStringLiteral("lazy duck"));
+    });
+    bool gaveUp = false;
+    QElapsedTimer timer;
+    timer.start();
+    while (!gaveUp && timer.elapsed() < 3000) gaveUp = !doc->tryLinks(0, &links);
+    stop = true;
+    worker.join();
+    QVERIFY(gaveUp);
 }
 
 void WaddleTests::wheelZoomWithCtrlAndSuper()
@@ -1593,6 +1624,7 @@ void WaddleTests::wheelSpeedPreference()
     speed->setValue(150);
     QCOMPARE(Settings::wheelSpeedPercent(), 100);
     dlg.accept();
+    QCOMPARE(QSettings().value(QStringLiteral("wheelSpeedPercent")).toInt(), 150);
     PreferencesDialog reopened;
     QCOMPARE(reopened.findChild<QSpinBox*>()->value(), 150);
 
