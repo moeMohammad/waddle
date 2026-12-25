@@ -91,6 +91,7 @@ public sealed partial class DocumentView
     private void ClearSelection()
     {
         if (_selectionPage < 0) return;
+        _selecting = false;   // Escape can come in the middle of a drag
         _selectionPage = -1;
         _selectionQuads = [];
         PageCanvas.Invalidate();
