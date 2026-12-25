@@ -134,13 +134,14 @@ final class SavingTests: XCTestCase {
         UserDefaults.standard.set(false, forKey: Preferences.Key.rememberLastPage)
         defer { UserDefaults.standard.removeObject(forKey: Preferences.Key.rememberLastPage) }
         let (doc, view, url) = try open(TestPDF.blank(pages: 5))
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))        // the reader goes to the first page
+        var opened = false
+        DispatchQueue.main.async { opened = true }      // after the reader's own block, which goes to the first page
+        wait { opened }
         view.scaleFactor = 2
         view.go(to: try XCTUnwrap(doc.pdf?.page(at: 3)))
         doc.setViewRotation(90)
         let isOnPage4 = { view.currentPage.flatMap { view.document?.index(for: $0) } == 3 }
         wait(for: isOnPage4)
-        XCTAssertTrue(isOnPage4(), "before the reload")
         try replace(url, pages: 6) { view.document?.pageCount == 6 }
         wait(for: isOnPage4)
         XCTAssertEqual(view.document?.pageCount, 6)

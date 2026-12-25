@@ -17,5 +17,5 @@ Differences between the apps are listed in [docs/shared-spec.md](docs/shared-spe
 
 ## Windows
 
-- Check on a Windows PC: the print dialog's preview and a print, which changed and can't run in CI, then `install.ps1`.
+- Check on a Windows PC: the print dialog's preview, cancelling during it, a print and one that fails partway, which changed and can't run in CI. Then `install.ps1`, and dropping a mail attachment or a zip entry on the window.
 - Polish: a resizable sidebar, remembering the window size, hiding the cursor during presentations, and a way to cancel a print.
