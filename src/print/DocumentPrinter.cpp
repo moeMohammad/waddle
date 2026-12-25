@@ -12,7 +12,10 @@
 #include <QImage>
 #include <QMetaObject>
 #include <QPageLayout>
+#include <QPageRanges>
 #include <QPainter>
+#include <QPdfWriter>
+#include <QPrintEngine>
 #include <QPrintDialog>
 #include <QPrinter>
 #include <QPrinterInfo>
@@ -29,6 +32,8 @@ namespace DocumentPrinter {
 namespace {
 constexpr double kPointsPerInch = 72.0;
 constexpr double kMaxRenderDpi = 300.0;   // finer printers need huge images for no visible gain
+// Extra options for CUPS: names and values in turn. PPK_CupsOptions in Qt's private qcups_p.h.
+constexpr auto kCupsOptions = QPrintEngine::PrintEnginePropertyKey(0xfe00);
 
 struct DiscoveryState {
     std::mutex mutex;
@@ -195,7 +200,19 @@ PagePlacement computePageLayout(const QRectF& pageBoundsPt, const QSizeF& basePa
     return out;
 }
 
-QVector<int> collectPages(const QPrinter& printer, int pageCount, int currentPage)
+// Removes an option the system dialog set for CUPS and returns its value.
+static QString takeCupsOption(QPrinter& printer, const QString& name)
+{
+    QStringList options = printer.printEngine()->property(kCupsOptions).toStringList();
+    const qsizetype i = options.indexOf(name);
+    if (i < 0) return {};
+    const QString value = options.value(i + 1);
+    options.remove(i, 2);
+    printer.printEngine()->setProperty(kCupsOptions, options);
+    return value;
+}
+
+QVector<int> collectPages(QPrinter& printer, int pageCount, int currentPage)
 {
     QVector<int> base;
     switch (printer.printRange()) {
@@ -218,6 +235,22 @@ QVector<int> collectPages(const QPrinter& printer, int pageCount, int currentPag
         base.reserve(pageCount);
         for (int p = 0; p < pageCount; ++p) base.append(p);
         break;
+    }
+
+    // CUPS would apply the dialog's "Pages" and "Page Set" to the pages of the job, which aren't
+    // those of the document once some are left out or the order is reversed.
+    const QPageRanges ranges = QPageRanges::fromString(takeCupsOption(printer, QStringLiteral("page-ranges")));
+    if (!ranges.isEmpty()) {
+        base.clear();
+        for (int p = 0; p < pageCount; ++p)
+            if (ranges.contains(p + 1)) base.append(p);
+    }
+    const QString pageSet = takeCupsOption(printer, QStringLiteral("page-set"));
+    if (pageSet == QLatin1String("odd") || pageSet == QLatin1String("even")) {
+        // Qt swaps the two for a range that starts on an even page, as CUPS would count from there.
+        const bool swapped = printer.printRange() == QPrinter::PageRange && printer.fromPage() % 2 == 0;
+        const bool odd = (pageSet == QLatin1String("odd")) != swapped;
+        base.removeIf([odd](int p) { return ((p + 1) % 2 == 1) != odd; });
     }
 
     if (printer.pageOrder() == QPrinter::LastPageFirst) std::reverse(base.begin(), base.end());

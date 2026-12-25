@@ -51,7 +51,8 @@ struct PrinterEntry {
 
 // Returns the 0-based page indices to send to the printer, honoring the dialog's
 // range, page order and (when the printer driver cannot) copy count / collation.
-QVector<int> collectPages(const QPrinter& printer, int pageCount, int currentPage);
+// Takes over the page selection that the system dialog leaves to CUPS.
+QVector<int> collectPages(QPrinter& printer, int pageCount, int currentPage);
 
 // The page sequence of `copies` copies: 1 2 1 2 if collated, else 1 1 2 2.
 QVector<int> repeatPages(const QVector<int>& pages, int copies, bool collate);
