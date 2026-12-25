@@ -29,6 +29,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
@@ -47,6 +48,7 @@
 #include <QWheelEvent>
 #include <QtTest>
 
+#include <algorithm>
 #include <atomic>
 #include <csignal>
 #include <functional>
@@ -95,6 +97,7 @@ int countPixels(const QImage& img, const std::function<bool(QColor)>& matches)
 }
 
 bool isBlue(QColor c) { return c.blue() > 150 && c.red() < 100 && c.green() < 100; }
+bool isColored(QColor c) { return c.saturation() > 30 && c.value() > 30; }
 bool isRed(QColor c) { return c.red() > 150 && c.green() < 100 && c.blue() < 100; }
 
 // Makes writes past `bytes` in any file fail, like a full disk.
@@ -1698,6 +1701,27 @@ void WaddleTests::printDocument()
     auto range = printToPdf(doc.get(), QStringLiteral("printed-range.pdf"), {1, 2});
     QVERIFY(range);
     QCOMPARE(range->pageCount(), 2);
+    const auto printedPage = [](Document* d, int page) {
+        return RenderQueue::render(d, page, d->pageBounds(page), 1.0, 0, false, {});
+    };
+    QCOMPARE(printedPage(range.get(), 0), printedPage(all.get(), 1));
+    QCOMPARE(printedPage(range.get(), 1), printedPage(all.get(), 2));
+    QVERIFY(printedPage(range.get(), 0) != printedPage(range.get(), 1));
+
+    // Grayscale comes from the options, even on a printer set to color.
+    {
+        const QString out = m_dir.filePath(QStringLiteral("printed-gray.pdf"));
+        QPrinter printer(QPrinter::HighResolution);
+        printer.setOutputFormat(QPrinter::PdfFormat);
+        printer.setOutputFileName(out);
+        DocumentPrinter::PrintOptions options;
+        options.grayscale = true;
+        QVERIFY(DocumentPrinter::printPages(doc.get(), printer, {1}, options));
+        auto gray = Document::open(out);
+        gray->finishOpen();
+        QVERIFY(countPixels(printedPage(all.get(), 1), isColored) > 0);
+        QCOMPARE(countPixels(printedPage(gray.get(), 0), isColored), 0);
+    }
 
     // Annotations must appear in the printed output.
     const QString plainPath = makePdf(QStringLiteral("print-plain.pdf"), 1);
@@ -1777,11 +1801,13 @@ void WaddleTests::printPreview()
         QVERIFY(!err.isEmpty());
     }
 
-    // Unified PrintDialog opens fast (no synchronous CUPS stall) with live async preview.
+    // The dialog opens fast, before the printers are found. (A CUPS query that
+    // blocks only shows up here as a slow open, on a machine where CUPS is slow.)
     const QString srcPath = makePdf(QStringLiteral("preview-src.pdf"), 4, true);
     auto doc = Document::open(srcPath);
     doc->finishOpen();
-    QVERIFY(doc->addFreeText(2, QRectF(80, 250, 350, 80), QStringLiteral("Preview annotation"), 32.0f, Qt::blue));
+    QVERIFY(doc->addFreeText(2, QRectF(80, 250, 350, 80), QStringLiteral("Preview annotation"), 32.0f, Qt::red));
+    const bool printersKnown = !DocumentPrinter::cachedPrinters().isEmpty();
 
     QElapsedTimer openTimer;
     openTimer.start();
@@ -1789,6 +1815,10 @@ void WaddleTests::printPreview()
     dlg.show();
     const qint64 openMs = openTimer.elapsed();
     QVERIFY2(openMs < 400, qPrintable(QStringLiteral("PrintDialog took %1 ms to open").arg(openMs)));
+    const auto labels = dlg.findChildren<QLabel*>();
+    QCOMPARE(std::any_of(labels.cbegin(), labels.cend(), [](const QLabel* l) {
+        return l->isVisible() && l->text() == QStringLiteral("Searching for printers…");
+    }), !printersKnown);
     QVERIFY(QTest::qWaitForWindowExposed(&dlg));
     QCOMPARE(dlg.previewPageCount(), 4);
     QCOMPARE(dlg.currentPreviewIndex(), 2);
@@ -1797,14 +1827,7 @@ void WaddleTests::printPreview()
     QTRY_VERIFY(dlg.hasRenderedPreview());
     const QImage shot = dlg.previewWidget()->grab().toImage();
     QVERIFY(!shot.isNull());
-    bool hasBlueInk = false;
-    for (int y = 0; y < shot.height() && !hasBlueInk; y += 3) {
-        for (int x = 0; x < shot.width() && !hasBlueInk; x += 3) {
-            const QColor c = shot.pixelColor(x, y);
-            if (c.blue() > 150 && c.red() < 100 && c.green() < 100) hasBlueInk = true;
-        }
-    }
-    QVERIFY(hasBlueInk);
+    QVERIFY(countPixels(shot, isRed) > 0);   // the annotation: nothing else on the page is red
 
     const QString outDir = qEnvironmentVariable("WADDLE_SCREENSHOT_DIR");
     if (!outDir.isEmpty()) {
@@ -1824,8 +1847,10 @@ void WaddleTests::printPreview()
     dlg.customRangeEdit()->setText(QStringLiteral("2-3"));
     QCOMPARE(dlg.previewPageCount(), 2);
     QVERIFY(dlg.printButton()->isEnabled());
+    QCOMPARE(dlg.currentPreviewIndex(), 0);
     dlg.reverseCheck()->setChecked(true);
     QCOMPARE(dlg.previewPageCount(), 2);
+    QCOMPARE(dlg.currentPreviewIndex(), 1);   // still showing page 2, which now comes last
 
     // Grayscale & Landscape export to PDF works cleanly without touching CUPS.
     dlg.orientationCombo()->setCurrentIndex(2);   // Landscape
@@ -1837,6 +1862,11 @@ void WaddleTests::printPreview()
     saved->finishOpen();
     QCOMPARE(saved->pageCount(), 2);
     QVERIFY(saved->pageBounds(0).width() > saved->pageBounds(0).height());
+    for (int i = 0; i < 2; ++i) {
+        const QImage img = RenderQueue::render(saved.get(), i, saved->pageBounds(i), 1.0, 0, false, {});
+        QVERIFY(countPixels(img, [](QColor c) { return c.red() < 200; }) > 0);
+        QCOMPARE(countPixels(img, isColored), 0);
+    }
     dlg.close();
 }
 
@@ -1907,6 +1937,7 @@ void WaddleTests::mainWindowScreenshot()
     QVERIFY(w.openFile(a));   // already open: switches instead of duplicating
     auto* tabs = w.findChild<QTabWidget*>();
     QCOMPARE(tabs->count(), 2);
+    QCOMPARE(tabs->currentIndex(), 0);
     tabs->setCurrentIndex(1);
     auto* tab = qobject_cast<DocumentTab*>(tabs->currentWidget());
     QVERIFY(tab);
@@ -1915,10 +1946,19 @@ void WaddleTests::mainWindowScreenshot()
         tab->document()->addMarkup(0, MarkupKind::Highlight, q, QColor(255, 235, 59));
     }
     tab->showSearch();
-    tab->view()->search()->start(QStringLiteral("the"), 0);
-    // Let renders arrive.
-    QTest::qWait(1500);
+    SearchController* search = tab->view()->search();
+    search->start(QStringLiteral("the"), 0);
+    QTRY_VERIFY_WITH_TIMEOUT(!search->isRunning(), 60000);   // WADDLE_SAMPLE_PDF can be a long manual
+    if (!qEnvironmentVariableIsSet("WADDLE_SAMPLE_PDF")) {
+        QCOMPARE(search->count(), 180);   // "The" and "the" on 30 lines of 3 pages
+        for (int i = 0; i < 5; ++i) search->next();   // below the highlight, on white
+        // Translucent orange on white, painted over the current match only.
+        QTRY_VERIFY(countPixels(tab->view()->viewport()->grab().toImage(), [](QColor c) {
+            return c.red() > 250 && qAbs(c.green() - 192) < 5 && qAbs(c.blue() - 115) < 5;
+        }) > 100);
+    }
     if (!outDir.isEmpty()) {
+        QTest::qWait(1500);   // let renders arrive
         w.grab().save(outDir + QStringLiteral("/waddle-main.png"));
         tab->view()->setDarkMode(true);
         QTest::qWait(1000);
