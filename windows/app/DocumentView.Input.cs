@@ -370,7 +370,8 @@ public sealed partial class DocumentView
                 $"This document wants to open:\n\n{uri}\n\nOnly open it if you trust this document.", "Open");
             if (!open) return;
         }
-        if (Uri.TryCreate(uri, UriKind.Absolute, out var parsed)) await Launcher.LaunchUriAsync(parsed);
+        if (!Uri.TryCreate(uri, UriKind.Absolute, out var parsed) || !await Launcher.LaunchUriAsync(parsed))
+            await Dialogs.Message(XamlRoot, "Open link", $"This link could not be opened:\n\n{uri}");
     }
 
     private void OnRightTapped(object sender, Microsoft.UI.Xaml.Input.RightTappedRoutedEventArgs e)
