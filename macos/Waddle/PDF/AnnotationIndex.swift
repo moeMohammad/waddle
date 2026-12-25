@@ -1,4 +1,3 @@
-import AppKit
 import PDFKit
 
 /// One annotation as shown in the sidebar and in the Markdown export.
@@ -35,7 +34,7 @@ enum AnnotationIndex {
         let isMarkup = ["Highlight", "Underline", "StrikeOut"].contains(subtype)
         let quoted = isMarkup ? page.selection(for: a.bounds)?.string ?? "" : ""
         return AnnotationItem(annotation: a, page: page, pageIndex: index,
-                              pageName: page.label ?? "\(index + 1)", kind: kinds[subtype] ?? subtype,
+                              pageName: PageLabels.name(of: page, index: index), kind: kinds[subtype] ?? subtype,
                               quoted: clean(quoted), note: clean(a.contents ?? ""))
     }
 

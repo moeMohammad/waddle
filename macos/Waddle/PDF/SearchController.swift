@@ -30,14 +30,12 @@ final class SearchController: NSObject, NSSearchFieldDelegate, PDFDocumentDelega
     private var highlighted = 0             // how many of `matches` are in `highlights`
     private var current = -1
     private var searching = false
-    private var finished = false
     private var query = ""
     private var highlightPending = false
 
     var onStatusChanged: (() -> Void)?
     var hasMatches: Bool { !matches.isEmpty }
-    var matchCount: Int { matches.count }
-    var isFinished: Bool { finished }
+    var isFinished: Bool { !searching }
 
     init(pdfView: PDFView, field: NSSearchField) {
         self.pdfView = pdfView
@@ -48,7 +46,6 @@ final class SearchController: NSObject, NSSearchFieldDelegate, PDFDocumentDelega
         field.target = self
         field.action = #selector(fieldChanged(_:))
         field.sendsSearchStringImmediately = false
-        field.sendsWholeSearchString = false
         updateFieldMenu()
     }
 
@@ -103,9 +100,8 @@ final class SearchController: NSObject, NSSearchFieldDelegate, PDFDocumentDelega
     /// "Match 3 of 47", "No matches", or "" when not searching.
     var status: String {
         if query.isEmpty { return "" }
-        if matches.isEmpty { return finished ? "No matches" : "Searching…" }
-        let n = current >= 0 ? current + 1 : 0
-        return "Match \(n) of \(matches.count)\(finished ? "" : "…")"
+        if matches.isEmpty { return searching ? "Searching…" : "No matches" }
+        return "Match \(current + 1) of \(matches.count)\(searching ? "…" : "")"
     }
 
     // MARK: Field
@@ -157,7 +153,6 @@ final class SearchController: NSObject, NSSearchFieldDelegate, PDFDocumentDelega
         highlightRows = [:]
         highlighted = 0
         current = -1
-        finished = false
         pdfView.highlightedSelections = nil
     }
 
@@ -231,7 +226,6 @@ final class SearchController: NSObject, NSSearchFieldDelegate, PDFDocumentDelega
     @objc private func didEndFind(_ note: Notification) {
         guard searching else { return }
         searching = false
-        finished = true
         updateHighlights()
         onStatusChanged?()
     }

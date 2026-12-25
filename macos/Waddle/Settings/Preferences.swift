@@ -55,7 +55,6 @@ enum Preferences {
     static func registerDefaults() {
         defaults.register(defaults: [
             Key.openInTabs: true,
-            Key.presentationScreen: "",
             Key.highlightColor: "#FFD84D",
             Key.underlineColor: "#E5484D",
             Key.strikeColor: "#E5484D",
@@ -103,7 +102,7 @@ enum Preferences {
         set { defaults.set(newValue, forKey: Key.skippedUpdateVersion) }
     }
 
-    /// Set by the swap script when it couldn't replace the app.
+    /// Set when an update couldn't replace the app: by the swap script, or by the app if the script didn't start.
     static var updateFailedVersion: String? {
         get { defaults.string(forKey: Key.updateFailedVersion) }
         set { defaults.set(newValue, forKey: Key.updateFailedVersion) }

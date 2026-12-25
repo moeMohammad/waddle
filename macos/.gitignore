@@ -1,3 +1,4 @@
 build/
 Waddle.xcodeproj/
 dist/
+Waddle/Resources/Info.plist

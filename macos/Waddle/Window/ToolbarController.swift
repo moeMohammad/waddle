@@ -29,7 +29,6 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
         let tb = NSToolbar(identifier: "WaddleToolbar")
         tb.delegate = self
         tb.displayMode = .iconOnly
-        tb.allowsUserCustomization = false
         return tb
     }
 
@@ -56,7 +55,7 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
         case ID.tools:
             let tools = ToolMode.allCases
             let group = NSToolbarItemGroup(
-                itemIdentifier: id, images: tools.map(\.image), selectionMode: .selectOne,
+                itemIdentifier: id, images: tools.map { symbol($0.symbolName, $0.title) }, selectionMode: .selectOne,
                 labels: tools.map(\.title), target: self, action: #selector(toolClicked(_:)))
             group.label = "Tools"
             for (sub, tool) in zip(group.subitems, tools) {

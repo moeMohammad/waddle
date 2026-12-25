@@ -14,13 +14,11 @@ final class WaddlePDFView: PDFView {
             overlay.reset()
             selected = nil
             window?.invalidateCursorRects(for: self)
-            onToolChanged?()
         }
     }
-    var onToolChanged: (() -> Void)?
     /// An annotation was added, changed or removed.
     var onAnnotationsChanged: ((PDFPage) -> Void)?
-    /// The selected annotation changed.
+    /// The selected annotation, the tool or the document changed.
     var onSelectionChanged: (() -> Void)?
 
     var commentingAllowed: Bool { document?.allowsCommenting ?? false }
@@ -91,7 +89,7 @@ final class WaddlePDFView: PDFView {
         if !commentingAllowed { tool = .select }
         observeScrolling()
         applyDarkPages()
-        onToolChanged?()
+        onSelectionChanged?()
     }
 
     // Keep the overlay above PDFKit's own subviews.
@@ -126,11 +124,7 @@ final class WaddlePDFView: PDFView {
 
     /// Recomputes the selection outline in view coordinates (after scrolling, zooming or moving).
     func refreshOverlay() {
-        if let s = selected, tool == .select {
-            overlay.selectionRect = convert(s.annotation.bounds, from: s.page)
-        } else {
-            overlay.selectionRect = nil
-        }
+        overlay.selectionRect = selected.map { convert($0.annotation.bounds, from: $0.page) }
     }
 
     // MARK: Zoom
@@ -139,7 +133,8 @@ final class WaddlePDFView: PDFView {
         didSet { applyZoom() }
     }
 
-    private func applyZoom() {
+    /// Also re-applies a fit mode after the page size changed.
+    func applyZoom() {
         applyingZoom = true
         defer { applyingZoom = false }
         switch zoomMode {
@@ -157,7 +152,7 @@ final class WaddlePDFView: PDFView {
             let s = bounds.size
             guard r.width > 0, r.height > 0 else { break }
             scaleFactor = min(s.width / r.width, s.height / r.height) * 0.97
-            if let page = currentPage { go(to: page) }
+            go(to: page)
         case .custom:
             break
         }
@@ -202,7 +197,6 @@ final class WaddlePDFView: PDFView {
     }
 
     /// Handles ⌘+scroll to zoom around the cursor. Returns true when the event was consumed.
-    @discardableResult
     func handleScrollWheel(_ event: NSEvent) -> Bool {
         guard document != nil else { return false }
         if event.phase == .began { zoomingScrollGesture = false }
@@ -234,12 +228,8 @@ final class WaddlePDFView: PDFView {
         let anchorPage = page(for: point, nearest: true)
         let anchorInPage = anchorPage.map { convert(point, to: $0) }
 
-        applyingZoom = true
         autoScales = false
         scaleFactor = target
-        applyingZoom = false
-        zoomMode = .custom
-        textBoxEditor?.commit()
         layoutSubtreeIfNeeded()
 
         if let anchorPage, let anchorInPage, let scrollView = documentView?.enclosingScrollView {
@@ -301,9 +291,6 @@ final class WaddlePDFView: PDFView {
             if let page { go(to: page) }
         }
     }
-
-    /// Re-applies a fit mode after the page size changed.
-    func refreshZoom() { applyZoom() }
 
     // MARK: Keys
 
@@ -373,7 +360,7 @@ final class WaddlePDFView: PDFView {
         case .note:
             placeOrEditNote(at: p)
         case .textBox:
-            beginTextBox(at: p, event: e)
+            beginTextBox(at: p)
         case .pen:
             beginStroke(at: p, event: e)
         case .eraser:
@@ -401,15 +388,14 @@ final class WaddlePDFView: PDFView {
     }
 
     override func mouseUp(with e: NSEvent) {
-        let p = convert(e.locationInWindow, from: nil)
         switch tool {
         case .select:
-            if drag != nil { endAnnotationDrag(event: e) } else { super.mouseUp(with: e) }
+            if drag != nil { endAnnotationDrag() } else { super.mouseUp(with: e) }
         case .highlight, .underline, .strikeOut:
             super.mouseUp(with: e)
             commitMarkup()
         case .textBox:
-            endBand(at: p)
+            endBand()
         case .pen:
             endStroke()
         case .eraser:
@@ -428,18 +414,12 @@ final class WaddlePDFView: PDFView {
         return annotationMenu(for: hit.annotation)
     }
 
-    /// Commits a text box being edited (before tool changes, saves, closing, scrolling).
+    /// A text box or note that is open has text that isn't in the document yet.
+    var hasUncommittedText: Bool { textBoxEditor?.hasChanges ?? false || noteEditor.hasChanges }
+
+    /// Commits a text box or note being edited (before tool changes, saves, closing).
     func endEditing() {
         textBoxEditor?.commit()
-    }
-
-    // PDFView implements printDocument: and print:, which would otherwise swallow responder-chain
-    // print actions before they reach WaddleDocument.
-    @objc func printDocument(_ sender: Any?) {
-        (window?.windowController?.document as? NSDocument)?.printDocument(sender)
-    }
-
-    override func printView(_ sender: Any?) {
-        (window?.windowController?.document as? NSDocument)?.printDocument(sender)
+        noteEditor.commit()
     }
 }

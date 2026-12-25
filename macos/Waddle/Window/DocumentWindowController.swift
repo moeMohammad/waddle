@@ -22,7 +22,6 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
         window.tabbingIdentifier = "WaddleDocumentWindow"
         window.tabbingMode = Preferences.openInTabs ? .preferred : .automatic
         window.toolbarStyle = .unified
-        window.titlebarSeparatorStyle = .automatic
         window.minSize = NSSize(width: 480, height: 360)
         split = DocumentSplitViewController(document: document)
         waddleDocument = document
@@ -38,7 +37,6 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
         search = SearchController(pdfView: pdfView, field: toolbarController.searchItem.searchField)
         search.onStatusChanged = { [weak self] in self?.updateSubtitle() }
         reader.onPageChanged = { [weak self] in self?.updateSubtitle() }
-        pdfView.onToolChanged = { [weak self] in self?.toolChanged() }
         pdfView.onSelectionChanged = { [weak self] in self?.toolChanged() }
         split.sidebar.onExportAnnotations = { [weak self] in self?.exportAnnotations(nil) }
 
@@ -111,7 +109,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
     func saveReadingState() { reader.saveState() }
 
     func updateSubtitle() {
-        let parts = [fileNote, search?.status ?? "", reader.pageStatus].filter { !$0.isEmpty }
+        let parts = [fileNote, search.status, reader.pageStatus].filter { !$0.isEmpty }
         window?.subtitle = parts.joined(separator: " · ")
     }
 
@@ -168,7 +166,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
         let page = pdfView.currentPage
         waddleDocument.setViewRotation(waddleDocument.viewRotation + degrees)
         pdfView.layoutDocumentView()
-        pdfView.refreshZoom()
+        pdfView.applyZoom()
         if let page { pdfView.go(to: page) }
         split.sidebar.reloadThumbnails()
         reader.saveState()
@@ -193,7 +191,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
 
     @objc func exportAnnotations(_ sender: Any?) {
         guard let window, let pdf = pdfView.document else { return }
-        let title = waddleDocument.displayName ?? "Document"
+        let title: String = waddleDocument.displayName
         let panel = NSSavePanel()
         panel.nameFieldStringValue = (title as NSString).deletingPathExtension + " annotations.md"
         panel.beginSheetModal(for: window) { response in
@@ -237,7 +235,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
     @objc func presentFromStart(_ sender: Any?) { present(fromStart: true) }
 
     private func present(fromStart: Bool) {
-        guard presentation == nil, let window, let pdf = pdfView.document, pdf.pageCount > 0,
+        guard presentation == nil, let window, let pdf = pdfView.document,
               let page = fromStart ? pdf.page(at: 0) : (pdfView.currentPage ?? pdf.page(at: 0))
         else { return }
         let screen = PresentationController.screen(named: Preferences.presentationScreen)
@@ -298,8 +296,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
             item.state = search.wholeWord ? .on : .off
             return true
         case #selector(printCurrentDocument(_:)), #selector(pageSetup(_:)):
-            guard let pdf = waddleDocument.pdf else { return false }
-            return !pdf.isLocked && pdf.pageCount > 0
+            return waddleDocument.canPrint
         default:
             return hasPDF
         }

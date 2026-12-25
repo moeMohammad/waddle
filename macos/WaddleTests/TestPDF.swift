@@ -1,15 +1,16 @@
 import AppKit
 import PDFKit
 import XCTest
+@testable import Waddle
 
 @MainActor
 enum TestPDF {
     static let pageSize = NSSize(width: 612, height: 792)
 
-    static func blank(pages: Int = 2, size: NSSize = pageSize) -> PDFDocument {
+    static func blank(pages: Int = 2) -> PDFDocument {
         let doc = PDFDocument()
         for i in 0..<pages {
-            let img = NSImage(size: size, flipped: false) { r in
+            let img = NSImage(size: pageSize, flipped: false) { r in
                 NSColor.white.setFill(); r.fill(); return true
             }
             doc.insert(PDFPage(image: img)!, at: i)
@@ -37,15 +38,40 @@ enum TestPDF {
         return PDFDocument(data: data as Data)!
     }
 
-    /// Three blank pages whose printed numbers are "i", "ii" and "1".
+    /// Four blank pages whose printed numbers are "i", "ii", "1" and an empty one.
     static func withPageLabels() -> PDFDocument {
-        let objects = [
-            "<< /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [0 << /S /r >> 2 << /S /D >>] >> >>",
-            "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>",
+        fromObjects([
+            "<< /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [0 << /S /r >> 2 << /S /D >> 3 << >>] >> >>",
+            "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R 6 0 R] /Count 4 >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
-        ]
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+        ])
+    }
+
+    /// One blank page with a signature field.
+    static func withSignatureField() -> PDFDocument {
+        fromObjects([
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>",
+            "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Signature) /Rect [72 72 272 122] /P 3 0 R >>",
+        ])
+    }
+
+    /// One blank page with an ink annotation holding these strokes, as another PDF tool could write it.
+    static func withInk(strokes: [[NSPoint]]) -> PDFDocument {
+        let list = strokes.map { "[" + $0.map { "\($0.x) \($0.y)" }.joined(separator: " ") + "]" }.joined(separator: " ")
+        return fromObjects([
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>",
+            "<< /Type /Annot /Subtype /Ink /Rect [50 50 450 450] /InkList [\(list)] /C [1 0 0] /P 3 0 R >>",
+        ])
+    }
+
+    private static func fromObjects(_ objects: [String]) -> PDFDocument {
         var out = "%PDF-1.7\n"
         var offsets: [Int] = []
         for (i, body) in objects.enumerated() {
@@ -61,16 +87,21 @@ enum TestPDF {
 
     /// The string values of every /DA entry in a saved file, e.g. "0 g /Helv 12 Tf".
     /// PDFKit's spelling differs by macOS version: macOS 26 writes "/Helvetica 12 Tf 0 g" after a
-    /// line break. MuPDF reads both the same way, so tests check the parts, not the exact bytes.
+    /// line break, macOS 27 keeps ours ("0.000 0.000 0.000 rg /Helv 12 Tf"). MuPDF reads both the
+    /// same way, so tests check the parts, not the exact bytes.
     static func defaultAppearanceStrings(in raw: String) -> [String] {
         raw.matches(of: try! Regex(#"/DA\s*\(([^)]*)\)"#)).compactMap { $0.output[1].substring.map(String.init) }
     }
 
     /// True if some /DA string sets this font size and colour ("r g b rg" or "gray g") in
-    /// Helvetica, in any order.
+    /// Helvetica, in any order. The colour's numbers must be equal, but "0" and "0.000" are the same.
     static func hasDefaultAppearance(in raw: String, size: Int, color: String) -> Bool {
-        defaultAppearanceStrings(in: raw).contains { da in
-            da.contains(color) && da.range(of: #"/Helv(etica)?\s+\#(size)\s+Tf"#, options: .regularExpression) != nil
+        let wanted = color.split(separator: " ")
+        return defaultAppearanceStrings(in: raw).contains { da in
+            let tokens = da.split(whereSeparator: \.isWhitespace)
+            guard let end = tokens.firstIndex(of: wanted.last!) else { return false }
+            return tokens[..<end].suffix(wanted.count - 1).map { Double($0) } == wanted.dropLast().map { Double($0) }
+                && da.range(of: #"/Helv(etica)?\s+\#(size)\s+Tf"#, options: .regularExpression) != nil
         }
     }
 
@@ -78,6 +109,18 @@ enum TestPDF {
     static func defaultAppearances(in raw: String) -> String {
         let found = raw.components(separatedBy: "/DA").dropFirst().map { String($0.prefix(40)) }
         return found.isEmpty ? "no /DA in the file (compressed object streams?)" : found.map { "/DA\($0)" }.joined(separator: " | ")
+    }
+
+    /// An editor whose undo steps don't wait for the run loop: each `step` is one of them.
+    static func undoableEditor() -> (undo: UndoManager, editor: AnnotationEditor, step: (() -> Void) -> Void) {
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        let editor = AnnotationEditor(pdfView: nil, undoManager: undo)
+        return (undo, editor, { change in
+            undo.beginUndoGrouping()
+            change()
+            undo.endUndoGrouping()
+        })
     }
 
     static func tempURL(_ name: String = UUID().uuidString) -> URL {

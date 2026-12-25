@@ -30,13 +30,8 @@ final class TextBoxEditor: NSObject, NSTextViewDelegate {
         textView.font = NSFont(name: AnnotationFactory.textFontName, size: AnnotationFactory.textFontSize * scale)
         textView.textColor = color
         textView.insertionPointColor = color
-        textView.drawsBackground = true
         textView.backgroundColor = NSColor.white.withAlphaComponent(0.92)
-        textView.textContainerInset = .zero
         textView.textContainer?.lineFragmentPadding = 2 * scale
-        textView.isVerticallyResizable = true
-        textView.isHorizontallyResizable = false
-        textView.textContainer?.widthTracksTextView = true
         textView.wantsLayer = true
         textView.layer?.borderColor = NSColor.controlAccentColor.cgColor
         textView.layer?.borderWidth = 1
@@ -68,7 +63,7 @@ final class TextBoxEditor: NSObject, NSTextViewDelegate {
         // Grow the box downwards (page space: origin is at the bottom) if the text is taller.
         if let lm = textView.layoutManager, let tc = textView.textContainer {
             lm.ensureLayout(for: tc)
-            let needed = lm.usedRect(for: tc).height / max(pdfView.scaleFactor, 0.01) + 4
+            let needed = lm.usedRect(for: tc).height / pdfView.scaleFactor + 4
             if needed > final.height {
                 final.origin.y = final.maxY - needed
                 final.size.height = needed

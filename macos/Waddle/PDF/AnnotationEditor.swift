@@ -2,7 +2,7 @@ import AppKit
 import PDFKit
 
 /// Every annotation change goes through here: it refreshes the view and registers undo.
-/// Registering undo marks the NSDocument as edited, so nothing calls updateChangeCount.
+/// Registering undo marks the NSDocument as edited when the event ends, so nothing here calls updateChangeCount.
 final class AnnotationEditor {
     /// What came off a page in one removal: the annotation plus a popup PDFKit didn't remove with it.
     typealias Removed = (annotations: [PDFAnnotation], page: PDFPage)
@@ -32,11 +32,11 @@ final class AnnotationEditor {
         let item: Removed = ([a], page)
         undoManager?.registerUndo(withTarget: self) { $0.detachAll([item], name: name) }
         undoManager?.setActionName(name)
-        onChange?(page)
+        refresh(page)
     }
 
     func remove(_ a: PDFAnnotation, from page: PDFPage, name: String) {
-        detachAll([detach(a, from: page)], name: name, alreadyDetached: true)
+        registerRemoved([detach(a, from: page)], name: name)
     }
 
     /// Takes an annotation off its page without registering undo; pass the result to `registerRemoved`.
@@ -53,7 +53,7 @@ final class AnnotationEditor {
         return (removed, page)
     }
 
-    /// Registers one undo step for annotations already taken off their pages (an eraser drag).
+    /// Registers one undo step for annotations already taken off their pages.
     func registerRemoved(_ items: [Removed], name: String) {
         undoManager?.registerUndo(withTarget: self) { $0.attachAll(items, name: name) }
         undoManager?.setActionName(name)
@@ -68,12 +68,10 @@ final class AnnotationEditor {
         undoManager?.setActionName(name)
     }
 
-    private func detachAll(_ items: [Removed], name: String, alreadyDetached: Bool = false) {
-        if !alreadyDetached {
-            for (annots, page) in items {
-                for a in annots.reversed() { page.removeAnnotation(a) }      // popups first
-                refresh(page)
-            }
+    private func detachAll(_ items: [Removed], name: String) {
+        for (annots, page) in items {
+            for a in annots.reversed() { page.removeAnnotation(a) }      // popups first
+            refresh(page)
         }
         registerRemoved(items, name: name)
     }
@@ -131,12 +129,5 @@ final class AnnotationEditor {
         refresh(page)
         undoManager?.registerUndo(withTarget: self) { $0.setFontSize(a, old, on: page) }
         undoManager?.setActionName("Change Font Size")
-    }
-
-    /// Changes made outside undo (live previews, throwaway notes).
-    func withoutUndo(_ body: () -> Void) {
-        undoManager?.disableUndoRegistration()
-        body()
-        undoManager?.enableUndoRegistration()
     }
 }
