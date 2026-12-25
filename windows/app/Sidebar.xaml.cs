@@ -84,6 +84,7 @@ public sealed class BookmarkEntry(int page, string label)
 public sealed partial class Sidebar : UserControl
 {
     private const double ThumbnailWidth = 170;
+    private const double MaxThumbnailPixels = 4096;   // the height of a very tall page's image, which is then stretched
 
     private readonly HashSet<ThumbnailItem> _realized = [];
     private List<ThumbnailItem> _items = [];
@@ -198,7 +199,7 @@ public sealed partial class Sidebar : UserControl
         var request = item.Renders.Value;
         var document = view.Document;
         var bounds = _tab!.Pages[item.Page];
-        var scale = ThumbnailWidth * (XamlRoot?.RasterizationScale ?? 1) / bounds.Width;
+        var scale = Math.Min(ThumbnailWidth * (XamlRoot?.RasterizationScale ?? 1) / bounds.Width, MaxThumbnailPixels / bounds.Height);
         var render = new RenderRequest(document.Uid, item.Page, bounds, scale, 0, false);
         RenderQueue.Shared.Enqueue(document, render, RenderPriority.Nearby, item.Renders,
             image => DispatcherQueue.TryEnqueue(() => {
