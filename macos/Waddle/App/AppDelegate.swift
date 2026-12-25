@@ -20,7 +20,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Preferences.registerDefaults()
         if !isRunningTests { updates.start() }
-        NSWindow.allowsAutomaticWindowTabbing = true
         // Launched without files (not from Finder): show the Open panel like Preview does.
         let isDefaultLaunch = notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? true
         if isDefaultLaunch, !isRunningTests {
