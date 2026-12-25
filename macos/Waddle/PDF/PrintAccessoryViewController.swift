@@ -33,6 +33,7 @@ final class PrintAccessoryViewController: NSViewController, NSPrintPanelAccessor
     required init?(coder: NSCoder) { fatalError() }
 
     private var printInfo: NSPrintInfo? { representedObject as? NSPrintInfo }
+    private var mode: PrintOptions.ScalingMode { PrintOptions.ScalingMode(rawValue: scalingModeRaw) ?? .scaleToFit }
 
     override var representedObject: Any? {
         didSet {
@@ -67,8 +68,6 @@ final class PrintAccessoryViewController: NSViewController, NSPrintPanelAccessor
         scaleField = NSTextField(string: "100%")
         scaleField.alignment = .right
         scaleField.delegate = self
-        scaleField.target = self
-        scaleField.action = #selector(scaleFieldCommitted(_:))
         scaleField.widthAnchor.constraint(equalToConstant: 72).isActive = true
 
         scaleToFitRadio = NSButton(radioButtonWithTitle: "Scale to Fit:", target: self,
@@ -107,10 +106,8 @@ final class PrintAccessoryViewController: NSViewController, NSPrintPanelAccessor
         grid.translatesAutoresizingMaskIntoConstraints = false
         grid.rowSpacing = 8
         grid.columnSpacing = 14
-        grid.xPlacement = .leading
         grid.yPlacement = .center
         grid.row(at: 2).yPlacement = .top
-        grid.column(at: 0).xPlacement = .leading
 
         root.addSubview(grid)
         NSLayoutConstraint.activate([
@@ -129,7 +126,7 @@ final class PrintAccessoryViewController: NSViewController, NSPrintPanelAccessor
     private func currentOptions() -> PrintOptions {
         PrintOptions(
             autoRotate: autoRotate,
-            scalingMode: PrintOptions.ScalingMode(rawValue: scalingModeRaw) ?? .scaleToFit,
+            scalingMode: mode,
             scalePercent: scalePercent,
             showAnnotations: showAnnotations,
             copiesPerPage: copiesPerPage
@@ -142,7 +139,6 @@ final class PrintAccessoryViewController: NSViewController, NSPrintPanelAccessor
     }
 
     private func syncControls() {
-        let mode = PrintOptions.ScalingMode(rawValue: scalingModeRaw) ?? .scaleToFit
         autoRotateCheck.state = autoRotate ? .on : .off
         showAnnotationsCheck.state = showAnnotations ? .on : .off
         scaleRadio.state = mode == .scale ? .on : .off
@@ -158,7 +154,6 @@ final class PrintAccessoryViewController: NSViewController, NSPrintPanelAccessor
 
     private func updateScaleFieldDisplay() {
         guard isViewLoaded else { return }
-        let mode = PrintOptions.ScalingMode(rawValue: scalingModeRaw) ?? .scaleToFit
         if mode == .scale {
             scaleField.stringValue = "\(Int(round(scalePercent)))%"
         } else if let info = printInfo, let page = pdf.page(at: 0) {
@@ -213,10 +208,6 @@ final class PrintAccessoryViewController: NSViewController, NSPrintPanelAccessor
         syncControls()
     }
 
-    @objc private func scaleFieldCommitted(_ sender: NSTextField) {
-        applyScaleFieldText()
-    }
-
     func controlTextDidEndEditing(_ obj: Notification) {
         applyScaleFieldText()
     }
@@ -248,7 +239,6 @@ final class PrintAccessoryViewController: NSViewController, NSPrintPanelAccessor
     }
 
     func localizedSummaryItems() -> [[NSPrintPanel.AccessorySummaryKey: String]] {
-        let mode = PrintOptions.ScalingMode(rawValue: scalingModeRaw) ?? .scaleToFit
         let scaleSummary: String
         switch mode {
         case .scale: scaleSummary = "\(Int(round(scalePercent)))%"
