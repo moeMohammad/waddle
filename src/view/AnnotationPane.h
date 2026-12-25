@@ -9,6 +9,7 @@
 
 class Document;
 class QListWidget;
+class QListWidgetItem;
 class QTimer;
 struct AnnotInfo;
 
@@ -33,7 +34,8 @@ private:
     void scheduleRefresh(int page);   // -1: any page may have changed
     void refresh();
     void cancel();
-    void setPage(int page, const QVector<AnnotInfo>& annots);
+    void setPage(int page, quint64 version, const QVector<AnnotInfo>& annots);
+    bool isCurrent(const QListWidgetItem* item) const;
     void finished();
     void showContextMenu(const QPoint& pos);
 

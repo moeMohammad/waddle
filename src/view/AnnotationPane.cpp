@@ -16,7 +16,7 @@
 #include <numeric>
 
 namespace {
-enum { PageRole = Qt::UserRole + 1, IndexRole };
+enum { PageRole = Qt::UserRole + 1, IndexRole, VersionRole };
 }
 
 AnnotationPane::AnnotationPane(std::shared_ptr<Document> doc, QWidget* parent)
@@ -41,8 +41,7 @@ AnnotationPane::AnnotationPane(std::shared_ptr<Document> doc, QWidget* parent)
     connect(m_doc.get(), &Document::pageSizesChanged, this, [this] { scheduleRefresh(-1); });   // the labels too
     connect(exportButton, &QPushButton::clicked, this, &AnnotationPane::exportRequested);
     connect(m_list, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
-        const int page = item->data(PageRole).toInt();
-        if (page >= 0) emit activated(page, item->data(IndexRole).toInt());
+        if (isCurrent(item)) emit activated(item->data(PageRole).toInt(), item->data(IndexRole).toInt());
     });
     connect(m_list, &QWidget::customContextMenuRequested, this, &AnnotationPane::showContextMenu);
 }
@@ -86,6 +85,9 @@ void AnnotationPane::refresh()
     }
     m_allStale = false;
     m_stalePages.clear();
+    // Taken before the pages are read: an edit in between makes the rows outdated, not wrong.
+    QVector<quint64> versions;
+    for (int p : scan) versions.append(m_doc->pageVersion(p));
     cancel();
     if (all) m_list->clear();
     m_scanning = true;
@@ -94,8 +96,9 @@ void AnnotationPane::refresh()
     std::weak_ptr<Document> weak = m_doc;
     QPointer<AnnotationPane> self(this);
     // Results hop to the UI thread via qApp (always alive); `self` and the flag are checked there.
-    QThreadPool::globalInstance()->start([weak, self, cancelFlag, scan, all] {
-        for (int p : scan) {
+    QThreadPool::globalInstance()->start([weak, self, cancelFlag, scan, versions, all] {
+        for (int i = 0; i < scan.size(); ++i) {
+            const int p = scan[i];
             if (cancelFlag->load()) return;
             auto doc = weak.lock();
             if (!doc) return;
@@ -103,7 +106,10 @@ void AnnotationPane::refresh()
             auto annots = doc->annotations(p, true);
             if (all && annots.isEmpty()) continue;   // an edited page may have lost its last one
             QMetaObject::invokeMethod(
-                qApp, [self, cancelFlag, p, annots] { if (self && !cancelFlag->load()) self->setPage(p, annots); },
+                qApp,
+                [self, cancelFlag, p, version = versions[i], annots] {
+                    if (self && !cancelFlag->load()) self->setPage(p, version, annots);
+                },
                 Qt::QueuedConnection);
         }
         QMetaObject::invokeMethod(
@@ -112,7 +118,7 @@ void AnnotationPane::refresh()
 }
 
 // Replaces the page's rows. The list is ordered by page.
-void AnnotationPane::setPage(int page, const QVector<AnnotInfo>& annots)
+void AnnotationPane::setPage(int page, quint64 version, const QVector<AnnotInfo>& annots)
 {
     const auto pageAt = [this](int row) { return m_list->item(row)->data(PageRole).toInt(); };
     if (m_list->count() == 1 && pageAt(0) < 0) delete m_list->takeItem(0);   // "No annotations"
@@ -127,8 +133,16 @@ void AnnotationPane::setPage(int page, const QVector<AnnotInfo>& annots)
         auto* item = new QListWidgetItem(text);
         item->setData(PageRole, page);
         item->setData(IndexRole, a.index);
+        item->setData(VersionRole, version);
         m_list->insertItem(row++, item);
     }
+}
+
+// After an edit, a row's index may belong to another annotation until the page is listed again.
+bool AnnotationPane::isCurrent(const QListWidgetItem* item) const
+{
+    const int page = item->data(PageRole).toInt();
+    return page >= 0 && item->data(VersionRole).toULongLong() == m_doc->pageVersion(page);
 }
 
 void AnnotationPane::finished()
@@ -143,7 +157,7 @@ void AnnotationPane::finished()
 void AnnotationPane::showContextMenu(const QPoint& pos)
 {
     QListWidgetItem* item = m_list->itemAt(pos);
-    if (!item || item->data(PageRole).toInt() < 0) return;
+    if (!item || !isCurrent(item)) return;
     const int page = item->data(PageRole).toInt();
     const int index = item->data(IndexRole).toInt();
     QMenu menu(this);

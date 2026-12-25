@@ -226,6 +226,7 @@ private slots:
     void previousMatchBeforeTheFirst();
     void thumbnailCells();
     void thumbnailKeepsCurrentPage();
+    void annotationPaneIgnoresOutdatedRows();
     void twoPageLayout();
     void tryLinksDoesNotBlock();
     void wheelZoomWithCtrlAndSuper();
@@ -2173,6 +2174,34 @@ void WaddleTests::thumbnailKeepsCurrentPage()
     QCOMPARE(highlighted(), 3);
     tab->document()->reload();
     QCOMPARE(highlighted(), 3);
+}
+
+void WaddleTests::annotationPaneIgnoresOutdatedRows()
+{
+    auto doc = openDoc(makePdf(QStringLiteral("outdated.pdf"), 1));
+    for (const char* text : {"a", "b", "c"}) QVERIFY(doc->addNote(0, QPointF(50, 50), QString::fromLatin1(text), Qt::yellow));
+    AnnotationPane pane(doc);
+    pane.resize(200, 400);
+    pane.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&pane));
+    auto* list = pane.findChild<QListWidget*>();
+    QTRY_COMPARE(list->count(), 3);
+    QSignalSpy activated(&pane, &AnnotationPane::activated);
+    const auto click = [&](int row) {
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, list->visualItemRect(list->item(row)).center());
+    };
+    click(1);
+    QCOMPARE(activated.count(), 1);
+    QVERIFY(doc->deleteAnnot(0, 0));
+    click(1);   // still shows b, but index 1 is c now
+    QCOMPARE(activated.count(), 1);
+    QTRY_COMPARE(list->count(), 2);
+    click(1);
+    QCOMPARE(activated.count(), 2);
+    doc->save();
+    QTest::qWait(500);   // listed again
+    click(1);
+    QCOMPARE(activated.count(), 3);
 }
 
 void WaddleTests::twoPageLayout()
