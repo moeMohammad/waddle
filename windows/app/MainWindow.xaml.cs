@@ -597,10 +597,12 @@ public sealed partial class MainWindow : Window
     private async Task CloseTabAsync(TabViewItem tab)
     {
         if (tab.Content is not DocumentTab content) return;
-        Tabs.SelectedItem = tab;
+        var reading = Tabs.SelectedItem;
+        if (content.HasUnsavedWork) Tabs.SelectedItem = tab;   // so the user sees what the prompt is about
         if (!await content.MaybeSaveAsync()) return;
         content.StoreState();
         _closedFiles.Push(content.FilePath);
+        if ((TabViewItem)Tabs.SelectedItem == tab && Tabs.TabItems.Contains(reading)) Tabs.SelectedItem = reading;
         Tabs.TabItems.Remove(tab);
         content.Dispose();
         App.SaveSettings();
