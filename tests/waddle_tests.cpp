@@ -164,6 +164,7 @@ private slots:
     void wheelSpeedPreference();
     void printDocument();
     void printPreview();
+    void savedPdfReplacesTargetOnlyWhenDone();
     void updateFeedParsing();
     void updateDownloadVerifiesChecksum();
     void updateReplacesAppImage();
@@ -1781,6 +1782,59 @@ void WaddleTests::printPreview()
     QCOMPARE(saved->pageCount(), 2);
     QVERIFY(saved->pageBounds(0).width() > saved->pageBounds(0).height());
     dlg.close();
+}
+
+void WaddleTests::savedPdfReplacesTargetOnlyWhenDone()
+{
+    const QString path = makePdf(QStringLiteral("print-self.pdf"), 3);
+    const auto permissions = QFile::ReadOwner | QFile::WriteOwner;
+    QVERIFY(QFile::setPermissions(path, permissions));
+    const QString link = m_dir.filePath(QStringLiteral("print-link.pdf"));
+    QVERIFY(QFile::link(path, link));
+    const QByteArray original = readFile(path);
+    auto doc = Document::open(path);
+    doc->finishOpen();
+
+    const auto print = [&](const QString& target, int stopAt, QString* error) {
+        QPrinter printer(QPrinter::HighResolution);
+        printer.setOutputFormat(QPrinter::PdfFormat);
+        printer.setOutputFileName(target);
+        return DocumentPrinter::printPages(doc.get(), printer, {0, 1, 2},
+                                           [stopAt](int done, int) { return done != stopAt; }, error, 72);
+    };
+    const auto leftovers = [&] {
+        return QDir(m_dir.path()).entryList({QStringLiteral("*.waddle-tmp")});
+    };
+
+    // Cancelled halfway, and out of disk space: the old file is still there.
+    QString error;
+    QVERIFY(!print(path, 1, &error));
+    QVERIFY(error.isEmpty());
+    QCOMPARE(readFile(path), original);
+    {
+        FileSizeLimit full(5000);
+        QVERIFY(!print(path, -1, &error));
+    }
+    QVERIFY(!error.isEmpty());
+    QCOMPARE(readFile(path), original);
+    QCOMPARE(leftovers(), QStringList());
+
+    // Onto the open document itself, through the dialog and a symlink.
+    PrintDialog dlg(doc, 0, QStringLiteral("print-self.pdf"));
+    QVERIFY2(dlg.printToPdfFile(link, &error), qPrintable(error));
+    QVERIFY(QFileInfo(link).isSymLink());
+    QCOMPARE(QFile::permissions(path) & (QFile::ReadOther | QFile::ReadGroup), QFile::Permissions());
+    QCOMPARE(leftovers(), QStringList());
+    QVERIFY(!isDamaged(path));
+    auto printed = Document::open(path);
+    printed->finishOpen();
+    QCOMPARE(printed->pageCount(), 3);
+    for (int i = 0; i < 3; ++i) {
+        const QImage img = RenderQueue::render(printed.get(), i, printed->pageBounds(i), 1.0, 0, false, {});
+        QImage blank(img.size(), img.format());
+        blank.fill(Qt::white);
+        QVERIFY2(img != blank, qPrintable(QStringLiteral("page %1 is blank").arg(i + 1)));
+    }
 }
 
 void WaddleTests::mainWindowScreenshot()

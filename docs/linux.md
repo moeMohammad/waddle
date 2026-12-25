@@ -174,6 +174,8 @@ Rename **before** closing the document: if the rename fails, the open document i
 
 `DocumentTab::save()` asks first (Overwrite, Save As, Cancel) when `Document::changedOnDisk()` says the file isn't the one that was opened or last saved. That compares device, inode, size and modification time, and then the contents, because sync tools and network mounts change the first four on their own. A file that is gone is written again without asking.
 
+Save as PDF and print-to-file use `ReplacementFile` too (`DocumentPrinter::printPages`), so a cancelled or failed job leaves an existing file alone.
+
 ### Updates
 Behaviour shared with the other apps is in [shared-spec.md](shared-spec.md#updates). On Linux:
 - Only the **AppImage** updates itself. The runtime sets `$APPIMAGE` to the file it runs from, and `Update::cannotSelfUpdateReason` also needs that file and its folder writable. Every other build (`~/.local` from `install-local.sh`, RPM, DEB) gets **Open Download Page**.

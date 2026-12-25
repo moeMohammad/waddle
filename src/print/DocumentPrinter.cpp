@@ -2,10 +2,13 @@
 
 #include "PrintDialog.h"
 #include "mupdf/Document.h"
+#include "mupdf/MuError.h"
+#include "mupdf/ReplacementFile.h"
 #include "render/RenderQueue.h"
 
 #include <QAbstractPrintDialog>
 #include <QCoreApplication>
+#include <QFile>
 #include <QImage>
 #include <QMetaObject>
 #include <QPageLayout>
@@ -268,8 +271,8 @@ QVector<int> collectPages(const QPrinter& printer, int pageCount, int currentPag
     return expanded;
 }
 
-bool printPages(Document* doc, QPrinter& printer, const QVector<int>& pages, const PrintOptions& options,
-                const std::function<bool(int done, int total)>& onProgress, QString* error, double maxRenderDpi)
+static bool paintPages(Document* doc, QPrinter& printer, const QVector<int>& pages, const PrintOptions& options,
+                       const std::function<bool(int done, int total)>& onProgress, QString* error, double maxRenderDpi)
 {
     if (error) error->clear();
     if (!doc || pages.isEmpty()) {
@@ -352,6 +355,30 @@ bool printPages(Document* doc, QPrinter& printer, const QVector<int>& pages, con
         return false;
     }
     return true;
+}
+
+bool printPages(Document* doc, QPrinter& printer, const QVector<int>& pages, const PrintOptions& options,
+                const std::function<bool(int done, int total)>& onProgress, QString* error, double maxRenderDpi)
+{
+    const QString target = printer.outputFileName();
+    if (target.isEmpty()) return paintPages(doc, printer, pages, options, onProgress, error, maxRenderDpi);
+    try {
+        ReplacementFile file(target);
+        printer.setOutputFileName(file.path());
+        const bool ok = paintPages(doc, printer, pages, options, onProgress, error, maxRenderDpi);
+        printer.setOutputFileName(target);
+        if (!ok) return false;
+        // Qt doesn't report failed writes, so look for the end of the file.
+        QFile written(file.path());
+        if (!written.open(QIODevice::ReadOnly) || !written.seek(written.size() - 16) ||
+            !written.readAll().trimmed().endsWith("%%EOF"))
+            throw MuError("The PDF could not be written completely. The disk may be full.");
+        file.commit();
+        return true;
+    } catch (const MuError& e) {
+        if (error) *error = QString::fromUtf8(e.what());
+        return false;
+    }
 }
 
 bool printPages(Document* doc, QPrinter& printer, const QVector<int>& pages,
