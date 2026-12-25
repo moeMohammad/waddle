@@ -284,8 +284,9 @@ public sealed partial class MainWindow : Window
 
     private async Task ChangeToolColorAsync()
     {
-        if (await Dialogs.Color(Root.XamlRoot, "Tool colour", _tool.Color()) is not { } color) return;
-        _tool.SetColor(color);
+        var tool = _tool;   // it can change while the dialog waits for one in another window
+        if (await Dialogs.Color(Root.XamlRoot, "Tool colour", tool.Color()) is not { } color) return;
+        tool.SetColor(color);
         App.SaveSettings();
         UpdateState();
     }
