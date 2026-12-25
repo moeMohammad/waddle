@@ -171,6 +171,8 @@ private slots:
     void failedSaveForcesFullRewrite();
     void saveAsksBeforeReplacingNewerFile();
     void fallbackCacheIsBounded();
+    void imageCacheDropsTheOldest();
+    void imageCacheFromSeveralThreads();
     void fileWatchSurvivesSlowRebuild();
     void saveCommitsOpenTextBox();
     void externalLinkSchemes();
@@ -1061,6 +1063,75 @@ void WaddleTests::fallbackCacheIsBounded()
     cache.removeDocument(999999);
     QVERIFY(cache.fallback(key(199)).isNull());
     QVERIFY(cache.fallbackBytes() < bytes);
+}
+
+void WaddleTests::imageCacheDropsTheOldest()
+{
+    PageCache& cache = PageCache::instance();
+    const auto key = [](int i) { return QStringLiteral("999998:%1").arg(i); };
+    const auto held = [&](int count) {
+        QVector<int> out;
+        for (int i = 0; i < count; ++i)
+            if (cache.contains(key(i))) out << i;
+        return out;
+    };
+    const QImage tenth(2560, 3072, QImage::Format_RGB32);   // exactly a tenth of the budget
+    QCOMPARE(tenth.sizeInBytes() * 10, PageCache::kBudget);
+    for (int i = 0; i < 10; ++i) cache.insert(key(i), tenth);
+    QCOMPARE(held(10), QVector<int>({0, 1, 2, 3, 4, 5, 6, 7, 8, 9}));
+    cache.insert(key(5), tenth);   // replacing an image needs no extra room
+    QCOMPARE(held(10), QVector<int>({0, 1, 2, 3, 4, 5, 6, 7, 8, 9}));
+
+    // Reading an image makes it recent. Asking whether it's there doesn't.
+    QVERIFY(!cache.get(key(0)).isNull());
+    QVERIFY(cache.contains(key(1)));
+    cache.insert(key(10), tenth);
+    QCOMPARE(held(11), QVector<int>({0, 2, 3, 4, 5, 6, 7, 8, 9, 10}));
+    for (int i = 11; i < 18; ++i) cache.insert(key(i), tenth);
+    QCOMPARE(held(18), QVector<int>({0, 5, 10, 11, 12, 13, 14, 15, 16, 17}));
+
+    // An image over the whole budget is still kept until the next one, or the
+    // view that needs it would render it again and again.
+    const QImage oversized(2560, 32000, QImage::Format_RGB32);
+    QVERIFY(oversized.sizeInBytes() > PageCache::kBudget);
+    cache.insert(key(18), oversized);
+    QCOMPARE(held(19), QVector<int>({18}));
+    QCOMPARE(cache.get(key(18)).size(), oversized.size());
+    cache.insert(key(18), oversized);
+    QCOMPARE(held(19), QVector<int>({18}));
+    cache.insert(key(19), tenth);
+    QCOMPARE(held(20), QVector<int>({19}));
+
+    // Closing a document drops its images only: 99999 isn't 999998.
+    cache.insert(QStringLiteral("99999:0"), tenth);
+    cache.removeDocument(99999);
+    QVERIFY(!cache.contains(QStringLiteral("99999:0")));
+    QCOMPARE(held(20), QVector<int>({19}));
+    cache.removeDocument(999998);
+    QCOMPARE(held(20), QVector<int>());
+}
+
+void WaddleTests::imageCacheFromSeveralThreads()
+{
+    PageCache& cache = PageCache::instance();
+    std::atomic<int> failures{0};
+    std::vector<std::thread> workers;
+    for (int t = 0; t < 4; ++t)
+        workers.emplace_back([&, t] {
+            QImage image(1000, 1000, QImage::Format_RGB32);   // 4 MB, so the threads evict each other's
+            image.fill(QColor(t, t, t));
+            for (int i = 0; i < 500; ++i) {
+                const QString key = QStringLiteral("%1:%2").arg(999990 + t).arg(i % 50);
+                cache.insert(key, image);
+                cache.setFallback(key, image);
+                for (const QImage& got : {cache.get(key), cache.fallback(key)})
+                    failures += !got.isNull() && got.pixelColor(999, 999) != QColor(t, t, t);
+                if (i % 100 == 99) cache.removeDocument(999990 + t);
+            }
+        });
+    for (std::thread& w : workers) w.join();
+    QCOMPARE(failures.load(), 0);
+    QVERIFY(cache.fallbackBytes() <= PageCache::kFallbackBudget);
 }
 
 void WaddleTests::fileWatchSurvivesSlowRebuild()

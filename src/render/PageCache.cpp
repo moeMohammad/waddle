@@ -1,6 +1,24 @@
 #include "PageCache.h"
 
+#include <algorithm>
 #include <cmath>
+
+namespace {
+void store(QCache<QString, QImage>& cache, const QString& key, const QImage& img)
+{
+    // QCache makes room for the new image before it looks for the one it
+    // replaces, and refuses an image over the whole budget. The view would
+    // then render that one again and again, so it counts as the budget.
+    cache.remove(key);
+    cache.insert(key, new QImage(img), std::min(img.sizeInBytes(), cache.maxCost()));
+}
+
+QImage lookUp(const QCache<QString, QImage>& cache, const QString& key)
+{
+    const QImage* img = cache.object(key);
+    return img ? *img : QImage();
+}
+}
 
 PageCache& PageCache::instance()
 {
@@ -11,11 +29,7 @@ PageCache& PageCache::instance()
 QImage PageCache::get(const QString& key)
 {
     std::lock_guard lk(m_mutex);
-    auto it = m_images.constFind(key);
-    if (it == m_images.constEnd()) return {};
-    m_order.removeOne(key);
-    m_order.append(key);
-    return it.value();
+    return lookUp(m_images, key);
 }
 
 bool PageCache::contains(const QString& key)
@@ -27,28 +41,13 @@ bool PageCache::contains(const QString& key)
 void PageCache::insert(const QString& key, const QImage& img)
 {
     std::lock_guard lk(m_mutex);
-    if (auto it = m_images.find(key); it != m_images.end()) {
-        m_bytes -= it->sizeInBytes();
-        m_order.removeOne(key);
-    }
-    m_images.insert(key, img);
-    m_order.append(key);
-    m_bytes += img.sizeInBytes();
-    evictLocked();
-}
-
-void PageCache::evictLocked()
-{
-    while (m_bytes > kBudget && m_order.size() > 1) {
-        const QString k = m_order.takeFirst();
-        m_bytes -= m_images.take(k).sizeInBytes();
-    }
+    store(m_images, key, img);
 }
 
 QImage PageCache::fallback(const QString& pageKey)
 {
     std::lock_guard lk(m_mutex);
-    return m_fallbacks.value(pageKey);
+    return lookUp(m_fallbacks, pageKey);
 }
 
 void PageCache::setFallback(const QString& pageKey, const QImage& img)
@@ -61,43 +60,20 @@ void PageCache::setFallback(const QString& pageKey, const QImage& img)
                            Qt::KeepAspectRatio, Qt::SmoothTransformation);
 
     std::lock_guard lk(m_mutex);
-    if (auto it = m_fallbacks.find(pageKey); it != m_fallbacks.end()) {
-        m_fallbackBytes -= it->sizeInBytes();
-        m_fallbackOrder.removeOne(pageKey);
-    }
-    m_fallbacks.insert(pageKey, small);
-    m_fallbackOrder.append(pageKey);
-    m_fallbackBytes += small.sizeInBytes();
-    while (m_fallbackBytes > kFallbackBudget && m_fallbackOrder.size() > 1)
-        m_fallbackBytes -= m_fallbacks.take(m_fallbackOrder.takeFirst()).sizeInBytes();
+    store(m_fallbacks, pageKey, small);
 }
 
 qint64 PageCache::fallbackBytes()
 {
     std::lock_guard lk(m_mutex);
-    return m_fallbackBytes;
+    return m_fallbacks.totalCost();
 }
 
 void PageCache::removeDocument(quint64 docUid)
 {
     const QString prefix = QString::number(docUid) + QLatin1Char(':');
     std::lock_guard lk(m_mutex);
-    for (auto it = m_images.begin(); it != m_images.end();) {
-        if (it.key().startsWith(prefix)) {
-            m_bytes -= it->sizeInBytes();
-            m_order.removeOne(it.key());
-            it = m_images.erase(it);
-        } else {
-            ++it;
-        }
-    }
-    for (auto it = m_fallbacks.begin(); it != m_fallbacks.end();) {
-        if (it.key().startsWith(prefix)) {
-            m_fallbackBytes -= it->sizeInBytes();
-            m_fallbackOrder.removeOne(it.key());
-            it = m_fallbacks.erase(it);
-        } else {
-            ++it;
-        }
-    }
+    for (auto* cache : {&m_images, &m_fallbacks})
+        for (const QString& key : cache->keys())
+            if (key.startsWith(prefix)) cache->remove(key);
 }

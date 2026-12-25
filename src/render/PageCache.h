@@ -1,8 +1,7 @@
 #pragma once
 
-#include <QHash>
+#include <QCache>
 #include <QImage>
-#include <QList>
 #include <QString>
 
 #include <mutex>
@@ -31,13 +30,8 @@ public:
 
 private:
     PageCache() = default;
-    void evictLocked();
 
     std::mutex m_mutex;
-    QHash<QString, QImage> m_images;
-    QList<QString> m_order;        // LRU: front = oldest
-    QHash<QString, QImage> m_fallbacks;
-    QList<QString> m_fallbackOrder;   // LRU: front = oldest
-    qint64 m_fallbackBytes = 0;
-    qint64 m_bytes = 0;
+    QCache<QString, QImage> m_images{kBudget};
+    QCache<QString, QImage> m_fallbacks{kFallbackBudget};
 };
