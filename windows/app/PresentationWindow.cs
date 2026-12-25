@@ -59,7 +59,7 @@ public sealed partial class PresentationWindow : Window
         Activated -= OnActivated;
         AppWindow.Closing -= OnClosing;
         _view.ExitRequested -= End;
-        _view.Dispose();   // before the window goes, because Win2D lets go of the canvas when it's unloaded
+        _view.Dispose();
         Close();
         Finished?.Invoke(_view.CurrentPage);
     }
@@ -101,7 +101,7 @@ internal sealed partial class PresentationView : UserControl, IDisposable
     private PageBounds[] _pages = [];
     private long _version;
     private readonly bool _dark;
-    private readonly CanvasControl _canvas;
+    private CanvasControl _canvas;
     private readonly RenderGeneration _generation = new();
     private readonly HashSet<RenderRequest> _inFlight = [];
     private readonly Microsoft.UI.Dispatching.DispatcherQueue _dispatcher;
@@ -162,6 +162,7 @@ internal sealed partial class PresentationView : UserControl, IDisposable
         _counterTimer.Tick -= OnCounterTick;
         _canvas.Draw -= OnDraw;
         _canvas.RemoveFromVisualTree();
+        _canvas = null!;   // it goes on holding this view, as its last parent
 #if DEBUG
         Active = null;
 #endif
