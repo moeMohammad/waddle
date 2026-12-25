@@ -319,7 +319,7 @@ public static class UpdateInstall
 {
     /// <summary>Inno Setup's uninstaller. Only the installer puts it next to Waddle.exe.</summary>
     public const string UninstallerName = "unins000.exe";
-    public const string PortableReason = "This copy was unpacked from the zip, so it can't update itself.";
+    public const string NotInstalledReason = "This copy wasn't installed with the Windows installer, so it can't update itself.";
     public const string NoInstallerReason = "This release has no Windows installer, so Waddle can't update itself.";
     /// <summary>Tells the relaunched Waddle to bring the tabs back whatever the preference says. Later
     /// versions must keep accepting it, because this version's helper starts them.</summary>
@@ -333,7 +333,7 @@ public static class UpdateInstall
     /// <summary>Why this copy can't install <paramref name="release"/> itself, or null if it can.</summary>
     public static string? CannotInstallReason(string? appDirectory, ReleaseInfo release)
     {
-        if (!IsInstallerInstall(appDirectory)) return PortableReason;
+        if (!IsInstallerInstall(appDirectory)) return NotInstalledReason;
         if (release.FindAsset(UpdateFeed.InstallerName(release.Version)) == null || release.FindAsset(UpdateFeed.ChecksumsName) == null)
             return NoInstallerReason;
         return null;

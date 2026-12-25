@@ -445,8 +445,8 @@ public class UpdateInstallTests : IDisposable
     {
         var release = Release("Waddle-0.3.0-windows-x64-setup.exe", "SHA256SUMS");
         Assert.False(UpdateInstall.IsInstallerInstall(_folder.Path));
-        Assert.Equal(UpdateInstall.PortableReason, UpdateInstall.CannotInstallReason(_folder.Path, release));
-        Assert.Equal(UpdateInstall.PortableReason, UpdateInstall.CannotInstallReason(null, release));
+        Assert.Equal(UpdateInstall.NotInstalledReason, UpdateInstall.CannotInstallReason(_folder.Path, release));
+        Assert.Equal(UpdateInstall.NotInstalledReason, UpdateInstall.CannotInstallReason(null, release));
 
         _folder.Write("unins000.exe", [0]);
         Assert.True(UpdateInstall.IsInstallerInstall(_folder.Path));
