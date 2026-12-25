@@ -1005,6 +1005,7 @@ void DocumentView::mouseReleaseEvent(QMouseEvent* e)
 
     switch (press) {
     case Press::Pan:
+        if (e->button() == Qt::LeftButton && !m_dragging) followLinkAt(pos);
         updateCursor(pos);
         break;
     case Press::SelectText:

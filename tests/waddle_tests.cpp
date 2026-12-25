@@ -199,6 +199,7 @@ private slots:
     void abandonedMoveLeavesNoOffset();
     void secondMouseButtonDuringStroke();
     void tripleClickMarksTheLineOnce();
+    void handToolFollowsLinks();
     void externalLinkSchemes();
     void mouseMoveKeepsStatusMessages();
     void sessionCoversEveryWindow();
@@ -1576,6 +1577,31 @@ void WaddleTests::tripleClickMarksTheLineOnce()
     QCOMPARE(doc->annotations(0, true)[1].quoted.trimmed(), QStringLiteral("Hello"));
     doc->undo();
     QCOMPARE(doc->annotations(0).size(), 1);
+}
+
+void WaddleTests::handToolFollowsLinks()
+{
+    auto doc = openDoc(writeRawPdf(QStringLiteral("handlink.pdf"), {
+        QStringLiteral("<< /Type /Catalog /Pages 2 0 R >>"), QStringLiteral("<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>"),
+        QStringLiteral("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots ["
+                       "<< /Type /Annot /Subtype /Link /Rect [100 650 300 750] /Dest [4 0 R /Fit] >>] >>"),
+        QStringLiteral("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>")}));
+    DocumentView view(doc);
+    view.resize(900, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    view.setTool(ToolMode::Browse);
+    const QPoint link = view.pageToView(0, QPointF(200, 100)).toPoint();
+    const QPoint above = link - QPoint(0, 40);
+    sendMouse(view, QEvent::MouseButtonPress, link, Qt::LeftButton, Qt::LeftButton);   // a drag only pans
+    sendMouse(view, QEvent::MouseMove, above, Qt::NoButton, Qt::LeftButton);
+    sendMouse(view, QEvent::MouseButtonRelease, above, Qt::LeftButton, Qt::NoButton);
+    QCOMPARE(view.currentPage(), 0);
+    view.goToPage(0);
+    QTest::mouseClick(view.viewport(), Qt::MiddleButton, {}, link);
+    QCOMPARE(view.currentPage(), 0);
+    QTest::mouseClick(view.viewport(), Qt::LeftButton, {}, link);
+    QCOMPARE(view.currentPage(), 1);
 }
 
 void WaddleTests::externalLinkSchemes()
