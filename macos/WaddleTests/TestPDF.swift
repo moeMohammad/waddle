@@ -37,11 +37,12 @@ enum TestPDF {
         return PDFDocument(data: data as Data)!
     }
 
-    /// Three blank pages whose printed numbers are "i", "ii" and "1".
+    /// Four blank pages whose printed numbers are "i", "ii", "1" and an empty one.
     static func withPageLabels() -> PDFDocument {
         fromObjects([
-            "<< /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [0 << /S /r >> 2 << /S /D >>] >> >>",
-            "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>",
+            "<< /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [0 << /S /r >> 2 << /S /D >> 3 << >>] >> >>",
+            "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R 6 0 R] /Count 4 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",

@@ -63,6 +63,8 @@ final class FeatureTests: XCTestCase {
         XCTAssertTrue(PageLabels.page(matching: "1", in: doc) === doc.page(at: 2), "a printed label wins")
         XCTAssertTrue(PageLabels.page(matching: "3", in: doc) === doc.page(at: 2), "a position still works")
         XCTAssertNil(PageLabels.page(matching: "nine", in: doc))
+        XCTAssertEqual(PageLabels.name(of: first, index: 0), "i")
+        XCTAssertEqual(PageLabels.name(of: try XCTUnwrap(doc.page(at: 3)), index: 3), "4", "its printed label is empty")
 
         let plain = try TestPDF.roundTrip(TestPDF.blank(pages: 2))
         XCTAssertNil(PageLabels.label(of: try XCTUnwrap(plain.page(at: 1)), index: 1))
