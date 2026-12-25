@@ -210,11 +210,9 @@ wdl_status wdl_add_free_text(wdl_document* doc, int32_t page, wdl_rect rect, con
     return call(doc, text && page >= 0, [&](Document& d) { d.addFreeText(page, rect, text, fontSize, color); });
 }
 
-wdl_status wdl_add_ink(wdl_document* doc, int32_t page, const int32_t* strokeSizes, int32_t strokeCount,
-                       const wdl_point* points, int32_t pointCount, float width, wdl_color color)
+wdl_status wdl_add_ink(wdl_document* doc, int32_t page, const wdl_point* points, int32_t count, float width, wdl_color color)
 {
-    return call(doc, strokeSizes && points && strokeCount > 0 && pointCount > 0 && page >= 0,
-                [&](Document& d) { d.addInk(page, strokeSizes, strokeCount, points, pointCount, width, color); });
+    return call(doc, points && count > 0 && page >= 0, [&](Document& d) { d.addInk(page, points, count, width, color); });
 }
 
 wdl_status wdl_delete_annotation(wdl_document* doc, int32_t page, int32_t index)

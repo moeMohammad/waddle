@@ -229,9 +229,8 @@ public sealed unsafe class PdfDocument : IDisposable
 
     public void AddInk(int page, PagePoint[] stroke, float width, RgbColor color)
     {
-        var size = stroke.Length;
         fixed (PagePoint* points = stroke)
-            NativeMethods.Check(NativeMethods.wdl_add_ink(_handle, page, &size, 1, points, stroke.Length, width, color));
+            NativeMethods.Check(NativeMethods.wdl_add_ink(_handle, page, points, stroke.Length, width, color));
     }
 
     public void DeleteAnnotation(int page, int index) =>

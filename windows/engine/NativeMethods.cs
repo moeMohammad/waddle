@@ -129,8 +129,7 @@ internal static unsafe partial class NativeMethods
     public static partial Status wdl_add_free_text(DocumentHandle document, int page, PageBounds rect, string text, float fontSize, RgbColor color);
 
     [LibraryImport(Library)]
-    public static partial Status wdl_add_ink(DocumentHandle document, int page, int* strokeSizes, int strokeCount,
-                                             PagePoint* points, int pointCount, float width, RgbColor color);
+    public static partial Status wdl_add_ink(DocumentHandle document, int page, PagePoint* points, int count, float width, RgbColor color);
 
     [LibraryImport(Library)]
     public static partial Status wdl_delete_annotation(DocumentHandle document, int page, int index);

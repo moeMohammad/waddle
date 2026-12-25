@@ -759,17 +759,16 @@ void Document::addFreeText(int page, wdl_rect rect, const char* text, float font
     });
 }
 
-void Document::addInk(int page, const int* strokeSizes, int strokeCount, const wdl_point* points, int pointCount,
-                      float width, wdl_color color)
+void Document::addInk(int page, const wdl_point* points, int count, float width, wdl_color color)
 {
     std::vector<fz_point> converted;
-    converted.reserve(size_t(pointCount));
-    for (int i = 0; i < pointCount; ++i) converted.push_back(toFz(points[i]));
+    converted.reserve(size_t(count));
+    for (int i = 0; i < count; ++i) converted.push_back(toFz(points[i]));
     std::vector<float> components = rgb(color);
     edit(page, "Ink", [&](fz_context* ctx, pdf_page* p) {
         pdf_annot* a = pdf_create_annot(ctx, p, PDF_ANNOT_INK);
         pdf_set_annot_border_width(ctx, a, width);
-        pdf_set_annot_ink_list(ctx, a, strokeCount, strokeSizes, converted.data());
+        pdf_set_annot_ink_list(ctx, a, 1, &count, converted.data());
         pdf_set_annot_color(ctx, a, 3, components.data());
         pdf_update_annot(ctx, a);
         pdf_drop_annot(ctx, a);
