@@ -229,6 +229,7 @@ private slots:
     void annotationPaneIgnoresOutdatedRows();
     void saveAsShowsItsOwnBookmarks();
     void failedExportKeepsTheOldFile();
+    void readOnlyFormatResetsTheTool();
     void twoPageLayout();
     void tryLinksDoesNotBlock();
     void wheelZoomWithCtrlAndSuper();
@@ -2262,6 +2263,28 @@ void WaddleTests::failedExportKeepsTheOldFile()
     tab->exportAnnotations();
     QCOMPARE(status.count(), 1);
     QVERIFY(readFile(target).contains("a note longer than the limit"));
+}
+
+void WaddleTests::readOnlyFormatResetsTheTool()
+{
+    const QString image = m_dir.filePath(QStringLiteral("picture.png"));
+    QImage red(200, 200, QImage::Format_RGB32);
+    red.fill(Qt::red);
+    QVERIFY(red.save(image));
+    MainWindow w;
+    w.show();
+    const auto tool = [&](const char* text) {
+        for (QAction* a : w.actions())
+            if (a->text().remove(QLatin1Char('&')) == QLatin1String(text)) return a;
+        return static_cast<QAction*>(nullptr);
+    };
+    QVERIFY(w.openFile(makePdf(QStringLiteral("tools.pdf"), 1)));
+    QVERIFY(tool("Highlight") && tool("Select"));
+    tool("Highlight")->trigger();
+    QVERIFY(tool("Highlight")->isChecked());
+    QVERIFY(w.openFile(image));
+    QVERIFY(!tool("Highlight")->isEnabled());
+    QVERIFY(tool("Select")->isChecked());
 }
 
 void WaddleTests::twoPageLayout()
