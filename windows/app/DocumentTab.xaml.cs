@@ -30,7 +30,6 @@ public sealed partial class DocumentTab : UserControl, IDisposable
     public DocumentTab(PdfDocument document, PageBounds[] pages, bool isPdf, WindowId window)
     {
         _window = window;
-        Pages = pages;
         InitializeComponent();
 
         View = new DocumentView(document, pages, isPdf);
@@ -46,7 +45,7 @@ public sealed partial class DocumentTab : UserControl, IDisposable
         _reloadTimer.Interval = s_reloadDelay;
         _reloadTimer.IsRepeating = false;
         _reloadTimer.Tick += (_, _) => _ = OnFileChangedAsync();
-        // The watcher loses a deleted file, so poll until it is back.
+        // The watcher misses the file coming back if its folder was deleted too, so poll until then.
         _missingTimer = DispatcherQueue.CreateTimer();
         _missingTimer.Interval = s_missingPoll;
         _missingTimer.Tick += (_, _) => {
@@ -57,13 +56,14 @@ public sealed partial class DocumentTab : UserControl, IDisposable
         Watch();
     }
 
-    /// <summary>The title, modified state or undo state changed.</summary>
+    /// <summary>The title, modified or undo state, page, zoom or view options changed. Fires during scrolling,
+    /// so handlers must be cheap.</summary>
     public event Action? StateChanged;
 
     public event Action<string>? StatusMessage;
 
     public DocumentView View { get; }
-    internal PageBounds[] Pages { get; private set; }   // internal, or the XAML compiler tries to generate setters for it
+    internal PageBounds[] Pages => View.Pages;
     public string FilePath => View.Document.Path;
     public string DisplayName => Path.GetFileName(FilePath);
     public bool IsModified { get; private set; }
@@ -170,12 +170,8 @@ public sealed partial class DocumentTab : UserControl, IDisposable
 
     public async Task<bool> SaveAsync()
     {
-        if (!View.IsPdf) {
-            await Dialogs.Message(XamlRoot, "Save", "Only PDF documents can be saved.");
-            return false;
-        }
         View.CommitTextBox();
-        if (!IsModified) return true;   // the text box was empty
+        if (!IsModified) return true;   // nothing to save, or the text box was empty
         if (View.Document.ChangedOnDisk) {
             switch (await Dialogs.ChangedOnDisk(XamlRoot, DisplayName)) {
             case OverwriteChoice.SaveAs: return await SaveAsAsync();
@@ -191,10 +187,6 @@ public sealed partial class DocumentTab : UserControl, IDisposable
 
     public async Task<bool> SaveAsAsync()
     {
-        if (!View.IsPdf) {
-            await Dialogs.Message(XamlRoot, "Save As", "Only PDF documents can be saved.");
-            return false;
-        }
         View.CommitTextBox();
         if (View.Document.HasSignatures && !await ConfirmSignatureLossAsync()) return false;
 
@@ -308,15 +300,13 @@ public sealed partial class DocumentTab : UserControl, IDisposable
     {
         _watcher?.Dispose();
         _watcher = null;
-        var folder = Path.GetDirectoryName(FilePath);
-        if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) return;
         try {
-            _watcher = new FileSystemWatcher(folder, Path.GetFileName(FilePath)) {
+            _watcher = new FileSystemWatcher(Path.GetDirectoryName(FilePath)!, Path.GetFileName(FilePath)) {
                 NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
                 EnableRaisingEvents = true,
             };
         } catch (Exception e) when (e is IOException or ArgumentException) {
-            return;   // some network shares can't be watched
+            return;   // the folder is gone, or it's a network share that can't be watched
         }
         _watcher.Changed += OnWatcherEvent;
         _watcher.Created += OnWatcherEvent;
@@ -344,16 +334,14 @@ public sealed partial class DocumentTab : UserControl, IDisposable
         }
 
         var document = View.Document;
-        var state = new FileState();
-        View.StoreState(state);
+        var page = View.CurrentPage;
         try {
             var pages = await Task.Run(() => {
                 document.Reload();
                 return MainWindow.Measure(document, document.PageCount);
             });
-            Pages = pages;
             View.UpdatePageSizes(pages);
-            View.ApplyState(state);
+            View.GoToPage(page);
             Find.Repeat();
             SidePanel.ReloadPages();
             StatusMessage?.Invoke($"Reloaded {DisplayName}");
