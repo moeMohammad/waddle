@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -489,6 +490,68 @@ public class UpdateInstallTests : IDisposable
         var install = script.IndexOf("$installer.WaitForExit()", StringComparison.Ordinal);
         var relaunch = script.IndexOf("$relaunch.FileName = $app", StringComparison.Ordinal);
         Assert.True(wait >= 0 && wait < install && install < relaunch);
+    }
+
+    [Fact]
+    public void TheHelperSaysNothingWhenTheInstallerSucceeds()
+    {
+        Assert.Null(RunHelper("@echo %*> \"%~dp0..\\arguments\" & exit 0"));
+        Assert.Equal(UpdateInstall.InstallerArguments, File.ReadAllText(Path.Combine(HelperFolder, "arguments")).Trim());
+    }
+
+    [Fact]
+    public void TheHelperReportsAnInstallerThatFails()
+    {
+        Assert.StartsWith("The update wasn't installed. The installer ended with code 5.", RunHelper("@exit 5"));
+    }
+
+    [Fact]
+    public void TheHelperReportsAnInstallerThatCantStart()
+    {
+        var message = RunHelper(installer: null);
+        Assert.StartsWith("The update wasn't installed. ", message);
+        Assert.DoesNotContain("ended with code", message);
+    }
+
+    // A name with characters that PowerShell treats specially.
+    private string HelperFolder => Path.Combine(_folder.Path, "O'Brien [1]");
+
+    /// <summary>
+    /// Runs the real helper with batch files in place of the installer (null for a missing one) and of
+    /// Waddle, checks that it deletes the download and relaunches, and returns the message it shows.
+    /// The stand-in for Waddle has another name, so the helper doesn't wait for a copy that's in use.
+    /// </summary>
+    private string? RunHelper(string? installer)
+    {
+        var download = Directory.CreateDirectory(Path.Combine(HelperFolder, "download")).FullName;
+        var setup = Path.Combine(download, "setup.cmd");
+        if (installer != null) File.WriteAllText(setup, installer);
+        var app = Path.Combine(HelperFolder, "waddle-test-app.cmd");
+        File.WriteAllText(app, "@mkdir \"%~dp0relaunched\" & exit");
+        var relaunched = Path.Combine(HelperFolder, "relaunched");
+        var message = Path.Combine(HelperFolder, "message");
+
+        // Writes the message to a file instead of showing it. It waits for the relaunch, as a user might.
+        var popup = $$"""
+            function New-Object($TypeName, $ComObject) {
+                if (-not $ComObject) { return Microsoft.PowerShell.Utility\New-Object $TypeName }
+                [pscustomobject]@{} | Add-Member -PassThru ScriptMethod Popup {
+                    while (-not (Test-Path -LiteralPath {{UpdateInstall.QuotePowerShell(relaunched)}})) { Start-Sleep -Milliseconds 50 }
+                    [System.IO.File]::WriteAllText({{UpdateInstall.QuotePowerShell(message)}}, $args[0])
+                }
+            }
+
+            """;
+        var script = UpdateInstall.HelperScript(setup, app, int.MaxValue, download);
+        using var helper = Process.Start(UpdateInstall.HelperStartInfo(popup + script))!;
+        if (!helper.WaitForExit(TimeSpan.FromMinutes(1))) {
+            helper.Kill(entireProcessTree: true);
+            Assert.Fail("The helper didn't finish.");
+        }
+
+        Assert.True(SpinWait.SpinUntil(() => Directory.Exists(relaunched), TimeSpan.FromMinutes(1)));
+        Assert.False(Directory.Exists(download));
+        return File.Exists(message) ? File.ReadAllText(message) : null;
     }
 
     [Fact]

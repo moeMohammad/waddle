@@ -313,7 +313,7 @@ public sealed class UpdateClient : IDisposable
 /// <summary>
 /// Installing over a running copy. Windows can't replace a running .exe, and waddle.iss has
 /// CloseApplications=no, so a hidden PowerShell waits for Waddle to exit, runs the installer
-/// silently, deletes the download, then starts the installed Waddle again.
+/// silently, deletes the download, then starts the installed Waddle again and reports a failure.
 /// </summary>
 public static class UpdateInstall
 {
@@ -374,13 +374,22 @@ public static class UpdateInstall
             "    $info.UseShellExecute = $false",
             "    $installer = [System.Diagnostics.Process]::Start($info)",
             "    $installer.WaitForExit()",
-            "} catch {}",
+            // Code 5 counts too: it's Cancel, but also what Setup answers itself when a file is in use.
+            "    if ($installer.ExitCode -ne 0) { $failure = \"The installer ended with code $($installer.ExitCode).\" }",
+            "} catch { $failure = $_.Exception.GetBaseException().Message }",
             "Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue",
             // Relaunch even if the install failed, so the user gets Waddle back either way.
             "$relaunch = New-Object System.Diagnostics.ProcessStartInfo",
             "$relaunch.FileName = $app",
             "$relaunch.UseShellExecute = $true",
-            "[void][System.Diagnostics.Process]::Start($relaunch)");
+            "$waddle = [System.Diagnostics.Process]::Start($relaunch)",
+            // Last, because it waits for the user. 48 is the warning icon and 4096 keeps it on top, but a
+            // window that opens later still covers it, so Waddle's gets up to 10 seconds to open first.
+            "if ($failure) {",
+            "    [void]$waddle.WaitForInputIdle(10000)",
+            "    $text = \"The update wasn't installed. $failure`n`nTo try again, choose Help > Check for Updates.\"",
+            "    [void](New-Object -ComObject WScript.Shell).Popup($text, 0, 'Waddle', 48 + 4096)",
+            "}");
     }
 
     /// <summary>
