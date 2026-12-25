@@ -42,7 +42,7 @@ public sealed partial class DocumentView
     private Quad[] _selectionQuads = [];
     private bool _selecting;
 
-    public bool HasTextSelection => _selectionPage >= 0 && _selectionQuads.Length > 0;
+    public bool HasTextSelection => _selectionQuads.Length > 0;
 
     public ToolMode Tool
     {
@@ -321,7 +321,7 @@ public sealed partial class DocumentView
             ToolMode.Pen or ToolMode.Note or ToolMode.FreeText or ToolMode.Eraser => InputSystemCursorShape.Cross,
             _ => InputSystemCursorShape.Arrow,
         };
-        if (position is { } at && _tool is ToolMode.Select or ToolMode.Highlight or ToolMode.Underline or ToolMode.StrikeOut) {
+        if (position is { } at && (_tool == ToolMode.Select || _tool.IsMarkup())) {
             if (PageAt(at) is { } hit) {
                 shape = InputSystemCursorShape.IBeam;
                 if (_tool == ToolMode.Select && LinkAt(hit.Page, hit.Point) != null) shape = InputSystemCursorShape.Hand;
@@ -379,7 +379,7 @@ public sealed partial class DocumentView
         if (PageAt(position) is not { } hit) return;
         var menu = new MenuFlyout();
 
-        if (IsPdf && TrySelectAnnotation(hit.Page, hit.Point, moveOnly: false)) {
+        if (TrySelectAnnotation(hit.Page, hit.Point, moveOnly: false)) {
             AddAnnotationMenu(menu);
         } else if (HasTextSelection) {
             Add(menu, "Copy", CopySelection);

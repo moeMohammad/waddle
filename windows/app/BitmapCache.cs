@@ -1,5 +1,6 @@
 using Microsoft.Graphics.Canvas;
 using Waddle.Engine;
+using Windows.Graphics.DirectX;
 
 namespace Waddle;
 
@@ -39,9 +40,11 @@ internal static class BitmapCache
 
     private static (long, int, int, bool) FallbackKey(RenderRequest r) => (r.DocumentUid, r.Page, r.Rotation, r.Dark);
 
-    public static void Add(RenderRequest request, CanvasBitmap bitmap)
+    public static void Add(RenderRequest request, RenderedImage image, ICanvasResourceCreator canvas, float dpi)
     {
-        var shared = new SharedBitmap(bitmap);
+        var shared = new SharedBitmap(CanvasBitmap.CreateFromBytes(canvas, image.Pixels, image.Width, image.Height,
+                                                                   DirectXPixelFormat.B8G8R8A8UIntNormalized, dpi,
+                                                                   CanvasAlphaMode.Premultiplied));
         s_sharp.Add(request, shared, shared.Bytes);
         if (request.Tile.IsEmpty) s_fallback.Add(FallbackKey(request), shared.Retain(), shared.Bytes);
     }

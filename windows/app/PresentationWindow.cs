@@ -9,7 +9,6 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Waddle.Engine;
 using Windows.Foundation;
-using Windows.Graphics.DirectX;
 using Windows.System;
 using Windows.UI;
 
@@ -200,12 +199,10 @@ internal sealed partial class PresentationView : UserControl
             image => _dispatcher.TryEnqueue(() => {
                 _inFlight.Remove(request);
                 if (image == null || !_canvas.ReadyToDraw) return;
-                BitmapCache.Add(request, CanvasBitmap.CreateFromBytes(_canvas, image.Pixels, image.Width, image.Height,
-                                                                      DirectXPixelFormat.B8G8R8A8UIntNormalized, dpi,
-                                                                      CanvasAlphaMode.Premultiplied));
+                BitmapCache.Add(request, image, _canvas, dpi);
                 _canvas.Invalidate();
             }),
-            () => _dispatcher.TryEnqueue(() => _inFlight.Remove(request)));
+            () => { });   // never skipped, because the generation never advances
     }
 
     private void Toggle(Blank blank)
@@ -230,7 +227,7 @@ internal sealed partial class PresentationView : UserControl
 
         switch (key) {
         case VirtualKey.Enter:
-            if (_digits.Length > 0 && int.TryParse(_digits, out var number)) SetPage(number - 1);
+            if (int.TryParse(_digits, out var number)) SetPage(number - 1);
             else SetPage(CurrentPage + 1);
             _digits = "";
             _canvas.Invalidate();
