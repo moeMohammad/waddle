@@ -17,6 +17,19 @@ public enum ToolMode
 
 internal static class ToolModes
 {
+    /// <summary>In the order of the toolbar and the menu. Key is the letter that picks the tool on a page.</summary>
+    public static readonly (ToolMode Tool, string Name, string Glyph, string Key)[] All = [
+        (ToolMode.Hand, "Hand", "", ""),
+        (ToolMode.Select, "Select", "", "S"),
+        (ToolMode.Highlight, "Highlight", "", "H"),
+        (ToolMode.Underline, "Underline", "", "U"),
+        (ToolMode.StrikeOut, "Strike Out", "", "K"),
+        (ToolMode.Note, "Note", "", "N"),
+        (ToolMode.FreeText, "Text Box", "", "T"),
+        (ToolMode.Pen, "Pen", "", "P"),
+        (ToolMode.Eraser, "Eraser", "", "E"),
+    ];
+
     /// <summary>Tools that change the file, so non-PDF documents can't use them.</summary>
     public static bool NeedsPdf(this ToolMode tool) => tool is not (ToolMode.Hand or ToolMode.Select);
 

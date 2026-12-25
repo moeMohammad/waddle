@@ -441,15 +441,11 @@ public sealed partial class DocumentView
     private static bool IsDown(VirtualKey key) =>
         InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
 
-    private static ToolMode? KeyTool(VirtualKey key) => key switch {
-        VirtualKey.S => ToolMode.Select,
-        VirtualKey.H => ToolMode.Highlight,
-        VirtualKey.U => ToolMode.Underline,
-        VirtualKey.K => ToolMode.StrikeOut,
-        VirtualKey.N => ToolMode.Note,
-        VirtualKey.T => ToolMode.FreeText,
-        VirtualKey.P => ToolMode.Pen,
-        VirtualKey.E => ToolMode.Eraser,
-        _ => null,
-    };
+    private static ToolMode? KeyTool(VirtualKey key)
+    {
+        var letter = ((char)key).ToString();   // a letter's key code is its character code
+        foreach (var tool in ToolModes.All)
+            if (tool.Key == letter) return tool.Tool;
+        return null;
+    }
 }
