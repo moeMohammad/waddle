@@ -12,7 +12,8 @@ fz_context* muContext();
 // MuPDF reports errors with setjmp/longjmp (fz_try / fz_always / fz_catch).
 // Rules for code inside fz_try:
 //  - never return/break/goto out of the block,
-//  - never construct C++ objects with destructors in it,
+//  - an object with a destructor made in the block must be gone before the next MuPDF call,
+//    because longjmp skips destructors. Declare it before the block otherwise,
 //  - locals assigned inside and read afterwards must be volatile.
 // Errors are converted to MuError in fz_catch and caught at the C API boundary.
 struct MuError : std::runtime_error {

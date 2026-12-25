@@ -136,7 +136,7 @@ Much of this follows the Linux app, so `docs/linux.md` is useful background.
 - Mouse moves only read the `_links` cache. The UI thread must not wait for the document lock on every move.
 
 ### MuPDF error handling
-The rules in `core/src/MuContext.h` are the same as on Linux: never `return` out of `fz_try`, don't construct objects with destructors inside it, and make locals read afterwards `volatile`.
+The rules are in `core/src/MuContext.h`: never `return` out of `fz_try`, don't keep an object with a destructor made inside it across a MuPDF call, and make locals read afterwards `volatile`.
 
 ### Rendering & HiDPI
 - `logical scale = zoom * 96/72`, and `physical scale = logical scale * Dpi/96`. A bitmap is created at the window's DPI, then drawn pixel for pixel at a position snapped to physical pixels, so text stays sharp at 125% and 150%.

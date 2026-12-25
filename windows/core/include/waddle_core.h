@@ -76,7 +76,7 @@ typedef struct wdl_render_request {
     int32_t tile_height;
 } wdl_render_request;
 
-// The message for the last failed call on this thread. Valid until the next call on it.
+// The message for the last WDL_ERROR on this thread. Valid until the next call on it.
 WDL_API const char* wdl_last_error(void);
 WDL_API void wdl_free(void* memory);
 

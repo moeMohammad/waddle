@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <string>
 
-// Win32 file operations with UTF-8 paths. All throw MuError on failure.
+// Win32 file operations with UTF-8 paths. requireWritable, copy and replace throw MuError on failure.
 namespace waddle::files {
 
 std::wstring widen(const std::string& text);
