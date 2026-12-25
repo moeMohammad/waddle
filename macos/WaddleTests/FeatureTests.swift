@@ -531,24 +531,80 @@ final class FeatureTests: XCTestCase {
         XCTAssertGreaterThan(accessory.view.fittingSize.width, 100)
         XCTAssertGreaterThan(accessory.view.fittingSize.height, 60)
         let keyPaths = accessory.keyPathsForValuesAffectingPreview()
-        XCTAssertEqual(keyPaths, ["autoRotate", "showAnnotations", "scalingModeRaw", "scalePercent", "copiesPerPage"])
         for keyPath in keyPaths { XCTAssertNotNil(accessory.value(forKeyPath: keyPath), keyPath) }
         func summary() -> [String?] { accessory.localizedSummaryItems().map { $0[.itemDescription] } }
         XCTAssertEqual(summary(), ["On", "On", "Scale to Fit (Print Entire Image)", "1"])
 
-        // Every control writes its option to the print info, which the preview reads.
-        func controls(_ view: NSView) -> [NSButton] {
-            view.subviews.flatMap { [$0 as? NSButton].compactMap { $0 } + controls($0) }
+        // The panel redraws the preview as soon as one of the key paths changes, so by then every
+        // control must have written its option to the print info.
+        var redrawn: [PrintOptions] = []
+        let observer = KeyPathObserver { redrawn.append(PrintOptions.read(from: landscapeOp.printInfo)) }
+        for keyPath in keyPaths { accessory.addObserver(observer, forKeyPath: keyPath, context: nil) }
+        defer { for keyPath in keyPaths { accessory.removeObserver(observer, forKeyPath: keyPath) } }
+        func controls(_ view: NSView) -> [NSControl] {
+            view.subviews.flatMap { [$0 as? NSControl].compactMap { $0 } + controls($0) }
         }
-        let buttons = controls(accessory.view)
-        for title in ["Auto Rotate", "Show Annotations", "Fill Entire Paper"] {
-            try XCTUnwrap(buttons.first { $0.title == title }).performClick(nil)
+        func click(_ title: String) throws {
+            try XCTUnwrap(controls(accessory.view).compactMap { $0 as? NSButton }.first { $0.title == title }).performClick(nil)
         }
-        let copies = try XCTUnwrap(buttons.compactMap { $0 as? NSPopUpButton }.first)
+        var expected = PrintOptions()
+        func assertRedrawn(_ what: String, line: UInt = #line) {
+            XCTAssertEqual(redrawn.last, expected, what, line: line)
+            XCTAssertEqual(PrintOptions.read(from: landscapeOp.printInfo), expected, what, line: line)
+            redrawn = []
+        }
+        try click("Auto Rotate")
+        expected.autoRotate = false
+        assertRedrawn("Auto Rotate")
+        try click("Show Annotations")
+        expected.showAnnotations = false
+        assertRedrawn("Show Annotations")
+        try click("Fill Entire Paper")
+        expected.scalingMode = .scaleToFill
+        assertRedrawn("Fill Entire Paper")
+        let copies = try XCTUnwrap(controls(accessory.view).compactMap { $0 as? NSPopUpButton }.first)
         copies.selectItem(withTag: 4)
         copies.sendAction(copies.action, to: copies.target)
-        XCTAssertEqual(PrintOptions.read(from: landscapeOp.printInfo),
-                       PrintOptions(autoRotate: false, scalingMode: .scaleToFill, showAnnotations: false, copiesPerPage: 4))
+        expected.copiesPerPage = 4
+        assertRedrawn("Copies per page")
         XCTAssertEqual(summary(), ["Off", "Off", "Scale to Fit (Fill Entire Paper)", "4"])
+
+        // Scale starts at the size the page had, and takes what is typed.
+        let field = try XCTUnwrap(controls(accessory.view).first { ($0 as? NSTextField)?.isEditable == true } as? NSTextField)
+        XCTAssertFalse(field.isEnabled)
+        let filled = field.stringValue
+        try click("Scale:")
+        XCTAssertTrue(field.isEnabled)
+        XCTAssertEqual(field.stringValue, filled)
+        expected.scalingMode = .scale
+        expected.scalePercent = try XCTUnwrap(Double(filled.dropLast()))
+        assertRedrawn("Scale")
+        func type(_ text: String) {
+            field.stringValue = text
+            accessory.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification, object: field))
+        }
+        type("30")
+        expected.scalePercent = 30
+        assertRedrawn("a typed percentage")
+        XCTAssertEqual(field.stringValue, "30%")
+        type("0")
+        XCTAssertEqual(field.stringValue, "30%", "out of range")
+        XCTAssertEqual(PrintOptions.read(from: landscapeOp.printInfo), expected)
+        try click("Scale to Fit:")
+        expected.scalingMode = .scaleToFit
+        assertRedrawn("Scale to Fit")
+        XCTAssertEqual(summary(), ["Off", "Off", "Scale to Fit (Print Entire Image)", "4"])
+    }
+}
+
+/// Observes key paths given by name, the way NSPrintPanel does.
+@MainActor private final class KeyPathObserver: NSObject {
+    private let onChange: () -> Void
+
+    init(onChange: @escaping () -> Void) { self.onChange = onChange }
+
+    override nonisolated func observeValue(forKeyPath keyPath: String?, of object: Any?,
+                                           change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
+        MainActor.assumeIsolated { onChange() }
     }
 }

@@ -3,16 +3,12 @@ import PDFKit
 
 /// Collapsible "Waddle" section in the macOS Print sheet, matching Apple Preview's options:
 /// Auto Rotate, Show Annotations, Scale vs Scale to Fit (Print Entire Image / Fill Entire Paper),
-/// and Copies per page. Every change updates the live print preview via KVO.
+/// and Copies per page. The options live in the panel's print info, where `PrintView` reads them.
 final class PrintAccessoryViewController: NSViewController, NSPrintPanelAccessorizing, NSTextFieldDelegate {
     private let pdf: PDFDocument
 
-    // KVO-observable properties watched by NSPrintPanel to refresh the preview sidebar.
-    @objc dynamic var autoRotate: Bool = true
-    @objc dynamic var showAnnotations: Bool = true
-    @objc dynamic var scalingModeRaw: Int = PrintOptions.ScalingMode.scaleToFit.rawValue
-    @objc dynamic var scalePercent: Double = 100
-    @objc dynamic var copiesPerPage: Int = 1
+    /// Counts the changes to `options`. NSPrintPanel observes it to redraw the preview.
+    @objc private(set) dynamic var changes = 0
 
     private var autoRotateCheck: NSButton!
     private var showAnnotationsCheck: NSButton!
@@ -33,19 +29,19 @@ final class PrintAccessoryViewController: NSViewController, NSPrintPanelAccessor
     required init?(coder: NSCoder) { fatalError() }
 
     private var printInfo: NSPrintInfo? { representedObject as? NSPrintInfo }
-    private var mode: PrintOptions.ScalingMode { PrintOptions.ScalingMode(rawValue: scalingModeRaw) ?? .scaleToFit }
+    private var options: PrintOptions {
+        get { printInfo.map(PrintOptions.read) ?? PrintOptions() }
+        set {
+            guard let printInfo else { return }
+            newValue.write(to: printInfo)
+            changes += 1        // last: the panel reads the print info as soon as this changes
+        }
+    }
 
     override var representedObject: Any? {
         didSet {
             printInfoObserver = nil
             guard let info = printInfo else { return }
-            let opts = PrintOptions.read(from: info)
-            autoRotate = opts.autoRotate
-            showAnnotations = opts.showAnnotations
-            scalingModeRaw = opts.scalingMode.rawValue
-            scalePercent = opts.scalePercent
-            copiesPerPage = opts.copiesPerPage
-            opts.write(to: info)
             if isViewLoaded { syncControls() }
             // Keep the displayed fit % current when the user changes Paper Size or Orientation.
             printInfoObserver = info.observe(\.paperSize, options: [.new]) { [weak self] _, _ in
@@ -121,26 +117,13 @@ final class PrintAccessoryViewController: NSViewController, NSPrintPanelAccessor
         syncControls()
     }
 
-    // MARK: Sync & persistence
-
-    private func currentOptions() -> PrintOptions {
-        PrintOptions(
-            autoRotate: autoRotate,
-            scalingMode: mode,
-            scalePercent: scalePercent,
-            showAnnotations: showAnnotations,
-            copiesPerPage: copiesPerPage
-        )
-    }
-
-    private func writeOptions(_ options: PrintOptions) {
-        guard let info = printInfo else { return }
-        options.write(to: info)
-    }
+    // MARK: Showing the options
 
     private func syncControls() {
-        autoRotateCheck.state = autoRotate ? .on : .off
-        showAnnotationsCheck.state = showAnnotations ? .on : .off
+        let options = self.options
+        let mode = options.scalingMode
+        autoRotateCheck.state = options.autoRotate ? .on : .off
+        showAnnotationsCheck.state = options.showAnnotations ? .on : .off
         scaleRadio.state = mode == .scale ? .on : .off
         scaleToFitRadio.state = mode != .scale ? .on : .off
         fitEntireRadio.state = mode != .scaleToFill ? .on : .off
@@ -148,63 +131,49 @@ final class PrintAccessoryViewController: NSViewController, NSPrintPanelAccessor
         fitEntireRadio.isEnabled = mode != .scale
         fillPaperRadio.isEnabled = mode != .scale
         scaleField.isEnabled = mode == .scale
-        copiesPopup.selectItem(withTag: copiesPerPage)
+        copiesPopup.selectItem(withTag: options.copiesPerPage)
         updateScaleFieldDisplay()
     }
 
     private func updateScaleFieldDisplay() {
         guard isViewLoaded else { return }
-        if mode == .scale {
-            scaleField.stringValue = "\(Int(round(scalePercent)))%"
+        let options = self.options
+        if options.scalingMode == .scale {
+            scaleField.stringValue = "\(Int(round(options.scalePercent)))%"
         } else if let info = printInfo, let page = pdf.page(at: 0) {
-            let pct = PrintOptions.effectiveScalePercent(for: page, info: info, options: currentOptions())
+            let pct = PrintOptions.effectiveScalePercent(for: page, info: info, options: options)
             scaleField.stringValue = "\(Int(round(pct)))%"
         }
     }
 
-    // MARK: Actions (write to printInfo BEFORE assigning @objc dynamic properties so synchronous
-    // KVO observers in NSPrintPanel immediately read the updated PrintOptions.)
+    // MARK: Actions
 
     @objc private func autoRotateChanged(_ sender: NSButton) {
-        let value = sender.state == .on
-        var opts = currentOptions()
-        opts.autoRotate = value
-        writeOptions(opts)
-        autoRotate = value
+        options.autoRotate = sender.state == .on
         updateScaleFieldDisplay()
     }
 
     @objc private func showAnnotationsChanged(_ sender: NSButton) {
-        let value = sender.state == .on
-        var opts = currentOptions()
-        opts.showAnnotations = value
-        writeOptions(opts)
-        showAnnotations = value
+        options.showAnnotations = sender.state == .on
     }
 
     @objc private func scalingRadioChanged(_ sender: NSButton) {
-        var opts = currentOptions()
+        var opts = options
         if sender.tag == PrintOptions.ScalingMode.scale.rawValue {
-            if let info = printInfo, let page = pdf.page(at: 0),
-               scalingModeRaw != PrintOptions.ScalingMode.scale.rawValue {
+            if opts.scalingMode != .scale, let info = printInfo, let page = pdf.page(at: 0) {
                 opts.scalePercent = round(PrintOptions.effectiveScalePercent(for: page, info: info, options: opts))
             }
             opts.scalingMode = .scale
         } else {
             opts.scalingMode = fillPaperRadio.state == .on ? .scaleToFill : .scaleToFit
         }
-        writeOptions(opts)
-        scalePercent = opts.scalePercent
-        scalingModeRaw = opts.scalingMode.rawValue
+        options = opts
         syncControls()
     }
 
     @objc private func fitModeRadioChanged(_ sender: NSButton) {
         guard let mode = PrintOptions.ScalingMode(rawValue: sender.tag) else { return }
-        var opts = currentOptions()
-        opts.scalingMode = mode
-        writeOptions(opts)
-        scalingModeRaw = mode.rawValue
+        options.scalingMode = mode
         syncControls()
     }
 
@@ -215,41 +184,34 @@ final class PrintAccessoryViewController: NSViewController, NSPrintPanelAccessor
     private func applyScaleFieldText() {
         let cleaned = scaleField.stringValue.replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespaces)
         if let value = Double(cleaned), value >= 1, value <= 1000 {
-            var opts = currentOptions()
-            opts.scalePercent = value
-            writeOptions(opts)
-            scalePercent = value
+            options.scalePercent = value
         }
         updateScaleFieldDisplay()
     }
 
     @objc private func copiesChanged(_ sender: NSPopUpButton) {
         guard let tag = sender.selectedItem?.tag else { return }
-        var opts = currentOptions()
-        opts.copiesPerPage = tag
-        writeOptions(opts)
-        copiesPerPage = tag
+        options.copiesPerPage = tag
         updateScaleFieldDisplay()
     }
 
     // MARK: NSPrintPanelAccessorizing
 
-    func keyPathsForValuesAffectingPreview() -> Set<String> {
-        ["autoRotate", "showAnnotations", "scalingModeRaw", "scalePercent", "copiesPerPage"]
-    }
+    func keyPathsForValuesAffectingPreview() -> Set<String> { [#keyPath(changes)] }
 
     func localizedSummaryItems() -> [[NSPrintPanel.AccessorySummaryKey: String]] {
+        let options = self.options
         let scaleSummary: String
-        switch mode {
-        case .scale: scaleSummary = "\(Int(round(scalePercent)))%"
+        switch options.scalingMode {
+        case .scale: scaleSummary = "\(Int(round(options.scalePercent)))%"
         case .scaleToFit: scaleSummary = "Scale to Fit (Print Entire Image)"
         case .scaleToFill: scaleSummary = "Scale to Fit (Fill Entire Paper)"
         }
         return [
-            [.itemName: "Auto Rotate", .itemDescription: autoRotate ? "On" : "Off"],
-            [.itemName: "Show Annotations", .itemDescription: showAnnotations ? "On" : "Off"],
+            [.itemName: "Auto Rotate", .itemDescription: options.autoRotate ? "On" : "Off"],
+            [.itemName: "Show Annotations", .itemDescription: options.showAnnotations ? "On" : "Off"],
             [.itemName: "Scale", .itemDescription: scaleSummary],
-            [.itemName: "Copies per page", .itemDescription: "\(copiesPerPage)"],
+            [.itemName: "Copies per page", .itemDescription: "\(options.copiesPerPage)"],
         ]
     }
 }
