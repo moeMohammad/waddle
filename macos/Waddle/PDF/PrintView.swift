@@ -114,12 +114,11 @@ final class PrintView: NSView {
         self.jobTitleText = jobTitle
         let size = Self.validSize(printInfo.paperSize)
         self.sheetSize = size
-        super.init(frame: NSRect(x: 0, y: 0, width: size.width, height: size.height * CGFloat(max(1, document.pageCount))))
+        super.init(frame: NSRect(x: 0, y: 0, width: size.width, height: size.height * CGFloat(document.pageCount)))
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override var isFlipped: Bool { false }
     override var printJobTitle: String { jobTitleText }
 
     private var activePrintInfo: NSPrintInfo {
@@ -132,8 +131,7 @@ final class PrintView: NSView {
 
     override func knowsPageRange(_ range: NSRangePointer) -> Bool {
         sheetSize = Self.validSize(activePrintInfo.paperSize)
-        let count = max(1, pdf.pageCount)
-        frame = NSRect(x: 0, y: 0, width: sheetSize.width, height: sheetSize.height * CGFloat(count))
+        frame = NSRect(x: 0, y: 0, width: sheetSize.width, height: sheetSize.height * CGFloat(pdf.pageCount))
         range.pointee = NSRange(location: 1, length: pdf.pageCount)
         return true
     }
@@ -142,14 +140,13 @@ final class PrintView: NSView {
         let size = Self.validSize(activePrintInfo.paperSize)
         if size != sheetSize {
             sheetSize = size
-            frame = NSRect(x: 0, y: 0, width: size.width, height: size.height * CGFloat(max(1, pdf.pageCount)))
+            frame = NSRect(x: 0, y: 0, width: size.width, height: size.height * CGFloat(pdf.pageCount))
         }
         return NSRect(x: 0, y: CGFloat(page - 1) * sheetSize.height, width: sheetSize.width, height: sheetSize.height)
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard pdf.pageCount > 0, sheetSize.height > 0,
-              let ctx = NSGraphicsContext.current?.cgContext else { return }
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
 
         let index = max(0, min(pdf.pageCount - 1, Int(floor(dirtyRect.midY / sheetSize.height))))
         guard let page = pdf.page(at: index) else { return }
