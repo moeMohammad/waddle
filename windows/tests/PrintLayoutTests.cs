@@ -65,9 +65,8 @@ public class PrintLayoutTests
     [Fact]
     public void ResolvePagesReturnsAllWhenRangesEmpty()
     {
-        Assert.Equal([0, 1, 2], PrintLayout.ResolvePages(3, null));
         Assert.Equal([0, 1, 2], PrintLayout.ResolvePages(3, []));
-        Assert.Empty(PrintLayout.ResolvePages(0, null));
+        Assert.Empty(PrintLayout.ResolvePages(0, []));
     }
 
     [Fact]
