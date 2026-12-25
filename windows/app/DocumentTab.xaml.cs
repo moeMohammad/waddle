@@ -268,11 +268,15 @@ public sealed partial class DocumentTab : UserControl, IDisposable
             try {
                 for (var page = 0; page < pages; ++page) {
                     var label = labels != null && page < labels.Length ? labels[page] : (page + 1).ToString();
-                    foreach (var info in document.GetAnnotations(page, withText: true))
-                        items.Add(new ListedAnnotation(page, label, info));
+                    try {
+                        foreach (var info in document.GetAnnotations(page, withText: true))
+                            items.Add(new ListedAnnotation(page, label, info));
+                    } catch (EngineException) {
+                        // One bad page shouldn't hide the annotations after it.
+                    }
                 }
-            } catch (Exception e) when (e is EngineException or ObjectDisposedException) {
-                // Show what was found. The tab may have closed.
+            } catch (ObjectDisposedException) {
+                // The tab closed.
             }
             return items;
         });
