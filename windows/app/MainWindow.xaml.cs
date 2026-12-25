@@ -379,7 +379,7 @@ public sealed partial class MainWindow : Window
     private void StartPresentation(bool fromCurrent)
     {
         if (CurrentTab is not { } tab) return;
-        _presentation?.Close();
+        _presentation?.End();
         var displays = DisplayArea.FindAll();
         DisplayArea? display = null;
         for (var i = 0; i < displays.Count; ++i)
@@ -387,7 +387,7 @@ public sealed partial class MainWindow : Window
         display ??= DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest);
 
         var view = tab.View;
-        var window = new PresentationWindow(view.Document, tab.Pages, fromCurrent ? view.CurrentPage : 0, DateTime.UtcNow.Ticks, view.DarkPages, display);
+        var window = new PresentationWindow(view, fromCurrent ? view.CurrentPage : 0, display);
         window.Finished += page => {
             _presentation = null;
             // The tab may have closed while the presentation ran.
@@ -600,6 +600,7 @@ public sealed partial class MainWindow : Window
         var reading = Tabs.SelectedItem;
         if (content.HasUnsavedWork) Tabs.SelectedItem = tab;   // so the user sees what the prompt is about
         if (!await content.MaybeSaveAsync()) return;
+        if (_presentation?.Source == content.View) _presentation.End();
         content.StoreState();
         _closedFiles.Push(content.FilePath);
         if ((TabViewItem)Tabs.SelectedItem == tab && Tabs.TabItems.Contains(reading)) Tabs.SelectedItem = reading;
@@ -663,7 +664,7 @@ public sealed partial class MainWindow : Window
     private void DisposeTabs()
     {
         _printer.Dispose();
-        _presentation?.Close();
+        _presentation?.End();
         foreach (var tab in AllTabs.ToArray()) (tab.Content as DocumentTab)?.Dispose();
         Tabs.TabItems.Clear();
     }

@@ -67,6 +67,9 @@ public sealed partial class DocumentView : UserControl, IDisposable
     /// <summary>The page, zoom or view options changed, so the window should update its controls.</summary>
     public event Action? StateChanged;
 
+    /// <summary>There are new page sizes, and perhaps another number of pages.</summary>
+    public event Action? PagesChanged;
+
     /// <summary>A page's annotations changed. -1 means every page.</summary>
     public event Action<int>? AnnotationsChanged;
 
@@ -225,6 +228,7 @@ public sealed partial class DocumentView : UserControl, IDisposable
         AllPagesChanged();
         if (_layout != null && _layout.PageCount != pages.Length) _layout = null;
         ViewOptionsChanged();
+        PagesChanged?.Invoke();
     }
 
     /// <summary>Everything on the pages may have changed, as after undo, saving or a reload.</summary>
