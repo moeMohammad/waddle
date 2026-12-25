@@ -9,6 +9,7 @@
 #include <functional>
 #include <list>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -134,6 +135,7 @@ private:
     bool m_needsFullSave = false;   // undo, redo or a failed save since (re)open: an incremental save would be damaged
     fz_document* m_doc = nullptr;
     pdf_document* m_pdf = nullptr;
+    std::optional<bool> m_labelsReadable;   // checked at the first page label
 
     PageObjects<fz_display_list, fz_drop_display_list> m_lists;
     PageObjects<fz_stext_page, fz_drop_stext_page> m_texts;

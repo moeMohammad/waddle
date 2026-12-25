@@ -112,6 +112,17 @@ public class TextTests : IDisposable
         Assert.Equal("2", document.GetPageLabel(1));
     }
 
+    [Theory]
+    [InlineData("<< /Nums [0 << /S /r >>] >>", "ii")]
+    [InlineData("<< /Kids [<< /Nums [0 << /S /r >>] >>] >>", "ii")]
+    [InlineData("<< /Kids [5 0 R] >>", "2")]
+    [InlineData("<< /Kids [5 0 R 5 0 R] /Nums [0 << /S /r >>] >>", "2")]
+    public void ALabelTreeThatRefersToItselfIsIgnored(string labels, string expected)
+    {
+        using var document = PdfDocument.Open(_folder.Write("labels.pdf", TestPdf.CreateWithPageLabels(labels)));
+        Assert.Equal(expected, document.GetPageLabel(1));
+    }
+
     [Fact]
     public void LinksAndOutlineAreEmptyWhenThereAreNone()
     {

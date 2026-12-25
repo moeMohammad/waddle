@@ -110,6 +110,19 @@ internal static class TestPdf
         return writer.Finish(5 + depth);
     }
 
+    /// <summary>Two empty pages.</summary>
+    /// <param name="labels">The page label tree, which is object 5.</param>
+    public static byte[] CreateWithPageLabels(string labels)
+    {
+        var writer = new Writer(null);
+        writer.Add(1, "<< /Type /Catalog /Pages 2 0 R /PageLabels 5 0 R >>");
+        writer.Add(2, "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>");
+        writer.Add(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> >>");
+        writer.Add(4, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> >>");
+        writer.Add(5, labels);
+        return writer.Finish(6);
+    }
+
     /// <summary>One empty page with a text box, as another program might write it.</summary>
     /// <param name="appearance">Its /DA string: font, size and colour.</param>
     public static byte[] CreateWithTextBox(string appearance)

@@ -18,6 +18,8 @@ constexpr float kFallbackHeight = 792;
 constexpr float kNoteSize = 20;
 constexpr const char* kFreeTextFont = "Helv";
 constexpr int kMaxOutlineDepth = 100;    // PdfDocument.Parse allows for it, and it bounds the recursion
+constexpr int kMaxLabelTreeDepth = 50;
+constexpr int kMaxLabelTreeNodes = 10000;
 const char* const kTempSuffix = ".waddle-tmp";
 
 // ---- JSON ----------------------------------------------------------------------------------
@@ -241,6 +243,27 @@ void appendOutline(fz_context* ctx, fz_document* doc, fz_outline* item, std::str
     out += ']';
 }
 
+bool labelTreeEnds(fz_context* ctx, pdf_obj* node, int depth, int* nodesLeft)
+{
+    if (depth > kMaxLabelTreeDepth || --*nodesLeft < 0) return false;
+    pdf_obj* kids = pdf_dict_get(ctx, node, PDF_NAME(Kids));
+    for (int i = 0; i < pdf_array_len(ctx, kids); ++i)
+        if (!labelTreeEnds(ctx, pdf_array_get(ctx, kids, i), depth + 1, nodesLeft)) return false;
+    return true;
+}
+
+// MuPDF follows the /Kids of the page label tree without a limit. A tree that
+// refers to itself overflows the stack, which fz_try can't catch.
+bool canReadLabels(fz_context* ctx, pdf_document* pdf)
+{
+    if (!pdf) return true;
+    int nodesLeft = kMaxLabelTreeNodes;
+    volatile bool ok = false;
+    fz_try(ctx) { ok = labelTreeEnds(ctx, pdf_dict_getp(ctx, pdf_trailer(ctx, pdf), "Root/PageLabels"), 0, &nodesLeft); }
+    fz_catch(ctx) { ok = false; }
+    return ok;
+}
+
 } // namespace
 
 fz_matrix pageMatrix(const wdl_rect& b, double scale, int rotation, fz_irect* full)
@@ -313,6 +336,7 @@ void Document::adopt(fz_context* ctx, fz_document* fresh)
     fz_drop_document(ctx, m_doc);
     m_doc = fresh;
     m_pdf = pdf_specifics(ctx, m_doc);
+    m_labelsReadable.reset();
     m_needsFullSave = false;
     if (m_pdf && m_ready) MU_TRY(ctx, pdf_enable_journal(ctx, m_pdf));
 }
@@ -376,6 +400,8 @@ std::string Document::pageLabel(int page)
 {
     fz_context* ctx = muContext();
     std::lock_guard lock(m_mutex);
+    if (!m_labelsReadable) m_labelsReadable = canReadLabels(ctx, m_pdf);
+    if (!*m_labelsReadable) return std::to_string(page + 1);
     fz_page* volatile p = nullptr;
     char label[64] = "";
     fz_try(ctx)
