@@ -90,11 +90,21 @@ public sealed partial class SearchBar : UserControl
         if (Visibility == Visibility.Visible) _typing.Start();   // this can arrive after Escape closed the bar
     }
 
+    // The text box would change the case of the selected text.
+    private void OnInputPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != VirtualKey.F3 || !IsShiftDown) return;
+        Previous();
+        e.Handled = true;
+    }
+
+    private static bool IsShiftDown =>
+        InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
+
     private void OnInputKeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key == VirtualKey.Enter) {
-            var shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
-            if (shift) Previous();
+            if (IsShiftDown) Previous();
             else Next();
             e.Handled = true;
         } else if (e.Key == VirtualKey.Escape) {

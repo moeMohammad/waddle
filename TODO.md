@@ -17,9 +17,5 @@ Differences between the apps are listed in [docs/shared-spec.md](docs/shared-spe
 
 ## Windows
 
-- `Shift+F3` in the find bar changes the case of the typed word instead of finding the previous match.
-- A change by another program within 2 seconds of Waddle's own save isn't reloaded. Saving still asks first.
-- The installer creates empty `OpenWithProgids` keys, so Waddle may be missing from "Open with" for some file types.
-- Saving fails if the file was deleted or renamed on disk.
 - Check on a Windows PC: the print dialog's preview and a print, which changed and can't run in CI, then `install.ps1`.
 - Polish: a resizable sidebar, remembering the window size, hiding the cursor during presentations, and a way to cancel a print.

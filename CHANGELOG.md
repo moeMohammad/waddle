@@ -73,6 +73,21 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 - macOS: `⌘X` works in text boxes, notes and search.
 - macOS: presentations accept Arabic digits, forget a stray digit and center the page when scroll bars are always shown.
 - macOS: bookmarks past the end of a shortened PDF survive removing another one.
+- Windows: if settings can't be read when Waddle starts, for example because a backup tool has them open, they are no longer replaced by empty ones. A `--new-window` copy no longer overwrites the main window's settings.
+- Windows: a PDF that was deleted or renamed while open can be saved again, and saving says when another program has the file locked.
+- Windows: a print that stops partway says so and prints every page it can, and closing the print dialog during the preview no longer crashes Waddle.
+- Windows: opening several files while Waddle is starting opens all of them, also with relative paths.
+- Windows: dropping something that isn't a file on disk no longer crashes Waddle.
+- Windows: a presentation follows changes to its file, ends when its tab closes, and a touchpad swipe turns one page at a time.
+- Windows: closing a tab in the background keeps the one you're reading, and restored tabs select the right one when a file is missing.
+- Windows: search finds every match on pages with more than 512, and deeply nested outlines show up in the sidebar.
+- Windows: a PDF with damaged page labels, or a text box with an absurd font size, no longer crashes Waddle.
+- Windows: changing the color or size of a text box keeps its font, and a color picked for one tool no longer ends up on another.
+- Windows: installing an update reopens your tabs even if that's off in Preferences, and Cancel always stops the download.
+- Windows: the installer and uninstaller ask you to quit Waddle first, and Waddle appears under "Open with" for all its file types.
+- Windows: `Shift+F3` in the find bar finds the previous match. Before, it changed the case of the typed word.
+- Windows: a file that another program changes right after you saved it is reloaded.
+- Windows: the downloads include Leptonica's license.
 - Windows: a reload updates the printed page numbers, and no longer crashes or leaves old selections behind.
 - Windows: reopening a file with short pages, such as slides, no longer moves ahead each time, and tabs you never looked at keep their page.
 - Windows: `Alt+Left` and `Alt+Right` go back and forward, and tool letters work after clicking a page.

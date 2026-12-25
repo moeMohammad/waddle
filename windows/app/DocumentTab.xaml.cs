@@ -15,14 +15,12 @@ public sealed partial class DocumentTab : UserControl, IDisposable
 {
     private static readonly TimeSpan s_reloadDelay = TimeSpan.FromMilliseconds(400);   // the writer may still be busy
     private static readonly TimeSpan s_missingPoll = TimeSpan.FromSeconds(1);
-    private const int OwnSaveQuietMs = 2000;
 
     private readonly WindowId _window;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _reloadTimer;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _missingTimer;
     private FileSystemWatcher? _watcher;
     private string[]? _labels;
-    private long _lastSaveTicks;
     private bool _signatureWarningShown;
     private Task<bool> _save = Task.FromResult(true);   // the last one, which may still be running
     private bool _reloading;
@@ -215,7 +213,6 @@ public sealed partial class DocumentTab : UserControl, IDisposable
 
     private async Task<bool> WriteAsync(Action write, string failure)
     {
-        _lastSaveTicks = Environment.TickCount64;
         var edits = _edits;
         try {
             await Task.Run(write);
@@ -223,7 +220,6 @@ public sealed partial class DocumentTab : UserControl, IDisposable
             await Dialogs.Message(XamlRoot, "Save failed", $"{failure}\n\n{error.Message}");
             return false;
         }
-        _lastSaveTicks = Environment.TickCount64;
         IsModified = _edits != edits;   // an edit made meanwhile isn't in the file
         RefreshHistory();
         View.ClearAnnotationSelection();
@@ -335,8 +331,17 @@ public sealed partial class DocumentTab : UserControl, IDisposable
             _missingTimer.Start();   // deleted, or being replaced
             return;
         }
-        // Our own save also touches the file.
-        if (!_save.IsCompleted || Environment.TickCount64 - _lastSaveTicks < OwnSaveQuietMs) return;
+        var document = View.Document;
+        try {
+            // In the background, because it waits for a render that is running.
+            if (!await Task.Run(() => document.ChangedOnDisk)) return;   // our own save, for one
+        } catch (ObjectDisposedException) {
+            return;   // the tab closed
+        }
+        if (!_save.IsCompleted) {
+            _reloadTimer.Start();
+            return;
+        }
         if (IsModified) {
             StatusMessage?.Invoke("The file changed on disk. It wasn't reloaded because you have unsaved annotations.");
             return;
@@ -347,7 +352,6 @@ public sealed partial class DocumentTab : UserControl, IDisposable
             return;
         }
 
-        var document = View.Document;
         // An annotation added or deleted while the file is read would be lost, or land on the wrong page.
         _reloading = true;
         View.ClearSelections();
