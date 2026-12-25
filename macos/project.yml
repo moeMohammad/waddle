@@ -43,6 +43,9 @@ targets:
         ENABLE_HARDENED_RUNTIME: YES       # no entitlements: no App Sandbox, so updates can replace the app
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         SWIFT_APPROACHABLE_CONCURRENCY: YES
+      configs:
+        Debug:                             # the tests run inside this build: keep them out of the real settings
+          PRODUCT_BUNDLE_IDENTIFIER: io.github.moeMohammad.Waddle.debug
 
   WaddleTests:
     type: bundle.unit-test
