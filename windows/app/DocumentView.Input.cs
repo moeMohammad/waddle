@@ -303,7 +303,7 @@ public sealed partial class DocumentView
 
     internal void Release(Point position)
     {
-        if (!_pressed) return;
+        if (!_pressed || _disposed) return;   // closing the tab during a drag also ends it
         _pressed = false;
 
         if (_panStart != null) {
@@ -397,7 +397,7 @@ public sealed partial class DocumentView
                 $"This document wants to open:\n\n{uri}\n\nOnly open it if you trust this document.", "Open");
             if (!open) return;
         }
-        if (_document.LinkedFile(uri) is { } file) {
+        if (_document.LinkedFile(uri) is { } file && MainWindow.CanOpen(file)) {
             var place = uri.IndexOf('#');
             FileRequested?.Invoke(file, place >= 0 ? uri[place..] : "");
             return;

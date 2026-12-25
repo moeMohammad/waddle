@@ -221,7 +221,10 @@ public sealed partial class DocumentView : UserControl, IDisposable
     public void UpdatePageSizes(PageBounds[] pages)
     {
         if (_disposed) return;
-        if (pages.Length != _pages.Length) _versions = new long[pages.Length];
+        if (pages.Length != _pages.Length) {
+            _versions = new long[pages.Length];
+            if (ViewportWidth <= 0 || ViewportHeight <= 0) _layout = null;   // Relayout can't replace it yet
+        }
         _pages = pages;
         CurrentPage = Math.Clamp(CurrentPage, 0, pages.Length - 1);
         AllPagesChanged();

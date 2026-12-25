@@ -24,6 +24,9 @@ Assert-NotRunning   # it may have been opened during the build
 
 # Left by the setup program. Without it, Waddle's entry in Settings > Apps would no longer work.
 $uninstaller = Join-Path $target 'unins000.exe'
+$shortcuts = @(Join-Path ([Environment]::GetFolderPath('Programs')) 'Waddle.lnk')
+$desktop = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Waddle.lnk'
+if (Test-Path $desktop) { $shortcuts += $desktop }   # the uninstaller removes it
 if (Test-Path $uninstaller) {
     Start-Process $uninstaller '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
     if (Test-Path $uninstaller) { throw 'Could not uninstall the copy from the setup program. Uninstall it in Settings > Apps and run this again.' }
@@ -33,13 +36,14 @@ New-Item -ItemType Directory -Force $target | Out-Null
 Copy-Item -Recurse (Join-Path $WindowsRoot 'build\app\*') $target
 $exe = Join-Path $target 'Waddle.exe'
 
-$startMenu = [Environment]::GetFolderPath('Programs')
 $shell = New-Object -ComObject WScript.Shell
-$shortcut = $shell.CreateShortcut((Join-Path $startMenu 'Waddle.lnk'))
-$shortcut.TargetPath = $exe
-$shortcut.WorkingDirectory = $target
-$shortcut.Description = 'Waddle PDF reader'
-$shortcut.Save()
+foreach ($path in $shortcuts) {
+    $shortcut = $shell.CreateShortcut($path)
+    $shortcut.TargetPath = $exe
+    $shortcut.WorkingDirectory = $target
+    $shortcut.Description = 'Waddle PDF reader'
+    $shortcut.Save()
+}
 
 # "Open with" only. A file type's default is the value of its key, which this never sets.
 $classes = 'HKCU:\Software\Classes'

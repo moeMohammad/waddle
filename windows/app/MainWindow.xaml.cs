@@ -23,6 +23,8 @@ public sealed partial class MainWindow : Window
     private const int MaxTabShortcuts = 9;
 
     private static readonly string[] s_fileTypes = [".pdf", ".epub", ".xps", ".cbz", ".fb2"];
+
+    internal static bool CanOpen(string path) => s_fileTypes.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
     private static readonly TimeSpan s_messageTime = TimeSpan.FromSeconds(5);
 
     private readonly string[] _initialFiles;
