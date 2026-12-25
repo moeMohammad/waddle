@@ -213,13 +213,11 @@ final class UpdateTests: XCTestCase {
         XCTAssertThrowsError(try UpdateVerification.verify(file, size: 4, sha256: abcHash)) {
             XCTAssertEqual($0 as? UpdateError, .sizeMismatch)
         }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "a bad download is deleted")
 
         try Data("abd".utf8).write(to: file)
         XCTAssertThrowsError(try UpdateVerification.verify(file, size: 3, sha256: abcHash)) {
             XCTAssertEqual($0 as? UpdateError, .checksumMismatch)
         }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
     }
 
     // MARK: Staging and swapping (temporary folders only)

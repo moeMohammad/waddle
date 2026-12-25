@@ -53,18 +53,12 @@ nonisolated final class FileDownload: NSObject, URLSessionDownloadDelegate, @unc
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didFinishDownloadingTo location: URL) {
         // The temporary file is deleted when this returns, so move it now.
-        var error: (any Error)?
-        if let http = downloadTask.response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            error = UpdateError.server(http.statusCode)
-        } else {
-            do {
-                try? FileManager.default.removeItem(at: destination)
-                try FileManager.default.moveItem(at: location, to: destination)
-            } catch let moveError {
-                error = moveError
-            }
+        do {
+            if let response = downloadTask.response { try UpdateFeed.checkStatus(response) }
+            try FileManager.default.moveItem(at: location, to: destination)
+        } catch {
+            lock.withLock { fileError = error }
         }
-        lock.withLock { fileError = error }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
@@ -73,11 +67,9 @@ nonisolated final class FileDownload: NSObject, URLSessionDownloadDelegate, @unc
             continuation = nil
             return (c, cancelled, self.fileError)
         }
-        if wasCancelled || (error as? URLError)?.code == .cancelled {
-            try? FileManager.default.removeItem(at: destination)
+        if wasCancelled {
             c?.resume(throwing: UpdateError.cancelled)
         } else if let error = error ?? fileError {
-            try? FileManager.default.removeItem(at: destination)
             c?.resume(throwing: error)
         } else {
             c?.resume()
@@ -98,16 +90,10 @@ nonisolated enum UpdateVerification {
     }
 
     /// Throws unless the file has exactly `size` bytes and the given SHA-256 (hex, any case).
-    /// Deletes the file when it doesn't match.
     static func verify(_ file: URL, size: Int64, sha256: String) throws {
-        do {
-            let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
-            let actual = (attributes[.size] as? NSNumber)?.int64Value ?? -1
-            guard actual == size else { throw UpdateError.sizeMismatch }
-            guard try sha256Hex(of: file) == sha256.lowercased() else { throw UpdateError.checksumMismatch }
-        } catch {
-            try? FileManager.default.removeItem(at: file)
-            throw error
-        }
+        let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+        let actual = (attributes[.size] as? NSNumber)?.int64Value ?? -1
+        guard actual == size else { throw UpdateError.sizeMismatch }
+        guard try sha256Hex(of: file) == sha256.lowercased() else { throw UpdateError.checksumMismatch }
     }
 }
