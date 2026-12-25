@@ -24,9 +24,6 @@ class PrintDialog : public QDialog {
 public:
     PrintDialog(const std::shared_ptr<Document>& doc, int currentPage, const QString& title, QWidget* parent = nullptr);
 
-    DocumentPrinter::Result printResult() const { return m_result; }
-    QString errorString() const { return m_error; }
-
     // Exposed for tests to inspect and drive the live preview without blocking on CUPS.
     QWidget* previewWidget() const;
     bool hasRenderedPreview() const;
@@ -45,7 +42,7 @@ public:
     void setCurrentPreviewIndex(int index);
 
     // Executes the current settings into a PDF file directly (used by both Save as PDF and tests).
-    bool printToPdfFile(const QString& path, QString* error = nullptr);
+    bool printToPdfFile(const QString& path, QString* error);
 
 private:
     void populateDestinations(const QVector<DocumentPrinter::PrinterEntry>& printers, bool fromDiscovery);
@@ -79,9 +76,6 @@ private:
 
     QVector<int> m_selectedPages;   // 0-based document page indices to preview & print
     int m_previewIndex = 0;         // 0-based index into m_selectedPages
-
-    DocumentPrinter::Result m_result = DocumentPrinter::Result::Cancelled;
-    QString m_error;
 
     // Preview side
     PrintPreviewCanvas* m_canvas = nullptr;

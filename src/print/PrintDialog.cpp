@@ -22,8 +22,6 @@
 #include <QMetaObject>
 #include <QPainter>
 #include <QPointer>
-#include <QPrinterInfo>
-#include <QProgressDialog>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QStandardPaths>
@@ -92,7 +90,7 @@ public:
 
     void setPreview(const std::shared_ptr<Document>& doc, int docPage, const QSizeF& basePaperPt,
                     const QMarginsF& marginsPt, DocumentPrinter::OrientationMode orient,
-                    DocumentPrinter::ScaleMode scaleMode, QPageLayout::Orientation autoBaseOrient, bool grayscale)
+                    DocumentPrinter::ScaleMode scaleMode, QPageLayout::Orientation paperOrient, bool grayscale)
     {
         const bool samePage = (m_doc == doc && m_docPage == docPage);
         m_doc = doc;
@@ -101,7 +99,7 @@ public:
         m_marginsPt = marginsPt;
         m_orient = orient;
         m_scaleMode = scaleMode;
-        m_autoBaseOrient = autoBaseOrient;
+        m_paperOrient = paperOrient;
         m_grayscale = grayscale;
 
         if (!samePage) m_image = {};
@@ -109,7 +107,7 @@ public:
         if (m_doc && m_docPage >= 0 && m_docPage < m_doc->pageCount()) {
             m_pageBounds = m_doc->pageBounds(m_docPage);
             m_placement = DocumentPrinter::computePageLayout(m_pageBounds, m_basePaperPt, m_marginsPt, m_orient,
-                                                             m_scaleMode, m_autoBaseOrient);
+                                                             m_scaleMode, m_paperOrient);
             requestRender();
         } else {
             m_placement = {};
@@ -272,7 +270,7 @@ private:
     QMarginsF m_marginsPt;
     DocumentPrinter::OrientationMode m_orient = DocumentPrinter::OrientationMode::Auto;
     DocumentPrinter::ScaleMode m_scaleMode = DocumentPrinter::ScaleMode::Fit;
-    QPageLayout::Orientation m_autoBaseOrient = QPageLayout::Portrait;
+    QPageLayout::Orientation m_paperOrient = QPageLayout::Portrait;
     bool m_grayscale = false;
     double m_zoom = 1.0;
 
@@ -743,7 +741,7 @@ void PrintDialog::updatePreview()
         (m_previewIndex >= 0 && m_previewIndex < m_selectedPages.size()) ? m_selectedPages[m_previewIndex] : -1;
 
     m_canvas->setPreview(m_doc, docPage, basePaperPt, currentMarginsPt(), currentOrientation(), currentScaleMode(),
-                         m_autoBaseOrient, m_color->currentData().toBool());
+                         effectivePaperOrientation(), m_color->currentData().toBool());
 
     const QString orientText = effectivePaperOrientation() == QPageLayout::Landscape ? tr("Landscape") : tr("Portrait");
     const int sheets = int(m_selectedPages.size());
@@ -813,18 +811,8 @@ DocumentPrinter::PrintOptions PrintDialog::currentOptions() const
 
 QVector<int> PrintDialog::buildPrintPageSequence(bool supportsNativeCopies) const
 {
-    const int copies = (!supportsNativeCopies && m_copies->value() > 1) ? m_copies->value() : 1;
-    if (copies == 1) return m_selectedPages;
-
-    QVector<int> expanded;
-    expanded.reserve(m_selectedPages.size() * copies);
-    if (m_collate->isChecked()) {
-        for (int c = 0; c < copies; ++c) expanded += m_selectedPages;
-    } else {
-        for (int p : m_selectedPages)
-            for (int c = 0; c < copies; ++c) expanded.append(p);
-    }
-    return expanded;
+    if (supportsNativeCopies) return m_selectedPages;
+    return DocumentPrinter::repeatPages(m_selectedPages, m_copies->value(), m_collate->isChecked());
 }
 
 void PrintDialog::applyPrinterLayout(QPrinter& printer) const
@@ -843,42 +831,17 @@ void PrintDialog::applyPrinterLayout(QPrinter& printer) const
 
 bool PrintDialog::printToPdfFile(const QString& path, QString* error)
 {
-    if (!m_doc || m_selectedPages.isEmpty()) {
-        if (error) *error = tr("There are no pages to print.");
-        return false;
-    }
-
-    // Passing a null QPrinterInfo avoids synchronous CUPS discovery when writing PDF.
-    QPrinter printer(QPrinterInfo(), QPrinter::HighResolution);
+    QPrinter printer(QPrinter::HighResolution);
     printer.setOutputFormat(QPrinter::PdfFormat);
     printer.setOutputFileName(path);
     applyPrinterLayout(printer);
 
-    const QVector<int> pages = buildPrintPageSequence(false);
-
-    QProgressDialog progress(tr("Saving %1…").arg(m_title), tr("Cancel"), 0, int(pages.size()), this);
-    progress.setWindowModality(Qt::WindowModal);
-    progress.setMinimumDuration(400);
-
-    QString err;
-    const bool ok = DocumentPrinter::printPages(
-        m_doc.get(), printer, pages, currentOptions(),
-        [&](int done, int total) {
-            progress.setMaximum(total);
-            progress.setValue(done);
-            QCoreApplication::processEvents();
-            return !progress.wasCanceled();
-        },
-        &err);
-
-    if (error) *error = err;
-    return ok;
+    return DocumentPrinter::printWithProgress(m_doc.get(), printer, buildPrintPageSequence(false), currentOptions(),
+                                              tr("Saving %1…").arg(m_title), this, error);
 }
 
 void PrintDialog::onPrintClicked()
 {
-    if (!m_doc || m_selectedPages.isEmpty()) return;
-
     if (isSaveAsPdf()) {
         const QString base = QFileInfo(m_title).completeBaseName();
         const QString docsDir = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
@@ -890,8 +853,6 @@ void PrintDialog::onPrintClicked()
 
         QString err;
         if (printToPdfFile(path, &err)) {
-            m_result = DocumentPrinter::Result::Printed;
-            m_error.clear();
             accept();
         } else if (!err.isEmpty()) {
             QMessageBox::critical(this, tr("Printing Failed"), err);
@@ -899,36 +860,18 @@ void PrintDialog::onPrintClicked()
         return;
     }
 
-    const auto* entry = selectedPrinter();
-    if (!entry) return;
-
-    QPrinter printer(entry->info, QPrinter::HighResolution);
+    QPrinter printer(selectedPrinter()->info, QPrinter::HighResolution);
     applyPrinterLayout(printer);
     if (m_duplex->isVisible()) printer.setDuplex(QPrinter::DuplexMode(m_duplex->currentData().toInt()));
 
     const QVector<int> pages = buildPrintPageSequence(printer.supportsMultipleCopies());
 
-    QProgressDialog progress(tr("Printing %1…").arg(m_title), tr("Cancel"), 0, int(pages.size()), this);
-    progress.setWindowModality(Qt::WindowModal);
-    progress.setMinimumDuration(400);
-
     QString err;
-    const bool ok = DocumentPrinter::printPages(
-        m_doc.get(), printer, pages, currentOptions(),
-        [&](int done, int total) {
-            progress.setMaximum(total);
-            progress.setValue(done);
-            QCoreApplication::processEvents();
-            return !progress.wasCanceled();
-        },
-        &err);
-
-    if (ok) {
-        m_result = DocumentPrinter::Result::Printed;
-        m_error.clear();
+    if (DocumentPrinter::printWithProgress(m_doc.get(), printer, pages, currentOptions(),
+                                           tr("Printing %1…").arg(m_title), this, &err)) {
         accept();
-    } else if (!progress.wasCanceled() || !err.isEmpty()) {
-        QMessageBox::critical(this, tr("Printing Failed"), err.isEmpty() ? tr("Could not print the document.") : err);
+    } else if (!err.isEmpty()) {
+        QMessageBox::critical(this, tr("Printing Failed"), err);
     }
 }
 
@@ -937,11 +880,9 @@ void PrintDialog::onSystemDialogClicked()
     QString err;
     const auto res = DocumentPrinter::printWithSystemDialog(m_doc, m_initialPage, m_title, this, &err);
     if (res == DocumentPrinter::Result::Printed) {
-        m_result = DocumentPrinter::Result::Printed;
-        m_error.clear();
         accept();
     } else if (res == DocumentPrinter::Result::Failed) {
-        QMessageBox::critical(this, tr("Printing Failed"), err.isEmpty() ? tr("Could not print the document.") : err);
+        QMessageBox::critical(this, tr("Printing Failed"), err);
     }
 }
 

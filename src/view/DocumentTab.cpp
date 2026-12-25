@@ -272,13 +272,8 @@ void DocumentTab::exportAnnotations()
 void DocumentTab::print()
 {
     m_view->annotations()->commitTextBox();
-    QString err;
-    const auto result = DocumentPrinter::printWithDialog(m_doc, m_view->currentPage(), displayName(), this, &err);
-    if (result == DocumentPrinter::Result::Printed) {
-        emit statusMessage(tr("Sent %1 to the printer").arg(displayName()));
-    } else if (result == DocumentPrinter::Result::Failed) {
-        QMessageBox::critical(this, tr("Printing Failed"), err.isEmpty() ? tr("Could not print the document.") : err);
-    }
+    const auto result = DocumentPrinter::printWithDialog(m_doc, m_view->currentPage(), displayName(), this);
+    if (result == DocumentPrinter::Result::Printed) emit statusMessage(tr("Sent %1 to the printer").arg(displayName()));
 }
 
 bool DocumentTab::maybeSave()

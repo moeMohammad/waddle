@@ -1683,7 +1683,7 @@ void WaddleTests::printDocument()
         printer.setOutputFormat(QPrinter::PdfFormat);
         printer.setOutputFileName(out);
         QString err;
-        if (!DocumentPrinter::printPages(doc, printer, pages, {}, &err)) {
+        if (!DocumentPrinter::printPages(doc, printer, pages, {}, {}, &err)) {
             qWarning() << "printPages failed:" << err;
             return {};
         }
@@ -1725,7 +1725,8 @@ void WaddleTests::printDocument()
         printer.setOutputFileName(out);
         DocumentPrinter::PrintOptions options;
         options.grayscale = true;
-        QVERIFY(DocumentPrinter::printPages(doc.get(), printer, {1}, options));
+        QString err;
+        QVERIFY2(DocumentPrinter::printPages(doc.get(), printer, {1}, options, {}, &err), qPrintable(err));
         auto gray = Document::open(out);
         gray->finishOpen();
         QVERIFY(countPixels(printedPage(all.get(), 1), isColored) > 0);
@@ -1753,7 +1754,7 @@ void WaddleTests::printDocument()
         printer.setOutputFormat(QPrinter::PdfFormat);
         printer.setOutputFileName(m_dir.filePath(QStringLiteral("printed-cancel.pdf")));
         QString err;
-        const bool ok = DocumentPrinter::printPages(doc.get(), printer, {0, 1, 2}, [](int, int) { return false; }, &err);
+        const bool ok = DocumentPrinter::printPages(doc.get(), printer, {0, 1, 2}, {}, [](int, int) { return false; }, &err);
         QVERIFY(!ok);
         QVERIFY(err.isEmpty());
     }
@@ -1800,14 +1801,6 @@ void WaddleTests::printPreview()
             DocumentPrinter::ScaleMode::ActualSize);
         QCOMPARE(pActual.scale, 1.0);
         QCOMPARE(pActual.destPt.size(), QSizeF(300.0, 400.0));
-    }
-
-    // Null document fails cleanly with an error.
-    {
-        QString err;
-        QCOMPARE(DocumentPrinter::printWithDialog({}, 0, QStringLiteral("Empty"), nullptr, &err),
-                 DocumentPrinter::Result::Failed);
-        QVERIFY(!err.isEmpty());
     }
 
     // The dialog opens fast, before the printers are found. (A CUPS query that
@@ -1894,8 +1887,8 @@ void WaddleTests::savedPdfReplacesTargetOnlyWhenDone()
         QPrinter printer(QPrinter::HighResolution);
         printer.setOutputFormat(QPrinter::PdfFormat);
         printer.setOutputFileName(target);
-        return DocumentPrinter::printPages(doc.get(), printer, {0, 1, 2},
-                                           [stopAt](int done, int) { return done != stopAt; }, error, 72);
+        return DocumentPrinter::printPages(doc.get(), printer, {0, 1, 2}, {},
+                                           [stopAt](int done, int) { return done != stopAt; }, error);
     };
     const auto leftovers = [&] {
         return QDir(m_dir.path()).entryList({QStringLiteral("*.waddle-tmp")});

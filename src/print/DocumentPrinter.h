@@ -53,14 +53,18 @@ struct PrinterEntry {
 // range, page order and (when the printer driver cannot) copy count / collation.
 QVector<int> collectPages(const QPrinter& printer, int pageCount, int currentPage);
 
+// The page sequence of `copies` copies: 1 2 1 2 if collated, else 1 1 2 2.
+QVector<int> repeatPages(const QVector<int>& pages, int copies, bool collate);
+
 // Parses a 1-based page specification like "1-3, 5, 8-10" into 0-based indices.
 // Returns false and fills `error` if the specification is empty or invalid.
-bool parsePageRange(const QString& spec, int pageCount, QVector<int>& outPages, QString* error = nullptr);
+bool parsePageRange(const QString& spec, int pageCount, QVector<int>& outPages, QString* error);
 
-// Pure layout math shared by both live preview and actual printing.
+// Pure layout math shared by both live preview and actual printing. The sheet is laid out as
+// `paperOrientation`; with OrientationMode::Auto, pages turn to fit it.
 PagePlacement computePageLayout(const QRectF& pageBoundsPt, const QSizeF& basePaperPt, const QMarginsF& marginsPt,
                                 OrientationMode orientation, ScaleMode scaleMode,
-                                QPageLayout::Orientation autoBaseOrientation = QPageLayout::Portrait);
+                                QPageLayout::Orientation paperOrientation = QPageLayout::Portrait);
 
 // Returns cached CUPS printers (empty until the first async discovery completes).
 QVector<PrinterEntry> cachedPrinters();
@@ -77,19 +81,17 @@ void configurePrinter(QPrinter& printer, const Document& doc, const QString& tit
 // If `onProgress` returns false, the job is aborted and the function returns false
 // with `error` left empty.
 bool printPages(Document* doc, QPrinter& printer, const QVector<int>& pages, const PrintOptions& options,
-                const std::function<bool(int done, int total)>& onProgress = {}, QString* error = nullptr,
-                double maxRenderDpi = 300.0);
+                const std::function<bool(int done, int total)>& onProgress, QString* error);
 
-bool printPages(Document* doc, QPrinter& printer, const QVector<int>& pages,
-                const std::function<bool(int done, int total)>& onProgress = {}, QString* error = nullptr,
-                double maxRenderDpi = 300.0);
+// printPages behind a progress dialog. Cancelling returns false with `error` left empty.
+bool printWithProgress(Document* doc, QPrinter& printer, const QVector<int>& pages, const PrintOptions& options,
+                       const QString& label, QWidget* parent, QString* error);
 
 // Shows Waddle's fast unified print dialog with live preview.
-Result printWithDialog(const std::shared_ptr<Document>& doc, int currentPage, const QString& title, QWidget* parent,
-                       QString* error = nullptr);
+Result printWithDialog(const std::shared_ptr<Document>& doc, int currentPage, const QString& title, QWidget* parent);
 
 // Shows Qt's native CUPS system print dialog (for printer-specific PPD options).
 Result printWithSystemDialog(const std::shared_ptr<Document>& doc, int currentPage, const QString& title,
-                             QWidget* parent, QString* error = nullptr);
+                             QWidget* parent, QString* error);
 
 } // namespace DocumentPrinter
