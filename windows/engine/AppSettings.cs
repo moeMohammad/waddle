@@ -43,9 +43,13 @@ public sealed class AppSettings
 {
     private const int MaxRecentFiles = 20;
     private const int MaxRememberedFiles = 500;
+    private const int ReadAttempts = 10;
+    private const int ReadRetryMs = 100;
     private const string ConfigDirectoryVariable = "WADDLE_CONFIG_DIR";
 
-    private static readonly JsonSerializerOptions s_jsonOptions = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions s_jsonOptions = new() { WriteIndented = true, RespectNullableAnnotations = true };
+
+    private bool _couldntRead;
 
     public bool RestoreSession { get; set; } = true;
     public bool OpenInNewWindow { get; set; }
@@ -77,27 +81,38 @@ public sealed class AppSettings
 
     /// <summary>
     /// Damaged or missing settings give the defaults, so they can never stop the app starting. A damaged
-    /// file is kept as settings.json.damaged, because the next save would overwrite it.
+    /// file is kept as settings.json.damaged, because the next save would overwrite it. If the file stays
+    /// unreadable, because another program has it open, this run can't save.
     /// </summary>
     public static AppSettings Load(string path)
     {
-        try {
-            return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path)) ?? new AppSettings();
-        } catch (JsonException) {
+        for (var attempt = 1; ; ++attempt) {
             try {
-                File.Move(path, path + ".damaged", overwrite: true);
+                return Read(path);
+            } catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) {
+                return new AppSettings();
             } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
-                // Starting matters more than the copy.
+                if (attempt == ReadAttempts) return new AppSettings { _couldntRead = true };
+                Thread.Sleep(ReadRetryMs);
             }
-            return new AppSettings();
-        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+        }
+    }
+
+    private static AppSettings Read(string path)
+    {
+        try {
+            return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), s_jsonOptions) ?? new AppSettings();
+        } catch (JsonException) {
+            File.Move(path, path + ".damaged", overwrite: true);
             return new AppSettings();
         }
     }
 
     /// <summary>Goes through a temp file, so a crash can't leave half a settings file.</summary>
+    /// <exception cref="IOException">Also if <see cref="Load"/> couldn't read the file, so that it isn't lost.</exception>
     public void Save(string path)
     {
+        if (_couldntRead) throw new IOException("They couldn't be read when Waddle started. Restart it to use them again.");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temp = path + ".tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(this, s_jsonOptions));

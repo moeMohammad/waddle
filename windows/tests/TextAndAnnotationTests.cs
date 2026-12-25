@@ -816,6 +816,39 @@ public class SettingsTests : IDisposable
         Assert.Equal("{ this is not json", File.ReadAllText(path + ".damaged"));
     }
 
+    [Theory]
+    [InlineData("""{ "RecentFiles": null }""")]
+    [InlineData("""{ "Files": { "key": { "Bookmarks": null } } }""")]
+    public void AMissingListCountsAsDamaged(string json)
+    {
+        var path = _folder.Write("settings.json", System.Text.Encoding.UTF8.GetBytes(json));
+        Assert.Empty(AppSettings.Load(path).RecentFiles);
+        Assert.True(File.Exists(path + ".damaged"));
+    }
+
+    [Fact]
+    public async Task AFileInUseForAMomentIsRead()
+    {
+        var path = _folder.Write("settings.json", "{ \"DarkPages\": true }"u8.ToArray());
+        var other = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        var load = Task.Run(() => AppSettings.Load(path));
+        await Task.Delay(200);
+        await other.DisposeAsync();
+        Assert.True((await load).DarkPages);
+    }
+
+    [Fact]
+    public void AFileThatCouldntBeReadIsNotOverwritten()
+    {
+        var path = _folder.Write("settings.json", "{ \"DarkPages\": true }"u8.ToArray());
+        AppSettings settings;
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None)) settings = AppSettings.Load(path);
+        Assert.False(settings.DarkPages);
+
+        Assert.Throws<IOException>(() => settings.Save(path));
+        Assert.True(AppSettings.Load(path).DarkPages);
+    }
+
     [Fact]
     public void FilePathsIgnoreCase()
     {
