@@ -806,10 +806,14 @@ public class SettingsTests : IDisposable
     }
 
     [Fact]
-    public void DamagedFileGivesDefaults()
+    public void DamagedFileGivesDefaultsAndIsKept()
     {
         var path = _folder.Write("settings.json", "{ this is not json"u8.ToArray());
-        Assert.True(AppSettings.Load(path).RestoreSession);
+        var settings = AppSettings.Load(path);
+        Assert.True(settings.RestoreSession);
+
+        settings.Save(path);
+        Assert.Equal("{ this is not json", File.ReadAllText(path + ".damaged"));
     }
 
     [Fact]

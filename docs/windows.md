@@ -30,7 +30,7 @@ windows\scripts\install.ps1   # builds, then installs for this user
 
 **Install location:** `%LOCALAPPDATA%\Programs\Waddle`, plus `Waddle.lnk` in the user's Start menu. It needs no admin rights. It also registers Waddle under Explorer's "Open with" in `HKCU\Software\Classes` for the five file types. **Don't change the default PDF app** unless the user asks: the installer only adds `OpenWithProgids` entries, never a type's default.
 
-**Settings:** `%LOCALAPPDATA%\Waddle\settings.json` holds the user's real recent files, session, bookmarks, tool colours and update-check state. Don't touch it. Tests use their own folder.
+**Settings:** `%LOCALAPPDATA%\Waddle\settings.json` holds the user's real recent files, session, bookmarks, tool colours and update-check state. Don't touch it. Tests use their own folder. A file that isn't valid JSON is renamed to `settings.json.damaged`, and Waddle starts with the defaults.
 
 **Network:** Waddle contacts `api.github.com` to check for updates: a few seconds after launch and then hourly, but only once a day after a successful check. It sends nothing but its version, in the User-Agent (`Waddle/<version>`). Turn it off with **Edit → Preferences… → Check for updates automatically**. Help → Check for Updates… still works. See [Updates](#updates).
 

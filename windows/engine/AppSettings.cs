@@ -75,12 +75,22 @@ public sealed class AppSettings
         }
     }
 
-    /// <summary>Damaged or missing settings give the defaults, so they can never stop the app starting.</summary>
+    /// <summary>
+    /// Damaged or missing settings give the defaults, so they can never stop the app starting. A damaged
+    /// file is kept as settings.json.damaged, because the next save would overwrite it.
+    /// </summary>
     public static AppSettings Load(string path)
     {
         try {
             return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path)) ?? new AppSettings();
-        } catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) {
+        } catch (JsonException) {
+            try {
+                File.Move(path, path + ".damaged", overwrite: true);
+            } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+                // Starting matters more than the copy.
+            }
+            return new AppSettings();
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
             return new AppSettings();
         }
     }
