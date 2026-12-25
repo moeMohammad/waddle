@@ -96,7 +96,7 @@ final class FeatureTests: XCTestCase {
         search.search("e")
         finish(search)
 
-        XCTAssertEqual(search.matchCount, 5 * 20 * 3)
+        XCTAssertEqual(search.status, "Match 1 of \(5 * 20 * 3)")
         let highlights = try XCTUnwrap(view.highlightedSelections)
         XCTAssertEqual(highlights.count, 5)
         for highlight in highlights {
