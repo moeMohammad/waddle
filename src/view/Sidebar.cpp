@@ -6,16 +6,11 @@
 #include "render/PageCache.h"
 #include "render/RenderQueue.h"
 
-#include <QHeaderView>
 #include <QListView>
 #include <QListWidget>
 #include <QMenu>
-#include <QPainter>
-#include <QPointer>
 #include <QStandardItemModel>
 #include <QTreeView>
-
-#include <cmath>
 
 namespace {
 enum { PageRole = Qt::UserRole + 1, PosRole };
@@ -52,12 +47,6 @@ int ThumbnailModel::rowCount(const QModelIndex& parent) const
     return parent.isValid() ? 0 : m_doc->pageCount();
 }
 
-double ThumbnailModel::scaleFor(int page) const
-{
-    const QRectF b = m_doc->pageBounds(page);
-    return kWidth * m_view->devicePixelRatioF() / b.width();
-}
-
 QVariant ThumbnailModel::data(const QModelIndex& index, int role) const
 {
     const int page = index.row();
@@ -68,8 +57,8 @@ QVariant ThumbnailModel::data(const QModelIndex& index, int role) const
 
     const QRectF b = m_doc->pageBounds(page);
     const qreal dpr = m_view->devicePixelRatioF();
-    const double scale = scaleFor(page);
-    const QString key = RenderQueue::key(m_doc.get(), page, scale, 0, m_dark, m_doc->pageVersion(page));
+    const double scale = kWidth * dpr / b.width();
+    const QString key = RenderQueue::key(m_doc.get(), page, scale, 0, false, m_doc->pageVersion(page));
     QImage img = PageCache::instance().get(key);
     if (img.isNull()) {
         RenderQueue::Request r;
@@ -77,33 +66,24 @@ QVariant ThumbnailModel::data(const QModelIndex& index, int role) const
         r.page = page;
         r.boundsPt = b;
         r.scale = scale;
-        r.dark = m_dark;
         r.version = m_doc->pageVersion(page);
         r.priority = RenderQueue::Thumbnail;
         r.generation = m_generation;
         r.requestGeneration = m_generation->load();
-        QPointer<ThumbnailModel> self(const_cast<ThumbnailModel*>(this));
-        RenderQueue::instance().request(r, self.data(), [self, page] {
-            if (!self || page >= self->rowCount()) return;
+        auto* self = const_cast<ThumbnailModel*>(this);
+        RenderQueue::instance().request(r, self, [self, page] {
+            if (page >= self->rowCount()) return;
             const QModelIndex i = self->index(page);
             emit self->dataChanged(i, i, {Qt::DecorationRole});
         });
         // Placeholder of the right size so the list doesn't jump.
-        const QSize sz(int(std::round(b.width() * scale)), int(std::round(b.height() * scale)));
+        const QSize sz = RenderQueue::pagePixelSize(b, scale, 0);
         img = QImage(sz.isEmpty() ? QSize(1, 1) : sz, QImage::Format_RGB32);
-        img.fill(m_dark ? QColor(30, 30, 30) : Qt::white);
+        img.fill(Qt::white);
     }
     QPixmap pm = QPixmap::fromImage(img);
     pm.setDevicePixelRatio(dpr);
     return pm;
-}
-
-void ThumbnailModel::setDarkMode(bool on)
-{
-    if (m_dark == on) return;
-    m_dark = on;
-    ++*m_generation;
-    reset();
 }
 
 void ThumbnailModel::reset()
@@ -128,9 +108,8 @@ Sidebar::Sidebar(std::shared_ptr<Document> doc, QWidget* parent)
     m_thumbs->setWrapping(false);
     m_thumbs->setMovement(QListView::Static);
     m_thumbs->setResizeMode(QListView::Adjust);
-    m_thumbs->setIconSize(QSize(ThumbnailModel::kWidth, ThumbnailModel::kWidth * 3 / 2));
     m_thumbs->setSpacing(6);
-    // Uniform sizes: the layout asks only the first item for its size, so we
+    // Uniform sizes: the layout asks only the last item for its size, so we
     // don't trigger a thumbnail render for every page of a long document.
     m_thumbs->setUniformItemSizes(true);
     m_thumbs->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -170,18 +149,16 @@ Sidebar::Sidebar(std::shared_ptr<Document> doc, QWidget* parent)
     });
 
     if (m_doc->isPdf()) {
-        m_annotations = new AnnotationPane(m_doc, this);
-        addTab(m_annotations, tr("Annotations"));
-        connect(m_annotations, &AnnotationPane::activated, this, &Sidebar::annotationActivated);
-        connect(m_annotations, &AnnotationPane::deleteRequested, this, &Sidebar::annotationDeleteRequested);
-        connect(m_annotations, &AnnotationPane::exportRequested, this, &Sidebar::exportAnnotationsRequested);
+        auto* annotations = new AnnotationPane(m_doc, this);
+        addTab(annotations, tr("Annotations"));
+        connect(annotations, &AnnotationPane::activated, this, &Sidebar::annotationActivated);
+        connect(annotations, &AnnotationPane::deleteRequested, this, &Sidebar::annotationDeleteRequested);
+        connect(annotations, &AnnotationPane::exportRequested, this, &Sidebar::exportAnnotationsRequested);
     }
     reloadOutline();
     reloadBookmarks();
 
-    connect(m_thumbs, &QListView::clicked, this, [this](const QModelIndex& i) {
-        if (!m_updatingSelection) emit pageActivated(i.row());
-    });
+    connect(m_thumbs, &QListView::clicked, this, [this](const QModelIndex& i) { emit pageActivated(i.row()); });
     connect(m_outline, &QTreeView::clicked, this, [this](const QModelIndex& i) {
         const int page = i.data(PageRole).toInt();
         if (page >= 0) emit locationActivated(page, i.data(PosRole).toPointF());
@@ -234,15 +211,7 @@ void Sidebar::reloadOutline()
 
 void Sidebar::setCurrentPage(int page)
 {
-    if (page < 0 || page >= m_thumbModel->rowCount()) return;
-    m_updatingSelection = true;
     const QModelIndex i = m_thumbModel->index(page);
     m_thumbs->selectionModel()->setCurrentIndex(i, QItemSelectionModel::ClearAndSelect);
     m_thumbs->scrollTo(i);
-    m_updatingSelection = false;
-}
-
-void Sidebar::setDarkMode(bool on)
-{
-    m_thumbModel->setDarkMode(on);
 }
