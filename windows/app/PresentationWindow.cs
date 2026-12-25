@@ -52,6 +52,7 @@ public sealed partial class PresentationWindow : Window
 
 internal sealed partial class PresentationView : UserControl
 {
+    private const int WheelNotch = 120;
     private const float CounterFontSize = 22;
     private const float CounterMargin = 24;
     private const float CounterPaddingX = 14;
@@ -81,6 +82,8 @@ internal sealed partial class PresentationView : UserControl
     private Blank _blank;
     private string _digits = "";
     private bool _showCounter;
+    private int _wheel;
+    private bool _disposed;
 
     public PresentationView(PdfDocument document, PageBounds[] pages, int startPage, long version, bool dark)
     {
@@ -259,6 +262,16 @@ internal sealed partial class PresentationView : UserControl
         else if (properties.IsLeftButtonPressed) SetPage(CurrentPage + 1);
     }
 
-    private void OnWheel(object sender, PointerRoutedEventArgs e) =>
-        SetPage(CurrentPage + (e.GetCurrentPoint(this).Properties.MouseWheelDelta > 0 ? -1 : 1));
+    private void OnWheel(object sender, PointerRoutedEventArgs e)
+    {
+        e.Handled = true;
+        var properties = e.GetCurrentPoint(this).Properties;
+        if (properties.IsHorizontalMouseWheel) return;
+        // A touchpad sends many small steps, so a page takes as many as a mouse wheel's notch.
+        if (Math.Sign(properties.MouseWheelDelta) != Math.Sign(_wheel)) _wheel = 0;
+        _wheel += properties.MouseWheelDelta;
+        if (Math.Abs(_wheel) < WheelNotch) return;
+        SetPage(CurrentPage - Math.Sign(_wheel));
+        _wheel = 0;
+    }
 }
