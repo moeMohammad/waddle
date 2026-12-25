@@ -263,6 +263,38 @@ final class FeatureTests: XCTestCase {
         await fulfillment(of: [rebuilt], timeout: 5)
     }
 
+    // MARK: Tool letters
+
+    @MainActor func testToolLetters() throws {
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                           styleMask: [.titled], backing: .buffered, defer: false)
+        let view = WaddlePDFView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        view.document = TestPDF.withText(["Some text"])
+        win.contentView = view
+        XCTAssertTrue(win.makeFirstResponder(view))
+        let menu = try XCTUnwrap(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "Tools" })
+
+        func press(_ key: String, _ flags: NSEvent.ModifierFlags = []) throws {
+            win.sendEvent(try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: win.windowNumber,
+                context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0)))
+        }
+        for (letter, tool) in [("s", ToolMode.select), ("h", .highlight), ("u", .underline), ("k", .strikeOut),
+                               ("n", .note), ("t", .textBox), ("p", .pen), ("e", .eraser)] {
+            let item = try XCTUnwrap(menu.items.first { $0.tag == tool.rawValue })
+            XCTAssertEqual(item.keyEquivalent, letter, "the menu shows the same letter")
+            XCTAssertEqual(item.keyEquivalentModifierMask, [])
+
+            let other: ToolMode = tool == .select ? .pen : .select
+            view.tool = other
+            try press(letter)
+            XCTAssertEqual(view.tool, tool, letter)
+            view.tool = other
+            try press(letter.uppercased(), .capsLock)
+            XCTAssertEqual(view.tool, tool, "\(letter) with Caps Lock")
+        }
+    }
+
     // MARK: Command+scroll zoom
 
     @MainActor func testCommandScrollZoomsAroundCursor() throws {
