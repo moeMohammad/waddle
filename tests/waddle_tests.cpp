@@ -200,6 +200,8 @@ private slots:
     void printDocument();
     void printPreview();
     void savedPdfReplacesTargetOnlyWhenDone();
+    void printPreviewWheel();
+    void printPreviewOfDamagedPage();
     void printSheetCount();
     void printLayoutOnWidePaper();
     void updateFeedParsing();
@@ -2081,6 +2083,38 @@ void WaddleTests::savedPdfReplacesTargetOnlyWhenDone()
         blank.fill(Qt::white);
         QVERIFY2(img != blank, qPrintable(QStringLiteral("page %1 is blank").arg(i + 1)));
     }
+}
+
+void WaddleTests::printPreviewWheel()
+{
+    PrintDialog dlg(openDoc(makePdf(QStringLiteral("print-wheel.pdf"), 5)), 0, QStringLiteral("print-wheel.pdf"));
+    const auto wheel = [&](int dy) {
+        const QPointF pos(100, 100);
+        QWheelEvent ev(pos, dlg.previewWidget()->mapToGlobal(pos), {}, {0, dy}, Qt::NoButton, {}, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(dlg.previewWidget(), &ev);
+    };
+    wheel(-120);
+    QCOMPARE(dlg.currentPreviewIndex(), 1);
+    // A touchpad sends a notch in small steps.
+    for (int i = 0; i < 8; ++i) wheel(-15);
+    QCOMPARE(dlg.currentPreviewIndex(), 2);
+    for (int i = 0; i < 8; ++i) wheel(15);
+    QCOMPARE(dlg.currentPreviewIndex(), 1);
+}
+
+void WaddleTests::printPreviewOfDamagedPage()
+{
+    // The page tree claims a page that doesn't exist.
+    PrintDialog dlg(openDoc(writeRawPdf(QStringLiteral("print-missing-page.pdf"), {
+        QStringLiteral("<< /Type /Catalog /Pages 2 0 R >>"), QStringLiteral("<< /Type /Pages /Kids [3 0 R] /Count 2 >>"),
+        QStringLiteral("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>")})), 0, QStringLiteral("missing-page.pdf"));
+    dlg.resize(980, 680);
+    dlg.show();
+    QTRY_VERIFY(dlg.hasRenderedPreview());
+    dlg.setCurrentPreviewIndex(1);
+    const QImage rendering = dlg.previewWidget()->grab().toImage();
+    QTRY_VERIFY(dlg.previewWidget()->grab().toImage() != rendering);   // no longer "Rendering preview…"
+    QVERIFY(!dlg.hasRenderedPreview());
 }
 
 void WaddleTests::printSheetCount()

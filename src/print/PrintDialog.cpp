@@ -31,6 +31,7 @@
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <cmath>
 
 namespace {
 
@@ -87,7 +88,10 @@ public:
         m_docPage = docPage;
         m_grayscale = grayscale;
 
-        if (!samePage) m_image = {};
+        if (!samePage) {
+            m_image = {};
+            m_failed = false;
+        }
 
         if (m_doc && m_docPage >= 0 && m_docPage < m_doc->pageCount()) {
             m_pageBounds = m_doc->pageBounds(m_docPage);
@@ -100,26 +104,9 @@ public:
         update();
     }
 
-    void zoomIn()
-    {
-        m_zoom = std::clamp(m_zoom * 1.2, 0.5, 3.0);
-        requestRender();
-        update();
-    }
-
-    void zoomOut()
-    {
-        m_zoom = std::clamp(m_zoom / 1.2, 0.5, 3.0);
-        requestRender();
-        update();
-    }
-
-    void resetZoom()
-    {
-        m_zoom = 1.0;
-        requestRender();
-        update();
-    }
+    void zoomIn() { setZoom(m_zoom * kZoomStep); }
+    void zoomOut() { setZoom(m_zoom / kZoomStep); }
+    void resetZoom() { setZoom(1.0); }
 
     bool hasRenderedImage() const { return !m_image.isNull(); }
 
@@ -141,12 +128,13 @@ protected:
             return;
         }
         if (e->modifiers() & (Qt::ControlModifier | Qt::MetaModifier)) {
-            if (dy > 0)
-                zoomIn();
-            else
-                zoomOut();
+            setZoom(m_zoom * std::pow(kZoomStep, dy / 120.0));
         } else {
-            emit wheelPageStep(dy > 0 ? -1 : 1);
+            // Touchpads and fine wheels send many small steps, a notch is 120.
+            m_wheelDelta += dy;
+            const int notches = m_wheelDelta / 120;
+            m_wheelDelta -= notches * 120;
+            if (notches != 0) emit wheelPageStep(-notches);
         }
         e->accept();
     }
@@ -185,11 +173,21 @@ protected:
             p.restore();
         } else {
             p.setPen(QColor(130, 130, 130));
-            p.drawText(paperRect, Qt::AlignCenter, tr("Rendering preview…"));
+            p.drawText(paperRect, Qt::AlignCenter,
+                       m_failed ? tr("This page could not be rendered") : tr("Rendering preview…"));
         }
     }
 
 private:
+    static constexpr double kZoomStep = 1.2;
+
+    void setZoom(double zoom)
+    {
+        m_zoom = std::clamp(zoom, 0.5, 3.0);
+        requestRender();
+        update();
+    }
+
     QRectF computePaperWidgetRect() const
     {
         const double pad = 24.0;
@@ -230,6 +228,7 @@ private:
                 qApp,
                 [self, gen, img = std::move(img)]() mutable {
                     if (!self || self->m_gen != gen) return;
+                    self->m_failed = img.isNull();
                     self->m_image = std::move(img);
                     self->update();
                 },
@@ -242,9 +241,11 @@ private:
     QRectF m_pageBounds;
     bool m_grayscale = false;
     double m_zoom = 1.0;
+    int m_wheelDelta = 0;
 
     DocumentPrinter::PagePlacement m_placement;
     QImage m_image;
+    bool m_failed = false;
     uint64_t m_gen = 0;
 };
 
