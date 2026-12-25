@@ -25,6 +25,7 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
+#include <QContextMenuEvent>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -33,6 +34,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
@@ -192,6 +194,8 @@ private slots:
     void changeRightAfterSaveIsReloaded();
     void bookmarksFollowLateLabels();
     void saveCommitsOpenTextBox();
+    void leavingTextBoxKeepsTheNewFocus();
+    void textBoxContextMenu();
     void tripleClickMarksTheLineOnce();
     void externalLinkSchemes();
     void mouseMoveKeepsStatusMessages();
@@ -1430,6 +1434,67 @@ void WaddleTests::saveCommitsOpenTextBox()
     QVERIFY(tab->document()->addNote(0, QPointF(50, 50), QStringLiteral("note"), Qt::yellow));
     QVERIFY(tab->save());
     QCOMPARE(tab->view()->verticalScrollBar()->value(), 100);
+}
+
+void WaddleTests::leavingTextBoxKeepsTheNewFocus()
+{
+    std::unique_ptr<DocumentTab> tab(DocumentTab::open(makePdf(QStringLiteral("focus.pdf"), 1), nullptr));
+    tab->resize(1000, 700);
+    tab->show();
+    QVERIFY(QTest::qWaitForWindowActive(tab.get()));
+    AnnotationController* annots = tab->view()->annotations();
+    const auto type = [&] {
+        annots->beginTextBox(0, QPointF(100, 100));
+        annots->endTextBox();
+        auto* editor = qobject_cast<QTextEdit*>(QApplication::focusWidget());
+        QVERIFY(editor);
+        editor->setPlainText(QStringLiteral("text"));
+    };
+    type();
+    tab->showSearch();
+    QVERIFY(!annots->isEditingTextBox());
+    QCOMPARE(tab->document()->annotations(0).size(), 1);
+    QVERIFY(qobject_cast<QLineEdit*>(QApplication::focusWidget()));
+
+    type();
+    QTest::keyClick(QApplication::focusWidget(), Qt::Key_Return, Qt::ControlModifier);
+    QCOMPARE(tab->document()->annotations(0).size(), 2);
+    QCOMPARE(QApplication::focusWidget(), tab->view());
+}
+
+void WaddleTests::textBoxContextMenu()
+{
+    DocumentView view(openDoc(makePdf(QStringLiteral("boxmenu.pdf"), 1)));
+    view.resize(900, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowActive(&view));
+    AnnotationController* annots = view.annotations();
+    annots->beginTextBox(0, QPointF(100, 100));
+    annots->endTextBox();
+    QGuiApplication::clipboard()->setText(QStringLiteral("pasted"));
+    QWidget* editor = view.viewport()->findChild<QTextEdit*>();
+    QTimer::singleShot(100, this, [] {
+        auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        QVERIFY(menu);
+        for (QAction* a : menu->actions())
+            if (a->objectName() == QLatin1String("edit-paste")) a->trigger();
+        menu->close();
+    });
+    const QPoint pos(5, 5);
+    QWidget* target = qobject_cast<QTextEdit*>(editor)->viewport();
+    QContextMenuEvent open(QContextMenuEvent::Mouse, pos, target->mapToGlobal(pos));
+    QApplication::sendEvent(target, &open);
+    QTest::qWait(300);
+    QVERIFY(annots->isEditingTextBox());
+    QCOMPARE(qobject_cast<QTextEdit*>(editor)->toPlainText(), QStringLiteral("pasted"));
+
+    // Any other menu still ends the editing.
+    QMenu other(&view);
+    other.addAction(QStringLiteral("Other"));
+    other.popup(QPoint(10, 10));
+    QVERIFY(!annots->isEditingTextBox());
+    other.close();
+    QCOMPARE(view.document()->annotations(0).size(), 1);
 }
 
 void WaddleTests::tripleClickMarksTheLineOnce()

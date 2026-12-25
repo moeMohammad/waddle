@@ -2,6 +2,7 @@
 
 #include "view/DocumentView.h"
 
+#include <QApplication>
 #include <QColorDialog>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -176,9 +177,11 @@ void AnnotationController::cancelTextBox()
     QTextEdit* ed = m_editor;
     m_editor.clear();   // guard against re-entry via focus-out
     ed->removeEventFilter(this);
+    // Already false when the focus is moving to another field, which keeps it.
+    const bool hadFocus = ed->window()->focusWidget() == ed;
     ed->hide();
     ed->deleteLater();
-    m_view->setFocus();
+    if (hadFocus) m_view->setFocus();
     emit changed();
     emit textBoxEditingChanged();
 }
@@ -187,7 +190,10 @@ bool AnnotationController::eventFilter(QObject* watched, QEvent* event)
 {
     if (watched == m_editor) {
         if (event->type() == QEvent::FocusOut) {
-            commitTextBox();
+            const QWidget* popup = QApplication::activePopupWidget();
+            const QWidget* owner = popup ? popup->parentWidget() : nullptr;
+            const bool ownMenu = owner && (owner == m_editor || m_editor->isAncestorOf(owner));
+            if (!ownMenu) commitTextBox();
         } else if (event->type() == QEvent::KeyPress) {
             auto* ke = static_cast<QKeyEvent*>(event);
             if (ke->key() == Qt::Key_Escape) {
