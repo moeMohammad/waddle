@@ -176,6 +176,12 @@ public sealed partial class DocumentTab : UserControl, IDisposable
         }
         View.CommitTextBox();
         if (!IsModified) return true;   // the text box was empty
+        if (View.Document.ChangedOnDisk) {
+            switch (await Dialogs.ChangedOnDisk(XamlRoot, DisplayName)) {
+            case OverwriteChoice.SaveAs: return await SaveAsAsync();
+            case OverwriteChoice.Cancel: return false;
+            }
+        }
         if (View.Document.SaveBreaksSignatures && !await ConfirmSignatureLossAsync()) return false;
 
         var saved = await WriteAsync(View.Document.Save, $"“{DisplayName}” could not be saved.");

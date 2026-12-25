@@ -12,6 +12,13 @@ public enum SavePromptResult
     Cancel,
 }
 
+public enum OverwriteChoice
+{
+    Overwrite,
+    SaveAs,
+    Cancel,
+}
+
 public enum NoteEditResult
 {
     Save,
@@ -165,6 +172,26 @@ internal static class Dialogs
             ContentDialogResult.Primary => SavePromptResult.Save,
             ContentDialogResult.Secondary => SavePromptResult.Discard,
             _ => SavePromptResult.Cancel,
+        };
+    }
+
+    public static async Task<OverwriteChoice> ChangedOnDisk(XamlRoot root, string name)
+    {
+        var result = await Show(new ContentDialog {
+            Title = "The file has changed",
+            Content = new TextBlock {
+                Text = $"Another program has changed “{name}” since Waddle opened it. Overwriting it replaces that version with this one.",
+                TextWrapping = TextWrapping.Wrap,
+            },
+            PrimaryButtonText = "Overwrite",
+            SecondaryButtonText = "Save As…",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+        }, root);
+        return result switch {
+            ContentDialogResult.Primary => OverwriteChoice.Overwrite,
+            ContentDialogResult.Secondary => OverwriteChoice.SaveAs,
+            _ => OverwriteChoice.Cancel,
         };
     }
 
