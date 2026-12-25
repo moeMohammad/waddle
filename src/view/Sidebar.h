@@ -36,7 +36,7 @@ public:
     Sidebar(std::shared_ptr<Document> doc, QWidget* parent = nullptr);
 
     void setCurrentPage(int page);
-    void reloadOutline();
+    bool reloadOutline();   // false if there is none
     void reloadBookmarks();
 
 signals:

@@ -155,7 +155,7 @@ Sidebar::Sidebar(std::shared_ptr<Document> doc, QWidget* parent)
         connect(annotations, &AnnotationPane::deleteRequested, this, &Sidebar::annotationDeleteRequested);
         connect(annotations, &AnnotationPane::exportRequested, this, &Sidebar::exportAnnotationsRequested);
     }
-    reloadOutline();
+    if (reloadOutline()) setCurrentIndex(1);
     reloadBookmarks();
 
     connect(m_thumbs, &QListView::clicked, this, [this](const QModelIndex& i) { emit pageActivated(i.row()); });
@@ -173,7 +173,8 @@ Sidebar::Sidebar(std::shared_ptr<Document> doc, QWidget* parent)
     });
     connect(m_doc.get(), &Document::pageSizesChanged, m_thumbModel, &ThumbnailModel::reset);
     connect(m_doc.get(), &Document::reloaded, this, &Sidebar::reloadOutline);
-    connect(m_doc.get(), &Document::reloaded, this, &Sidebar::reloadBookmarks);
+    // Also when a long document's labels arrive, which are in the bookmarks' names.
+    connect(m_doc.get(), &Document::pageSizesChanged, this, &Sidebar::reloadBookmarks);
 }
 
 void Sidebar::reloadBookmarks()
@@ -192,7 +193,7 @@ void Sidebar::reloadBookmarks()
     }
 }
 
-void Sidebar::reloadOutline()
+bool Sidebar::reloadOutline()
 {
     m_outlineModel->clear();
     const QVector<OutlineItem> items = m_doc->outline();
@@ -205,8 +206,7 @@ void Sidebar::reloadOutline()
     } else if (items.size() < 12) {
         m_outline->expandToDepth(0);
     }
-    // Show the outline first when the document has one, unless another list is open.
-    if (currentIndex() <= 1) setCurrentIndex(items.isEmpty() ? 0 : 1);
+    return !items.isEmpty();
 }
 
 void Sidebar::setCurrentPage(int page)

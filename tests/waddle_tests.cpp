@@ -180,6 +180,7 @@ private slots:
     void fileWatchSurvivesSlowRebuild();
     void failedReloadKeepsTheDocument();
     void reloadRepeatsTheSearch();
+    void bookmarksFollowLateLabels();
     void saveCommitsOpenTextBox();
     void externalLinkSchemes();
     void mouseMoveKeepsStatusMessages();
@@ -1281,6 +1282,24 @@ void WaddleTests::reloadRepeatsTheSearch()
     search->clear();
     tab->document()->reload();
     QVERIFY(!search->isRunning());
+}
+
+void WaddleTests::bookmarksFollowLateLabels()
+{
+    // Over 300 pages, the labels are read in the background.
+    QStringList objects{QStringLiteral("<< /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [0 << /S /r >> 16 << /S /D >>] >> >>"),
+                        QString()};
+    QString kids;
+    for (int i = 0; i < 310; ++i) {
+        kids += QStringLiteral("%1 0 R ").arg(i + 3);
+        objects << QStringLiteral("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>");
+    }
+    objects[1] = QStringLiteral("<< /Type /Pages /Kids [%1] /Count 310 >>").arg(kids);
+    const QString path = writeRawPdf(QStringLiteral("late-labels.pdf"), objects);
+    Settings::setBookmarks(path, {16});
+    std::unique_ptr<DocumentTab> tab(DocumentTab::open(path, nullptr));
+    auto* bookmarks = qobject_cast<QListWidget*>(tab->findChild<QTabWidget*>()->widget(2));
+    QTRY_COMPARE(bookmarks->item(0)->text(), QStringLiteral("Page 1"));
 }
 
 void WaddleTests::saveCommitsOpenTextBox()

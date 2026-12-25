@@ -38,6 +38,7 @@ AnnotationPane::AnnotationPane(std::shared_ptr<Document> doc, QWidget* parent)
     m_timer->setInterval(300);
     connect(m_timer, &QTimer::timeout, this, &AnnotationPane::refresh);
     connect(m_doc.get(), &Document::pageChanged, this, &AnnotationPane::scheduleRefresh);
+    connect(m_doc.get(), &Document::pageSizesChanged, this, [this] { scheduleRefresh(-1); });   // the labels too
     connect(exportButton, &QPushButton::clicked, this, &AnnotationPane::exportRequested);
     connect(m_list, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
         const int page = item->data(PageRole).toInt();
