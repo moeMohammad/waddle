@@ -206,11 +206,15 @@ internal static class Dialogs
 
     /// <summary>
     /// Shows a progress dialog with a Cancel button and returns at once. <paramref name="cancelled"/>
-    /// runs if the user closes it; <see cref="ProgressDialog.Finish"/> closes it without that.
+    /// runs, perhaps twice, if the user closes it; <see cref="ProgressDialog.Finish"/> closes it without that.
     /// </summary>
     public static ProgressDialog Progress(XamlRoot root, string title, string message, Action cancelled)
     {
         var progress = new ProgressDialog(title, message);
+        // At once, not when the dialog has gone: the work could finish in between.
+        progress.Dialog.Closing += (_, _) => {
+            if (!progress.IsFinished) cancelled();
+        };
         _ = RunProgressAsync(progress, root, cancelled);
         return progress;
     }
@@ -218,7 +222,7 @@ internal static class Dialogs
     private static async Task RunProgressAsync(ProgressDialog progress, XamlRoot root, Action cancelled)
     {
         await Show(progress.Dialog, root);
-        if (!progress.IsFinished) cancelled();
+        if (!progress.IsFinished) cancelled();   // its window closed, which doesn't raise Closing
     }
 
     public static async Task ShowPanel(XamlRoot root, string title, UIElement content) =>
