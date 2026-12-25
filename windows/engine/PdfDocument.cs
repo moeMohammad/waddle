@@ -10,7 +10,7 @@ public sealed unsafe class PdfDocument : IDisposable
 {
     private const int BytesPerPixel = 4;
     private const int MaxSelectionQuads = 1000;
-    private const int MaxSearchQuads = 512;
+    private const int FirstSearchQuads = 512;   // grows for a page with more
     private static long s_nextUid;
 
     private readonly DocumentHandle _handle;
@@ -136,12 +136,18 @@ public sealed unsafe class PdfDocument : IDisposable
     {
         if (options.MatchCase || options.WholeWord) return TextSearch.FindExact(GetPageChars(page), needle, options);
 
-        var quads = new Quad[MaxSearchQuads];
-        var starts = new int[MaxSearchQuads];
+        Quad[] quads;
+        int[] starts;
         int count;
-        fixed (Quad* q = quads)
-        fixed (int* s = starts)
-            NativeMethods.Check(NativeMethods.wdl_search(_handle, page, needle, q, s, quads.Length, out count));
+        var capacity = FirstSearchQuads;
+        do {
+            quads = new Quad[capacity];
+            starts = new int[capacity];
+            fixed (Quad* q = quads)
+            fixed (int* s = starts)
+                NativeMethods.Check(NativeMethods.wdl_search(_handle, page, needle, q, s, capacity, out count));
+            capacity *= 4;
+        } while (count == quads.Length);   // full, so there may be more
 
         var matches = new List<Quad[]>();
         var current = new List<Quad>();

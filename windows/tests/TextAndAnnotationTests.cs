@@ -58,6 +58,13 @@ public class TextTests : IDisposable
     }
 
     [Fact]
+    public void SearchFindsEveryMatchOnADensePage()
+    {
+        using var document = Open([.. Enumerable.Repeat(new string('e', 50), 23)]);
+        Assert.Equal(23 * 50, document.Search(0, "e").Count);
+    }
+
+    [Fact]
     public void MatchCaseKeepsCase()
     {
         using var document = Open(["Apple apple APPLE"]);
