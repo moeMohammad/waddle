@@ -139,6 +139,29 @@ public class TextTests : IDisposable
         Assert.Null(document.ResolveLink(web.Uri));
     }
 
+    [Theory]
+    [InlineData("file:other.pdf#page=2&view=Fit")]
+    [InlineData("https://example.com/other.pdf#page=2")]
+    public void ALinkToAPageOfAnotherFileIsNotAPageOfThisOne(string uri)
+    {
+        using var document = Open(["a"], ["b"]);
+        Assert.Equal(1, document.ResolveLink("#page=2")?.Page);
+        Assert.Null(document.ResolveLink(uri));
+    }
+
+    [Fact]
+    public void FileLinksStartAtTheDocumentsFolder()
+    {
+        using var document = Open(["a"]);
+        var folder = Path.GetDirectoryName(document.Path)!;
+
+        Assert.Equal(Path.Combine(folder, "my notes.pdf"), document.LinkedFile("file:my%20notes.pdf#nameddest=intro"));
+        Assert.Equal(Path.Combine(Path.GetDirectoryName(folder)!, "other.pdf"), document.LinkedFile("file:../other.pdf"));
+        Assert.Equal(@"C:\Books\other.pdf", document.LinkedFile("file:///C:/Books/other.pdf#page=3"));
+        Assert.Equal(@"C:\Books\other.pdf", document.LinkedFile("file:C%3A%5CBooks%5Cother.pdf"));
+        Assert.Null(document.LinkedFile("https://example.com/other.pdf"));
+    }
+
     [Fact]
     public void ReadsTheOutline()
     {

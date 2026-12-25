@@ -157,8 +157,8 @@ public sealed partial class DocumentView : UserControl, IDisposable
     /// <summary>Puts a spot of a page at the top of the view. A NaN coordinate means "wherever".</summary>
     public void GoToLocation(int page, float x, float y)
     {
-        if (_layout == null || page < 0 || page >= _pages.Length) return;
-        if (float.IsNaN(y)) {
+        if (page < 0 || page >= _pages.Length) return;
+        if (_layout == null || float.IsNaN(y)) {
             GoToPage(page);
             return;
         }

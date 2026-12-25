@@ -472,6 +472,12 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private async Task OpenLinkedFileAsync(string path, string place)
+    {
+        await OpenFilesAsync(new[] { path });
+        if (place.Length > 0 && string.Equals(CurrentTab?.FilePath, path, StringComparison.OrdinalIgnoreCase)) CurrentView?.JumpToLink(place);
+    }
+
     private async Task OpenFileAsync(string path)
     {
         var fullPath = Path.GetFullPath(path);
@@ -580,6 +586,7 @@ public sealed partial class MainWindow : Window
         };
         content.StatusMessage += ShowMessage;
         content.View.ToolRequested += SetTool;
+        content.View.FileRequested += (path, place) => _ = OpenLinkedFileAsync(path, place);
         content.View.Tool = _tool;
         content.View.SetDarkPages(App.Settings.DarkPages);
         if (App.Settings.GetFileState(document.Path) is { } state) content.RestoreState(state);

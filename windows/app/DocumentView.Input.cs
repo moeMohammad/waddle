@@ -61,6 +61,9 @@ public sealed partial class DocumentView
     /// <summary>Asks the window to change the tool, so the toolbar stays in step.</summary>
     public event Action<ToolMode>? ToolRequested;
 
+    /// <summary>A link to another file was followed: its path, and the place in it such as "#page=3", or "".</summary>
+    public event Action<string, string>? FileRequested;
+
     public void CopySelection()
     {
         if (!HasTextSelection) return;
@@ -361,17 +364,26 @@ public sealed partial class DocumentView
         }
     }
 
+    /// <summary>Follows a link inside this document, such as "#page=3". False if it isn't one.</summary>
+    public bool JumpToLink(string uri)
+    {
+        if (_document.ResolveLink(uri) is not { } target) return false;
+        JumpToLocation(target.Page, target.X, target.Y);
+        return true;
+    }
+
     private async Task FollowLinkAsync(string uri)
     {
-        var target = _document.ResolveLink(uri);
-        if (target is { } inside) {
-            JumpToLocation(inside.Page, inside.X, inside.Y);
-            return;
-        }
+        if (JumpToLink(uri)) return;
         if (!PdfDocument.IsSafeExternalLink(uri)) {
             var open = await Dialogs.Confirm(XamlRoot, "Open link?",
                 $"This document wants to open:\n\n{uri}\n\nOnly open it if you trust this document.", "Open");
             if (!open) return;
+        }
+        if (_document.LinkedFile(uri) is { } file) {
+            var place = uri.IndexOf('#');
+            FileRequested?.Invoke(file, place >= 0 ? uri[place..] : "");
+            return;
         }
         if (!Uri.TryCreate(uri, UriKind.Absolute, out var parsed) || !await Launcher.LaunchUriAsync(parsed))
             await Dialogs.Message(XamlRoot, "Open link", $"This link could not be opened:\n\n{uri}");

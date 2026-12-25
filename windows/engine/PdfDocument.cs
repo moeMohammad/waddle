@@ -176,6 +176,7 @@ public sealed unsafe class PdfDocument : IDisposable
     /// <summary>Null when the link goes outside the document.</summary>
     public LinkTarget? ResolveLink(string uri)
     {
+        if (HasScheme(uri)) return null;   // MuPDF would take the page of another file for one of this document
         NativeMethods.Check(NativeMethods.wdl_resolve_link(_handle, uri, out var page, out var x, out var y));
         return page < 0 ? null : new LinkTarget(page, x, y);
     }
@@ -184,6 +185,17 @@ public sealed unsafe class PdfDocument : IDisposable
     {
         var status = NativeMethods.wdl_outline(_handle, out var json);
         return Parse<OutlineItem[]>(NativeMethods.TakeString(status, json));
+    }
+
+    private static bool HasScheme(string uri) => uri.IndexOf(':') is > 0 and var colon && Uri.CheckSchemeName(uri[..colon]);
+
+    /// <summary>The file that a link opens, or null if it isn't a file link. Relative paths start at this document's folder.</summary>
+    public string? LinkedFile(string uri)
+    {
+        if (Uri.TryCreate(uri, UriKind.Absolute, out var parsed)) return parsed.IsFile ? parsed.LocalPath : null;
+        if (!uri.StartsWith("file:", StringComparison.OrdinalIgnoreCase)) return null;
+        var path = Uri.UnescapeDataString(uri["file:".Length..].Split('#')[0]);
+        return System.IO.Path.GetFullPath(path, System.IO.Path.GetDirectoryName(Path)!);
     }
 
     /// <summary>http, https and mailto open directly. Anything else needs the user's confirmation.</summary>
