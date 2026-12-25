@@ -509,29 +509,6 @@ public class UpdateInstallTests : IDisposable
     }
 }
 
-public class UpdateSettingsTests : IDisposable
-{
-    private readonly TempFolder _folder = new();
-
-    public void Dispose() => _folder.Dispose();
-
-    [Fact]
-    public void UpdateSettingsRoundTripAndDefaultToChecking()
-    {
-        var path = Path.Combine(_folder.Path, "settings.json");
-        Assert.True(AppSettings.Load(path).CheckForUpdates);
-        Assert.True(AppSettings.Load(_folder.Write("old.json", "{ \"DarkPages\": true }"u8.ToArray())).CheckForUpdates);
-
-        var settings = new AppSettings { CheckForUpdates = false, LastUpdateCheck = 12345, SkippedVersion = "0.3.0" };
-        settings.Save(path);
-        var loaded = AppSettings.Load(path);
-
-        Assert.False(loaded.CheckForUpdates);
-        Assert.Equal(12345, loaded.LastUpdateCheck);
-        Assert.Equal("0.3.0", loaded.SkippedVersion);
-    }
-}
-
 /// <summary>Answers from a table of URLs, and 404 for the rest. Records what was asked for.</summary>
 internal sealed class StubHandler : HttpMessageHandler
 {

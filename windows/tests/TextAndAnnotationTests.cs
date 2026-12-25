@@ -756,7 +756,10 @@ public class SettingsTests : IDisposable
     [Fact]
     public void RoundTrips()
     {
-        var settings = new AppSettings { DarkPages = true, SearchWholeWord = true };
+        var settings = new AppSettings {
+            DarkPages = true, SearchWholeWord = true,
+            CheckForUpdates = false, LastUpdateCheck = 12345, SkippedVersion = "0.3.0",
+        };
         settings.Tools.PenWidth = 4;
         settings.AddRecentFile(@"C:\a.pdf");
         var state = settings.FileStateFor(@"C:\a.pdf");
@@ -771,6 +774,9 @@ public class SettingsTests : IDisposable
 
         Assert.True(loaded.DarkPages);
         Assert.True(loaded.SearchWholeWord);
+        Assert.False(loaded.CheckForUpdates);
+        Assert.Equal(12345, loaded.LastUpdateCheck);
+        Assert.Equal("0.3.0", loaded.SkippedVersion);
         Assert.Equal(4, loaded.Tools.PenWidth);
         Assert.Equal([@"C:\a.pdf"], loaded.RecentFiles);
         Assert.Equal(@"C:\a.pdf", Assert.Single(loaded.Session).Path);
@@ -786,7 +792,17 @@ public class SettingsTests : IDisposable
     {
         var settings = AppSettings.Load(SettingsPath);
         Assert.True(settings.RestoreSession);
+        Assert.True(settings.CheckForUpdates);
         Assert.Equal("#FFEB3B", settings.Tools.HighlightColor);
+    }
+
+    [Fact]
+    public void SettingsFromBeforeTheUpdateCheckTurnItOn()
+    {
+        var path = _folder.Write("old.json", "{ \"DarkPages\": true }"u8.ToArray());
+        var settings = AppSettings.Load(path);
+        Assert.True(settings.DarkPages);
+        Assert.True(settings.CheckForUpdates);
     }
 
     [Fact]
