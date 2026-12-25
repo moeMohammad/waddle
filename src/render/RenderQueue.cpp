@@ -71,7 +71,8 @@ void RenderQueue::request(const Request& r, QObject* receiver, std::function<voi
 {
     const QString k = key(r);
     if (PageCache::instance().contains(k)) return;
-    const QString inflight = k + QStringLiteral("#%1").arg(r.requestGeneration);
+    // The owner is part of it: another view's request may finish as stale, or call back only that view.
+    const QString inflight = k + QStringLiteral("#%1#%2").arg(r.requestGeneration).arg(quintptr(r.generation.get()));
     {
         std::lock_guard lk(m_mutex);
         if (m_inflight.contains(inflight)) return;
@@ -85,10 +86,14 @@ void RenderQueue::request(const Request& r, QObject* receiver, std::function<voi
             }
             const QImage img =
                 render(req.doc.get(), req.page, req.boundsPt, req.scale, req.rotation, req.dark, req.tile);
-            if (!img.isNull()) {
-                PageCache::instance().insert(k, img);
-                if (req.tile.isNull())
-                    PageCache::instance().setFallback(pageKey(req.doc.get(), req.page, req.rotation, req.dark), img);
+            // A null image is cached too: a page that can't be rendered would
+            // otherwise be requested again on every repaint.
+            PageCache::instance().insert(k, img);
+            if (!img.isNull() && req.tile.isNull()) {
+                const QString page = pageKey(req.doc.get(), req.page, req.rotation, req.dark);
+                // A thumbnail is only a placeholder until the view has something better.
+                if (req.priority != Thumbnail || PageCache::instance().fallback(page).isNull())
+                    PageCache::instance().setFallback(page, img);
             }
             req.doc.reset();   // may drop the last reference; Document deletes itself via deleteLater
             finished(inflight, target, std::move(onDone));

@@ -174,6 +174,9 @@ private slots:
     void fallbackCacheIsBounded();
     void imageCacheDropsTheOldest();
     void imageCacheFromSeveralThreads();
+    void failedRenderIsNotRepeated();
+    void rendersAnswerEveryOwner();
+    void thumbnailsKeepTheBiggerPlaceholder();
     void fileWatchSurvivesSlowRebuild();
     void saveCommitsOpenTextBox();
     void externalLinkSchemes();
@@ -1150,6 +1153,74 @@ void WaddleTests::imageCacheFromSeveralThreads()
     for (std::thread& w : workers) w.join();
     QCOMPARE(failures.load(), 0);
     QVERIFY(cache.fallbackBytes() <= PageCache::kFallbackBudget);
+}
+
+void WaddleTests::failedRenderIsNotRepeated()
+{
+    // The page tree claims a page that doesn't exist.
+    auto doc = openDoc(writeRawPdf(QStringLiteral("missing-page.pdf"), {
+        QStringLiteral("<< /Type /Catalog /Pages 2 0 R >>"), QStringLiteral("<< /Type /Pages /Kids [3 0 R] /Count 2 >>"),
+        QStringLiteral("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>")}));
+    QCOMPARE(doc->pageCount(), 2);
+    static std::atomic<int> failures;
+    failures = 0;
+    const QtMessageHandler old = qInstallMessageHandler([](QtMsgType, const QMessageLogContext&, const QString& message) {
+        failures += message.startsWith(QLatin1String("Cannot load page 2"));
+    });
+    DocumentView view(doc);
+    view.resize(800, 600);
+    view.show();
+    view.goToPage(1);
+    QTest::qWait(500);
+    qInstallMessageHandler(old);
+    QVERIFY(failures > 0);
+    QVERIFY2(failures <= 3, qPrintable(QString::number(failures)));   // one per zoom the view had while opening
+}
+
+void WaddleTests::rendersAnswerEveryOwner()
+{
+    auto doc = openDoc(makePdf(QStringLiteral("owners.pdf"), 1));
+    RenderQueue::Request r;
+    r.doc = doc;
+    r.boundsPt = doc->pageBounds(0);
+    r.scale = 4;
+    r.version = doc->pageVersion(0);
+    QObject first, second;
+    int answers = 0;
+    // A presentation that closes while its page renders, and the next one.
+    r.generation = std::make_shared<std::atomic<int>>(0);
+    RenderQueue::instance().request(r, &first, [] {});
+    ++*r.generation;
+    r.generation = std::make_shared<std::atomic<int>>(0);
+    RenderQueue::instance().request(r, &second, [&] { ++answers; });
+    QTRY_COMPARE(answers, 1);
+}
+
+void WaddleTests::thumbnailsKeepTheBiggerPlaceholder()
+{
+    auto doc = openDoc(makePdf(QStringLiteral("placeholder.pdf"), 1));
+    QObject owner;
+    const auto render = [&](double scale, int priority) {
+        RenderQueue::Request r;
+        r.doc = doc;
+        r.boundsPt = doc->pageBounds(0);
+        r.scale = scale;
+        r.version = doc->pageVersion(0);
+        r.priority = priority;
+        r.generation = std::make_shared<std::atomic<int>>(0);
+        bool done = false;
+        RenderQueue::instance().request(r, &owner, [&] { done = true; });
+        return QTest::qWaitFor([&] { return done; });
+    };
+    const auto width = [&] {
+        return PageCache::instance().fallback(RenderQueue::pageKey(doc.get(), 0, 0, false)).width();
+    };
+    QVERIFY(render(0.2, RenderQueue::Thumbnail));
+    QCOMPARE(width(), 119);   // better than nothing
+    QVERIFY(render(1, RenderQueue::Visible));
+    QCOMPARE(width(), 595);
+    QVERIFY(render(0.21, RenderQueue::Thumbnail));
+    QCOMPARE(width(), 595);
 }
 
 void WaddleTests::fileWatchSurvivesSlowRebuild()
