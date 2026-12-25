@@ -90,6 +90,19 @@ enum TestPDF {
         ])
     }
 
+    /// Each outline item is the only child of the one before.
+    static func withNestedOutline(levels: Int) -> PDFDocument {
+        fromObjects([
+            "<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+            "<< /Type /Outlines /First 5 0 R /Last 5 0 R /Count 1 >>",
+        ] + (0..<levels).map { level in
+            let child = level + 1 < levels ? "/First \(level + 6) 0 R /Last \(level + 6) 0 R /Count 1 " : ""
+            return "<< /Title (Level) /Parent \(level + 4) 0 R \(child)/Dest [3 0 R /Fit] >>"
+        })
+    }
+
     private static func fromObjects(_ objects: [String]) -> PDFDocument {
         var out = "%PDF-1.7\n"
         var offsets: [Int] = []

@@ -128,6 +128,29 @@ final class FeatureTests: XCTestCase {
         XCTAssertEqual(search.status, "Match 1 of 1")
     }
 
+    /// The options belong to the app, so the menu in one window shows a change made in another.
+    @MainActor func testSearchOptionsShowInEveryWindow() throws {
+        let view = PDFView(), fields = [NSSearchField(), NSSearchField()]
+        let searches = fields.map { SearchController(pdfView: view, field: $0) }
+        let menu = try XCTUnwrap((fields[1].cell as? NSSearchFieldCell)?.searchMenuTemplate)
+        defer { UserDefaults.standard.removeObject(forKey: Preferences.Key.searchMatchCase) }
+        for on in [true, false] {
+            searches[0].matchCase = on
+            menu.update()
+            XCTAssertEqual(menu.items.map(\.state), [on ? .on : .off, .off])
+        }
+    }
+
+    @MainActor func testVeryDeepOutlineDoesNotCrash() {
+        let view = PDFView()
+        let pdf = TestPDF.withNestedOutline(levels: 20_000)
+        view.document = pdf
+        let outline = OutlineViewController(pdfView: view)
+        _ = outline.view
+        outline.reload()
+        XCTAssertTrue(outline.hasOutline)
+    }
+
     // MARK: Annotation list and export
 
     @MainActor func testAnnotationListAndMarkdown() throws {
@@ -461,6 +484,17 @@ final class FeatureTests: XCTestCase {
         XCTAssertEqual(try printToPDF(doc).string?.contains("Secret"), true)
     }
 
+    @MainActor func testPageSetupScaleIsUsedForPrinting() throws {
+        let doc = WaddleDocument()
+        try doc.read(from: TestPDF.withText(["x"]).dataRepresentation()!, ofType: "com.adobe.pdf")
+        doc.printInfo = doc.printInfo.copy() as! NSPrintInfo    // it starts as the one all documents share
+        doc.printInfo.scalingFactor = 0.5
+        let info = try doc.printOperation(withSettings: [:]).printInfo
+        XCTAssertEqual(info.scalingFactor, 1, "AppKit must not scale it again")
+        XCTAssertEqual(PrintOptions.read(from: info).scalingMode, .scale)
+        XCTAssertEqual(PrintOptions.read(from: info).scalePercent, 50)
+    }
+
     @MainActor func testPrintOrientationAndOptions() throws {
         // Landscape slide (960x540) with a red block at top-left and blue block at bottom-right.
         let data = NSMutableData()
@@ -610,10 +644,18 @@ final class FeatureTests: XCTestCase {
         type("0")
         XCTAssertEqual(field.stringValue, "30%", "out of range")
         XCTAssertEqual(PrintOptions.read(from: landscapeOp.printInfo), expected)
+        type("87.5")
+        type(field.stringValue)                                 // Return ends the edit twice
+        expected.scalePercent = 87.5
+        assertRedrawn("a fraction")
         try click("Scale to Fit:")
-        expected.scalingMode = .scaleToFit
-        assertRedrawn("Scale to Fit")
-        XCTAssertEqual(summary(), ["Off", "Off", "Scale to Fit (Print Entire Image)", "4"])
+        expected.scalingMode = .scaleToFill
+        assertRedrawn("Scale to Fit keeps the choice under it")
+        XCTAssertEqual(summary(), ["Off", "Off", "Scale to Fit (Fill Entire Paper)", "4"])
+
+        let landscapeFit = field.stringValue
+        landscapeOp.printInfo.orientation = .portrait
+        XCTAssertNotEqual(field.stringValue, landscapeFit)
     }
 }
 

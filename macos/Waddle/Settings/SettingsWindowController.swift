@@ -27,6 +27,7 @@ struct SettingsView: View {
     @AppStorage(Preferences.Key.noteColor) private var note: String?
     @AppStorage(Preferences.Key.penColor) private var pen: String?
     @AppStorage(Preferences.Key.textColor) private var text: String?
+    @State private var screens = NSScreen.screens.map(\.localizedName)
 
     var body: some View {
         Form {
@@ -49,11 +50,14 @@ struct SettingsView: View {
             Section("Presentation") {
                 Picker("Present on", selection: $presentationScreen) {
                     Text("Same screen as window").tag("")
-                    ForEach(NSScreen.screens.map(\.localizedName), id: \.self) { Text($0).tag($0) }
+                    ForEach(screens, id: \.self) { Text($0).tag($0) }
                 }
             }
         }
         .formStyle(.grouped)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+            screens = NSScreen.screens.map(\.localizedName)
+        }
         .frame(width: 460)
         .fixedSize(horizontal: false, vertical: true)
     }
