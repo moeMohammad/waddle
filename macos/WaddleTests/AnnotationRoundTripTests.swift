@@ -14,6 +14,18 @@ final class AnnotationRoundTripTests: XCTestCase {
         page.annotations.filter { AnnotationFactory.subtype($0) != "Popup" }
     }
 
+    /// The four corners of the bounds, relative to them: top left, top right, bottom left, bottom right.
+    @MainActor private func assertQuadPointsCoverBounds(_ a: PDFAnnotation, line: UInt = #line) {
+        let w = a.bounds.width, h = a.bounds.height
+        let corners = [NSPoint(x: 0, y: h), NSPoint(x: w, y: h), NSPoint(x: 0, y: 0), NSPoint(x: w, y: 0)]
+        let points = (a.quadrilateralPoints ?? []).map(\.pointValue)
+        XCTAssertEqual(points.count, 4, line: line)
+        for (p, corner) in zip(points, corners) {
+            XCTAssertEqual(p.x, corner.x, accuracy: 0.5, line: line)
+            XCTAssertEqual(p.y, corner.y, accuracy: 0.5, line: line)
+        }
+    }
+
     @MainActor func testBlankPageSize() {
         let doc = TestPDF.blank()
         XCTAssertEqual(doc.pageCount, 2)
@@ -52,9 +64,11 @@ final class AnnotationRoundTripTests: XCTestCase {
         let back = try TestPDF.roundTrip(doc)
         let a = try XCTUnwrap(annotations(back).first)
         XCTAssertEqual(AnnotationFactory.subtype(a), "Highlight")
-        XCTAssertEqual(a.quadrilateralPoints?.count, 4)
+        assertQuadPointsCoverBounds(a)
         XCTAssertEqual(a.bounds.minX, rect.minX, accuracy: 0.5)
         XCTAssertEqual(a.bounds.minY, rect.minY, accuracy: 0.5)
+        XCTAssertEqual(a.bounds.width, rect.width, accuracy: 0.5)
+        XCTAssertEqual(a.bounds.height, rect.height, accuracy: 0.5)
     }
 
     @MainActor func testMarkupFromSelectionCoversText() throws {
@@ -65,8 +79,10 @@ final class AnnotationRoundTripTests: XCTestCase {
         XCTAssertEqual(items.count, 1)
         let a = items[0].1
         let textBounds = sel.bounds(for: page)
-        XCTAssertEqual(a.bounds.midX, textBounds.midX, accuracy: 0.5)
-        XCTAssertEqual(a.bounds.midY, textBounds.midY, accuracy: 0.5)
+        XCTAssertEqual(a.bounds.minX, textBounds.minX, accuracy: 0.5)
+        XCTAssertEqual(a.bounds.maxX, textBounds.maxX, accuracy: 0.5)
+        XCTAssertEqual(a.bounds.minY, textBounds.minY, accuracy: 0.5)
+        XCTAssertEqual(a.bounds.maxY, textBounds.maxY, accuracy: 0.5)
 
         let multi = try XCTUnwrap(doc.findString("fox", withOptions: []).first)
         multi.extend(atEnd: 10)
@@ -137,6 +153,7 @@ final class AnnotationRoundTripTests: XCTestCase {
         um.beginUndoGrouping()
         editor.setBounds(a, old.offsetBy(dx: 30, dy: 0), from: old, on: page)
         um.endUndoGrouping()
+        XCTAssertEqual(a.bounds, old.offsetBy(dx: 30, dy: 0))
         um.undo()
         XCTAssertEqual(a.bounds, old)
     }
@@ -159,7 +176,9 @@ final class AnnotationRoundTripTests: XCTestCase {
         um.undo()
         um.redo()
         XCTAssertEqual(changed, [2, 2, 2, 2])
+        changed = []
         step { editor.remove(note, from: last, name: "Delete") }
+        XCTAssertEqual(changed, [2])
         changed = []
         um.undo()
         XCTAssertEqual(Set(changed), [2])
@@ -169,6 +188,20 @@ final class AnnotationRoundTripTests: XCTestCase {
         first.addAnnotation(ink)
         step { editor.registerAdded(ink, on: first, name: "Pen") }
         XCTAssertEqual(changed, [0])
+
+        let text = AnnotationFactory.freeText("Hi", in: NSRect(x: 72, y: 500, width: 100, height: 30), color: .black)
+        first.addAnnotation(text)
+        let edits: [(String, () -> Void)] = [
+            ("move", { editor.setBounds(ink, ink.bounds.offsetBy(dx: 5, dy: 0), from: ink.bounds, on: first) }),
+            ("colour", { editor.setColor(ink, .blue, on: first) }),
+            ("line width", { editor.setLineWidth(ink, 4, on: first) }),
+            ("font size", { editor.setFontSize(text, 18, on: first) }),
+        ]
+        for (name, edit) in edits {
+            changed = []
+            step(edit)
+            XCTAssertEqual(changed, [0], name)
+        }
     }
 
     @MainActor func testEraseDragIsOneUndoStep() {
@@ -205,15 +238,26 @@ final class AnnotationRoundTripTests: XCTestCase {
     }
 
     @MainActor func testEncryptedSaveKeepsPassword() throws {
-        let encrypted = try TestPDF.roundTrip(TestPDF.blank(), options: WaddleDocument.writeOptions(password: "pw"))
+        let url = TestPDF.tempURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertTrue(TestPDF.blank().write(to: url, withOptions: [.ownerPasswordOption: "pw", .userPasswordOption: "pw"]))
+        let doc = WaddleDocument()
+        try doc.read(from: Data(contentsOf: url), ofType: "com.adobe.pdf")
+        let encrypted = try XCTUnwrap(doc.pdf)
         XCTAssertTrue(encrypted.isLocked)
         XCTAssertTrue(encrypted.unlock(withPassword: "pw"))
+        doc.password = "pw"
+        doc.setViewRotation(90)
         encrypted.page(at: 0)!.addAnnotation(AnnotationFactory.note(at: NSPoint(x: 50, y: 50), color: .yellow))
-        let again = try TestPDF.roundTrip(encrypted, options: WaddleDocument.writeOptions(password: "pw"))
+        try doc.write(to: url, ofType: "com.adobe.pdf")
+
+        let again = try XCTUnwrap(PDFDocument(data: Data(contentsOf: url)))
         XCTAssertTrue(again.isEncrypted)
         XCTAssertTrue(again.isLocked)
+        XCTAssertFalse(again.unlock(withPassword: "wrong"))
         XCTAssertTrue(again.unlock(withPassword: "pw"))
         XCTAssertEqual(annotations(again).count, 1)
+        XCTAssertEqual(again.page(at: 0)?.rotation, 0)
     }
 
     @MainActor func testSmoothingAndPressure() {
@@ -252,6 +296,11 @@ final class AnnotationRoundTripTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("waddle-crossplatform.pdf")
         XCTAssertTrue(doc.write(to: url))
         print("WADDLE_SAMPLE \(url.path)")
+
+        let saved = annotations(try XCTUnwrap(PDFDocument(data: Data(contentsOf: url))))
+        XCTAssertEqual(saved.map(AnnotationFactory.subtype),
+                       ["Highlight", "Underline", "StrikeOut", "Text", "FreeText", "Ink"])
+        for a in saved.prefix(3) { assertQuadPointsCoverBounds(a) }
     }
 
     /// Annotations made by MuPDF (the Linux app's engine) can be found, erased and moved.
