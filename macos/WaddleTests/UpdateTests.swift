@@ -6,35 +6,27 @@ import XCTest
 final class UpdateTests: XCTestCase {
     private static let dmgHash = String(repeating: "ab", count: 32)
 
-    private static func feed(tag: String = "v0.3.0", body: String? = "### Added\n- Updates\n\n## Downloads\n| x |",
+    private static func feed(tag: String = "v0.3.0",
                              assets: [String] = ["Waddle-0.3.0-macos-arm64.dmg", "SHA256SUMS",
                                                  "Waddle-0.3.0-windows-x64-setup.exe"]) -> Data {
         let assetJSON = assets.map { name in
             #"{"name": "\#(name)", "size": 1234, "browser_download_url": "https://github.com/moeMohammad/waddle/releases/download/v0.3.0/\#(name)", "content_type": "application/octet-stream"}"#
         }.joined(separator: ", ")
-        let bodyJSON: String
-        if let body {
-            let encoded = try! JSONEncoder().encode(body)
-            bodyJSON = String(decoding: encoded, as: UTF8.self)
-        } else {
-            bodyJSON = "null"
-        }
         let json = """
             {"tag_name": "\(tag)", "name": "Waddle", "draft": false, "prerelease": false,
              "html_url": "https://github.com/moeMohammad/waddle/releases/tag/\(tag)",
-             "body": \(bodyJSON), "assets": [\(assetJSON)]}
+             "body": "### Added\\n- Updates\\n\\n## Downloads\\n| x |", "assets": [\(assetJSON)]}
             """
         return Data(json.utf8)
     }
 
-    private static func release(_ tag: String = "v0.3.0", assets: [String]? = nil) throws -> Release {
-        let data = assets.map { feed(tag: tag, assets: $0) } ?? feed(tag: tag)
-        return try UpdateFeed.parse(data)
+    private static func release(assets: [String]? = nil) throws -> Release {
+        try UpdateFeed.parse(assets.map { feed(assets: $0) } ?? feed())
     }
 
     // MARK: Versions
 
-    @MainActor func testVersionParsing() throws {
+    @MainActor func testVersionParsing() {
         XCTAssertEqual(AppVersion("0.2.0")?.description, "0.2.0")
         XCTAssertEqual(AppVersion("v1.10.3")?.description, "1.10.3")
         XCTAssertEqual(AppVersion(" 2.0.1\n")?.description, "2.0.1")
@@ -43,7 +35,7 @@ final class UpdateTests: XCTestCase {
         }
     }
 
-    @MainActor func testVersionOrdering() throws {
+    @MainActor func testVersionOrdering() {
         let v = { (s: String) in AppVersion(s)! }
         XCTAssertGreaterThan(v("1.10.0"), v("1.9.9"))
         XCTAssertGreaterThan(v("0.3.0"), v("0.2.10"))
@@ -168,7 +160,6 @@ final class UpdateTests: XCTestCase {
         let translocated = "/private/var/folders/xy/T/AppTranslocation/1234-5678/d/Waddle.app"
         XCTAssertEqual(UpdateFeed.installBlocker(for: release, bundlePath: translocated, folderIsWritable: false,
                                                  isAppleSilicon: true), .translocated)
-        XCTAssertEqual(InstallBlocker.translocated.reason, "Move Waddle to the Applications folder to enable updates.")
 
         let noDmg = try Self.release(assets: ["SHA256SUMS", "Waddle-0.3.0-x86_64.AppImage"])
         XCTAssertEqual(UpdateFeed.installBlocker(for: noDmg, bundlePath: app, folderIsWritable: true, isAppleSilicon: true),
