@@ -766,8 +766,8 @@ void MainWindow::startPresentation(bool fromCurrent)
 
 void MainWindow::toggleFullScreen()
 {
-    if (isFullScreen()) showNormal();
-    else showFullScreen();
+    // showFullScreen() and showNormal() would forget that the window was maximized.
+    setWindowState(windowState() ^ Qt::WindowFullScreen);
     m_fullScreen->setChecked(isFullScreen());
 }
 
@@ -869,7 +869,7 @@ void MainWindow::closeEvent(QCloseEvent* e)
         return w != this && w->isVisible();
     });
     if (!g_quitting && lastWindow) saveSession();
-    if (isFullScreen()) showNormal();
+    setWindowState(windowState() & ~Qt::WindowFullScreen);
     Settings::setWindowGeometry(saveGeometry(), saveState());
     if (m_presentation) m_presentation->close();
     e->accept();

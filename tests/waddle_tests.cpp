@@ -208,6 +208,7 @@ private slots:
     void filesFromLauncher();
     void sidebarActionFollowsRestoredState();
     void ampersandsAndRecentFiles();
+    void fullScreenKeepsMaximized();
     void mainWindowScreenshot();
     void updateInstallAndRestart();   // last: it quits every window
 
@@ -2204,6 +2205,26 @@ void WaddleTests::ampersandsAndRecentFiles()
     QCOMPARE(recent->actions().first()->text(), QStringLiteral("R&&D.pdf"));
     QCOMPARE(recent->actions().first()->toolTip(), path);
     QVERIFY(recent->toolTipsVisible());
+}
+
+void WaddleTests::fullScreenKeepsMaximized()
+{
+    auto* w = new MainWindow;
+    w->showMaximized();
+    QVERIFY(QTest::qWaitForWindowExposed(w));
+    QAction* fullScreen = actionWithText(*w, QStringLiteral("Full Screen"));
+    fullScreen->trigger();
+    QVERIFY(w->isFullScreen());
+    fullScreen->trigger();
+    QVERIFY(!w->isFullScreen());
+    QVERIFY(w->isMaximized());
+    fullScreen->trigger();
+    w->close();   // the next window starts maximized, not in full screen
+    MainWindow next;
+    QVERIFY(next.isMaximized());
+    QVERIFY(!next.isFullScreen());
+    next.showNormal();
+    next.close();
 }
 
 void WaddleTests::mainWindowScreenshot()
