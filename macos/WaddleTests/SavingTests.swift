@@ -83,6 +83,44 @@ final class SavingTests: XCTestCase {
         XCTAssertEqual(page.annotations.filter { AnnotationFactory.subtype($0) == "Text" }.map(\.contents),
                        ["First", "Second"])
     }
+
+    // MARK: Signatures
+
+    @MainActor func testEverySaveWarnsAboutSignaturesOnce() throws {
+        let (doc, _, url) = try open(TestPDF.withSignatureField())
+        let original = try Data(contentsOf: url)
+        var asked = 0, answer = false
+        doc.askAboutSignatures = { reply in asked += 1; reply(answer) }
+
+        doc.updateChangeCount(.changeDone)
+        XCTAssertEqual(saveFromPrompt(doc), false, "Cancel must also cancel the close or quit")
+        XCTAssertEqual(asked, 1)
+        XCTAssertEqual(try Data(contentsOf: url), original)
+        XCTAssertTrue(doc.isDocumentEdited)
+
+        doc.save(nil)
+        XCTAssertEqual(asked, 2, "a cancelled save warns again")
+        XCTAssertEqual(try Data(contentsOf: url), original)
+
+        answer = true
+        XCTAssertEqual(saveFromPrompt(doc), true)
+        XCTAssertEqual(asked, 3)
+        XCTAssertNotEqual(try Data(contentsOf: url), original)
+        XCTAssertFalse(doc.isDocumentEdited)
+
+        doc.updateChangeCount(.changeDone)
+        doc.save(nil)
+        wait { !doc.isDocumentEdited }
+        XCTAssertFalse(doc.isDocumentEdited)
+        XCTAssertEqual(asked, 3, "once the user agreed, it isn't asked again")
+    }
+
+    @MainActor func testNoSignatureWarningWithoutSignatureField() throws {
+        let (doc, _, _) = try open(TestPDF.blank(pages: 1))
+        doc.askAboutSignatures = { reply in XCTFail("nothing to warn about"); reply(false) }
+        doc.updateChangeCount(.changeDone)
+        XCTAssertEqual(saveFromPrompt(doc), true)
+    }
 }
 
 /// NSDocument reports the result of a save through an Objective-C selector.

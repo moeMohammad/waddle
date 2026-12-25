@@ -39,13 +39,26 @@ enum TestPDF {
 
     /// Three blank pages whose printed numbers are "i", "ii" and "1".
     static func withPageLabels() -> PDFDocument {
-        let objects = [
+        fromObjects([
             "<< /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [0 << /S /r >> 2 << /S /D >>] >> >>",
             "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
-        ]
+        ])
+    }
+
+    /// One blank page with a signature field.
+    static func withSignatureField() -> PDFDocument {
+        fromObjects([
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>",
+            "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Signature) /Rect [72 72 272 122] /P 3 0 R >>",
+        ])
+    }
+
+    private static func fromObjects(_ objects: [String]) -> PDFDocument {
         var out = "%PDF-1.7\n"
         var offsets: [Int] = []
         for (i, body) in objects.enumerated() {

@@ -208,27 +208,35 @@ final class WaddleDocument: NSDocument {
 
     override func save(_ sender: Any?) {
         commitEditing()
-        confirmSignatureLoss { super.save(sender) }
+        super.save(sender)
     }
 
     override func saveAs(_ sender: Any?) {
         commitEditing()
-        confirmSignatureLoss { super.saveAs(sender) }
+        super.saveAs(sender)
     }
 
-    private func confirmSignatureLoss(then proceed: @escaping () -> Void) {
-        guard !signatureWarningShown, hasSignatureFields, let window = windowForSheet else {
-            proceed(); return
+    /// Every save ends up here: the menu items and the Save button of a close, quit or update prompt.
+    /// A cancelled save cancels the close or quit that asked for it.
+    override func save(to url: URL, ofType typeName: String, for operation: NSDocument.SaveOperationType,
+                       completionHandler: @escaping (Error?) -> Void) {
+        let save = { super.save(to: url, ofType: typeName, for: operation, completionHandler: completionHandler) }
+        guard !signatureWarningShown, hasSignatureFields else { save(); return }
+        askAboutSignatures { [weak self] saveAnyway in
+            guard saveAnyway else { completionHandler(CocoaError(.userCancelled)); return }
+            self?.signatureWarningShown = true
+            save()
         }
+    }
+
+    /// Shows the signature warning and reports whether to save anyway. Tests replace it.
+    lazy var askAboutSignatures: (@escaping (Bool) -> Void) -> Void = { [unowned self] reply in
+        guard let window = windowForSheet else { reply(true); return }
         let alert = NSAlert()
         alert.messageText = "This PDF contains signature fields"
         alert.informativeText = "Saving rewrites the whole file, so any digital signatures will no longer be valid."
         alert.addButton(withTitle: "Save Anyway")
         alert.addButton(withTitle: "Cancel")
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard response == .alertFirstButtonReturn else { return }
-            self?.signatureWarningShown = true
-            proceed()
-        }
+        alert.beginSheetModal(for: window) { reply($0 == .alertFirstButtonReturn) }
     }
 }
