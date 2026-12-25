@@ -904,14 +904,11 @@ public class SettingsTests : IDisposable
     }
 
     [Fact]
-    public async Task AFileInUseForAMomentIsRead()
+    public void AFileInUseForAMomentIsRead()
     {
         var path = _folder.Write("settings.json", "{ \"DarkPages\": true }"u8.ToArray());
         var other = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
-        var load = Task.Run(() => AppSettings.Load(path));
-        await Task.Delay(200);
-        await other.DisposeAsync();
-        Assert.True((await load).DarkPages);
+        Assert.True(AppSettings.Load(path, wait: other.Dispose).DarkPages);
     }
 
     [Fact]

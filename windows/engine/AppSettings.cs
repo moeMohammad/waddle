@@ -82,7 +82,8 @@ public sealed class AppSettings
     /// file is kept as settings.json.damaged, because the next save would overwrite it. If the file stays
     /// unreadable, because another program has it open, this run can't save.
     /// </summary>
-    public static AppSettings Load(string path)
+    /// <param name="wait">For tests. Replaces the pause between two attempts.</param>
+    public static AppSettings Load(string path, Action? wait = null)
     {
         for (var attempt = 1; ; ++attempt) {
             try {
@@ -91,7 +92,8 @@ public sealed class AppSettings
                 return new AppSettings();
             } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
                 if (attempt == ReadAttempts) return new AppSettings { _couldntRead = true };
-                Thread.Sleep(ReadRetryMs);
+                if (wait != null) wait();
+                else Thread.Sleep(ReadRetryMs);
             }
         }
     }
