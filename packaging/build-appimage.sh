@@ -85,7 +85,6 @@ done
 # other bundled library (Debian/Ubuntu /usr/share/doc/<pkg>/copyright, or Fedora's
 # /usr/share/licenses/<pkg>). Libraries from Qt's own binaries have no package; THIRD_PARTY_NOTICES covers them.
 NOTICES="$APPDIR/usr/share/doc/waddle"
-rm -rf "$NOTICES"
 ./packaging/write-notices.sh "$NOTICES" linux "$VERSION" "$("$QMAKE" -query QT_VERSION)"
 mkdir -p "$NOTICES/licenses/system"
 for lib in "$APPDIR"/usr/lib/*.so*; do

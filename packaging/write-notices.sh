@@ -53,8 +53,6 @@ if [[ "$PLATFORM" != macos ]]; then
   # libjpeg keeps its license in the README.
   [[ -f "$MUPDF/thirdparty/libjpeg/README" ]] && mkdir -p "$DEST/licenses/mupdf/thirdparty/libjpeg" &&
     cp "$MUPDF/thirdparty/libjpeg/README" "$DEST/licenses/mupdf/thirdparty/libjpeg/README"
-fi
 
-if [[ "$PLATFORM" == linux ]]; then
   cp "$ROOT/licenses/GPL-3.0.txt" "$ROOT/licenses/LGPL-3.0.txt" "$DEST/licenses/"
 fi
