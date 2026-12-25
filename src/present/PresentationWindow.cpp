@@ -9,27 +9,24 @@
 #include <QDBusReply>
 #include <QKeyEvent>
 #include <QPainter>
-#include <QPointer>
 #include <QScreen>
 #include <QWheelEvent>
 
 #include <algorithm>
 
 PresentationWindow::PresentationWindow(std::shared_ptr<Document> doc, int startPage, QScreen* screen)
-    : QWidget(nullptr), m_doc(std::move(doc)), m_generation(std::make_shared<std::atomic<int>>(0))
+    : QWidget(nullptr), m_doc(std::move(doc)), m_page(startPage),
+      m_generation(std::make_shared<std::atomic<int>>(0))
 {
     setAttribute(Qt::WA_DeleteOnClose);
     setAttribute(Qt::WA_OpaquePaintEvent);
     setWindowTitle(tr("Waddle Presentation"));
     setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
-    m_page = std::clamp(startPage, 0, m_doc->pageCount() - 1);
 
-    if (screen) {
-        // On Wayland the screen set before showFullScreen() is the full-screen output.
-        setScreen(screen);
-        setGeometry(screen->geometry());
-    }
+    // On Wayland the screen set before showFullScreen() is the full-screen output.
+    setScreen(screen);
+    setGeometry(screen->geometry());
 
     m_idleTimer.setSingleShot(true);
     m_idleTimer.setInterval(2000);
@@ -54,12 +51,11 @@ void PresentationWindow::inhibitScreensaver(bool on)
     QDBusInterface ss(QStringLiteral("org.freedesktop.ScreenSaver"), QStringLiteral("/ScreenSaver"),
                       QStringLiteral("org.freedesktop.ScreenSaver"), QDBusConnection::sessionBus());
     if (!ss.isValid()) return;
-    if (on && !m_inhibitCookie) {
+    if (on) {
         QDBusReply<uint> r = ss.call(QStringLiteral("Inhibit"), QStringLiteral("Waddle"), tr("Presenting a document"));
         if (r.isValid()) m_inhibitCookie = r.value();
-    } else if (!on && m_inhibitCookie) {
+    } else if (m_inhibitCookie) {
         ss.call(QStringLiteral("UnInhibit"), m_inhibitCookie);
-        m_inhibitCookie = 0;
     }
 }
 
@@ -87,8 +83,7 @@ void PresentationWindow::request(int page, int priority)
     r.priority = priority;
     r.generation = m_generation;
     r.requestGeneration = m_generation->load();
-    QPointer<PresentationWindow> self(this);
-    RenderQueue::instance().request(r, this, [self] { if (self) self->update(); });
+    RenderQueue::instance().request(r, this, [this] { update(); });
 }
 
 void PresentationWindow::paintEvent(QPaintEvent*)
