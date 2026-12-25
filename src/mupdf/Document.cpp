@@ -37,6 +37,21 @@ inline fz_quad toFz(const QuadF& q)
     r.lr = toFz(q.lr);
     return r;
 }
+// Grows `quad` over one more character of a line that runs along `dir`. In
+// right-to-left text the next character is on the left.
+void addChar(QuadF& quad, const fz_quad& ch, fz_point dir)
+{
+    const QuadF c = toQ(ch);
+    if (QPointF::dotProduct(c.ul - quad.ul, toQ(dir)) < 0) {
+        quad.ul = c.ul;
+        quad.ll = c.ll;
+    }
+    if (QPointF::dotProduct(c.ur - quad.ur, toQ(dir)) > 0) {
+        quad.ur = c.ur;
+        quad.lr = c.lr;
+    }
+}
+
 inline void colorToFloats(const QColor& c, float out[3])
 {
     out[0] = float(c.redF());
@@ -553,52 +568,52 @@ bool Document::isSafeExternalLink(const QString& uri)
 QVector<QVector<QuadF>> Document::searchExact(int page, const QString& needle, SearchOptions options)
 {
     fz_context* ctx = MuContext::get();
-    QString text;                          // a line break reads as a space
+    // As in MuPDF's own search, a line break reads as a space and any run of spaces as one.
+    QString text;
     std::vector<const fz_stext_char*> chars;   // per UTF-16 unit of text; nullptr at a line break
-    std::vector<int> lines;                // per UTF-16 unit of text
+    std::vector<const fz_stext_line*> lines;   // per UTF-16 unit of text
+    QString wanted;
+    for (const QChar c : needle)
+        if (!c.isSpace()) wanted += c;
+        else if (!wanted.endsWith(QLatin1Char(' '))) wanted += QLatin1Char(' ');
     QVector<QVector<QuadF>> out;
     std::lock_guard lk(m_mutex);
     fz_stext_page* st = textPageLocked(ctx, page);
     if (!st) return out;
-    int lineNo = 0;
     for (fz_stext_block* block = st->first_block; block; block = block->next) {
         if (block->type != FZ_STEXT_BLOCK_TEXT) continue;
-        for (fz_stext_line* line = block->u.t.first_line; line; line = line->next, ++lineNo) {
+        for (fz_stext_line* line = block->u.t.first_line; line; line = line->next) {
             for (fz_stext_char* ch = line->first_char; ch; ch = ch->next) {
                 const char32_t c = char32_t(ch->c);
-                const QString unit = QString::fromUcs4(&c, 1);
+                const QString unit = QChar::isSpace(c) ? QStringLiteral(" ") : QString::fromUcs4(&c, 1);
+                if (unit == QLatin1String(" ") && text.endsWith(QLatin1Char(' '))) continue;
                 text += unit;
                 for (int i = 0; i < unit.size(); ++i) {
                     chars.push_back(ch);
-                    lines.push_back(lineNo);
+                    lines.push_back(line);
                 }
             }
+            if (text.endsWith(QLatin1Char(' '))) continue;
             text += QLatin1Char(' ');
             chars.push_back(nullptr);
-            lines.push_back(lineNo);
+            lines.push_back(line);
         }
     }
     const Qt::CaseSensitivity cs = options.matchCase ? Qt::CaseSensitive : Qt::CaseInsensitive;
     const auto inWord = [&text](int i) {
         return i >= 0 && i < text.size() && text[i].isLetterOrNumber();
     };
-    for (int pos = text.indexOf(needle, 0, cs); pos >= 0; pos = text.indexOf(needle, pos + 1, cs)) {
-        const int end = pos + int(needle.size());
+    for (int pos = text.indexOf(wanted, 0, cs); pos >= 0; pos = text.indexOf(wanted, pos + 1, cs)) {
+        const int end = pos + int(wanted.size());
         if (options.wholeWord && (inWord(pos - 1) || inWord(end))) continue;
         QVector<QuadF> quads;
-        const fz_stext_char* first = nullptr;
-        const fz_stext_char* last = nullptr;
-        const auto flush = [&] {
-            if (first) quads.append(QuadF{toQ(first->quad.ul), toQ(last->quad.ur), toQ(first->quad.ll), toQ(last->quad.lr)});
-            first = last = nullptr;
-        };
+        const fz_stext_line* line = nullptr;   // the one the last quad is on
         for (int i = pos; i < end; ++i) {
-            if (first && lines[i] != lines[i - 1]) flush();
             if (!chars[i]) continue;
-            if (!first) first = chars[i];
-            last = chars[i];
+            if (lines[i] == line) addChar(quads.last(), chars[i]->quad, line->dir);
+            else quads.append(toQ(chars[i]->quad));
+            line = lines[i];
         }
-        flush();
         if (!quads.isEmpty()) out.append(quads);
     }
     return out;

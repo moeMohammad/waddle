@@ -182,6 +182,9 @@ private slots:
     void brokenPageLabels();
     void signatureDetection();
     void searchOptions();
+    void searchOptionsIgnoreSpacing();
+    void searchOptionsRightToLeft();
+    void selectAllText();
     void annotationDetailsAndEdits();
     void textBoxKeepsItsFont();
     void eraserSkipsLinksPopupsAndForms();
@@ -209,6 +212,7 @@ private slots:
 private:
     QString makePdf(const QString& name, int pages, bool mixedSizes = false);
     QString writeRawPdf(const QString& name, const QStringList& objects);
+    QString writeTextPdf(const QString& name, const QString& content);
     QTemporaryDir m_dir;
 };
 
@@ -260,6 +264,16 @@ QString WaddleTests::writeRawPdf(const QString& name, const QStringList& objects
     QFile f(path);
     if (f.open(QIODevice::WriteOnly)) f.write(out);
     return path;
+}
+
+// One page with this content stream. /F is Helvetica.
+QString WaddleTests::writeTextPdf(const QString& name, const QString& content)
+{
+    return writeRawPdf(name, {
+        QStringLiteral("<< /Type /Catalog /Pages 2 0 R >>"), QStringLiteral("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+        QStringLiteral("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
+                       "/Resources << /Font << /F << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>"),
+        QStringLiteral("<< /Length %1 >>\nstream\n%2\nendstream").arg(content.size()).arg(content)});
 }
 
 void WaddleTests::initTestCase()
@@ -1313,6 +1327,72 @@ void WaddleTests::searchOptions()
     QCOMPARE(hits[0].size(), 1);
     QVERIFY(hits[0][0].bounds().width() > 5);
     QCOMPARE(doc->search(0, QStringLiteral("nothing"), both).size(), 0);
+}
+
+void WaddleTests::searchOptionsIgnoreSpacing()
+{
+    // The first line ends in a space, and the second has two in a row.
+    auto doc = openDoc(writeTextPdf(QStringLiteral("spacing.pdf"), QStringLiteral(
+        "BT /F 12 Tf 72 700 Td (see the lazy ) Tj 0 -14 Td (duck  today) Tj ET")));
+    SearchOptions exact;
+    exact.matchCase = exact.wholeWord = true;
+    for (const SearchOptions& options : {SearchOptions(), exact}) {
+        QCOMPARE(doc->search(0, QStringLiteral("lazy duck"), options).size(), 1);
+        QCOMPARE(doc->search(0, QStringLiteral("duck today"), options).size(), 1);
+        QCOMPARE(doc->search(0, QStringLiteral("lazy  duck"), options).size(), 1);
+        QCOMPARE(doc->search(0, QStringLiteral("lazyduck"), options).size(), 0);
+    }
+    QCOMPARE(doc->search(0, QStringLiteral("lazy duck"), exact)[0].size(), 2);   // a quad on each line
+}
+
+void WaddleTests::searchOptionsRightToLeft()
+{
+    const QString path = m_dir.filePath(QStringLiteral("hebrew.pdf"));
+    const QString word = QString::fromUtf8("שלום");
+    {
+        QPdfWriter w(path);
+        w.setResolution(72);
+        QPainter p(&w);
+        QFont f(QStringLiteral("DejaVu Sans"));
+        f.setPixelSize(24);
+        p.setFont(f);
+        p.drawText(QPointF(60, 100), word);
+        p.end();
+    }
+    auto doc = openDoc(path);
+    SearchOptions options;
+    options.wholeWord = true;
+    const auto exact = doc->search(0, word, options);
+    QCOMPARE(exact.size(), 1);
+    QRectF whole;   // plain search reports the letters one by one
+    const auto plain = doc->search(0, word);
+    for (const QuadF& q : plain.value(0)) whole |= q.bounds();
+    QCOMPARE(exact[0].size(), 1);
+    QVERIFY(whole.width() > 30);
+    QVERIFY(qAbs(exact[0][0].bounds().width() - whole.width()) < 1);
+}
+
+void WaddleTests::selectAllText()
+{
+    const auto line = [](int x, int y, const char* text) {
+        return QStringLiteral("BT /F 12 Tf %1 %2 Td (%3) Tj ET\n").arg(x).arg(y).arg(QString::fromLatin1(text));
+    };
+    const auto selected = [&](const QString& name, const QString& content) {
+        DocumentView view(openDoc(writeTextPdf(name, content)));
+        view.selectAll();
+        QGuiApplication::clipboard()->clear();
+        view.copySelection();
+        return QGuiApplication::clipboard()->text().split(QLatin1Char('\n'));
+    };
+    // Two columns, the right one shorter, and nothing above them.
+    QCOMPARE(selected(QStringLiteral("columns.pdf"),
+                      line(72, 700, "left one") + line(72, 686, "left two") + line(72, 672, "left three") +
+                          line(330, 700, "right one") + line(330, 686, "right two")),
+             QStringList({"left one", "left two", "left three", "right one", "right two"}));
+    // The page number comes first in the file.
+    QCOMPARE(selected(QStringLiteral("number-first.pdf"),
+                      line(300, 40, "7") + line(72, 700, "body one") + line(72, 686, "body two")),
+             QStringList({"7", "body one", "body two"}));
 }
 
 void WaddleTests::annotationDetailsAndEdits()
