@@ -971,9 +971,13 @@ bool Document::setAnnotColor(int page, int index, const QColor& color)
     return edit(page, "Change color", [&](fz_context* ctx, pdf_page* pp) {
         pdf_annot* a = nthAnnot(ctx, pp, index);
         if (!a) return;
-        if (pdf_annot_type(ctx, a) == PDF_ANNOT_FREE_TEXT)   // /C is the box; the text color is in /DA
-            pdf_set_annot_default_appearance(ctx, a, "Helv", annotFontSize(ctx, a), 3, rgb);
-        else
+        if (pdf_annot_type(ctx, a) == PDF_ANNOT_FREE_TEXT) {   // /C is the box; the text color is in /DA
+            const char* font = nullptr;
+            float size = 0, old[4];
+            int n = 0;
+            pdf_annot_default_appearance(ctx, a, &font, &size, &n, old);
+            pdf_set_annot_default_appearance(ctx, a, font, size, 3, rgb);
+        } else {
             pdf_set_annot_color(ctx, a, 3, rgb);
         pdf_update_annot(ctx, a);
     });
@@ -998,7 +1002,7 @@ bool Document::setAnnotFontSize(int page, int index, float size)
         float old = 0, color[4] = {0, 0, 0, 0};
         int n = 0;
         pdf_annot_default_appearance(ctx, a, &font, &old, &n, color);
-        pdf_set_annot_default_appearance(ctx, a, "Helv", size, n, color);
+        pdf_set_annot_default_appearance(ctx, a, font, size, n, color);
         pdf_update_annot(ctx, a);
     });
 }

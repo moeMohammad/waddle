@@ -183,6 +183,7 @@ private slots:
     void signatureDetection();
     void searchOptions();
     void annotationDetailsAndEdits();
+    void textBoxKeepsItsFont();
     void eraserSkipsLinksPopupsAndForms();
     void annotationPaneUpdatesEditedPages();
     void annotationMarkdown();
@@ -1343,6 +1344,24 @@ void WaddleTests::annotationDetailsAndEdits()
     QCOMPARE(saved[1].lineWidth, 6.0f);
     QCOMPARE(saved[2].color, QColor(255, 0, 0));
     QCOMPARE(saved[2].fontSize, 18.0f);
+}
+
+void WaddleTests::textBoxKeepsItsFont()
+{
+    const QString path = writeRawPdf(QStringLiteral("times.pdf"), {
+        QStringLiteral("<< /Type /Catalog /Pages 2 0 R >>"), QStringLiteral("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+        QStringLiteral("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>"),
+        QStringLiteral("<< /Type /Annot /Subtype /FreeText /Rect [72 600 272 640] /Contents (text) /DA (/TiRo 12 Tf 0 g) >>")});
+    auto doc = openDoc(path);
+    QVERIFY(doc->setAnnotColor(0, 0, Qt::red));
+    QVERIFY(doc->setAnnotFontSize(0, 0, 20));
+    const AnnotInfo box = doc->annotations(0)[0];
+    QCOMPARE(box.color, QColor(Qt::red));
+    QCOMPARE(box.fontSize, 20.0f);
+    doc->save();
+    const QByteArray saved = readFile(path);
+    QVERIFY(saved.contains("/TiRo 20 Tf 1 0 0 rg"));
+    QVERIFY(!saved.contains("/Helv"));
 }
 
 void WaddleTests::eraserSkipsLinksPopupsAndForms()
