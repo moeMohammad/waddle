@@ -1,3 +1,4 @@
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Waddle.Engine;
 
@@ -14,11 +15,14 @@ public partial class App : Application
         InitializeComponent();
     }
 
+    public DispatcherQueue Dispatcher { get; } = DispatcherQueue.GetForCurrentThread();
     public static new App? Current { get; private set; }
     public static AppSettings Settings { get; } = AppSettings.Load(AppSettings.DefaultPath);
 
     public static void SaveSettings()
     {
+        // It would undo what the user's main Waddle has saved since this copy started.
+        if (Program.Independent && AppSettings.TestDirectory == null) return;
         try {
             Settings.Save(AppSettings.DefaultPath);
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
@@ -31,6 +35,11 @@ public partial class App : Application
     {
         Current = this;
         OpenWindow(_files);
+#if DEBUG
+        TestDriver.Start(this);
+#endif
+        // By then the window can show a dialog, and its own files are ahead in the queue.
+        ((FrameworkElement)_windows[0].Content).Loaded += (_, _) => Program.Ready.TrySetResult(this);
         // --new-window runs are for trying builds, so they only check when asked.
         if (!Program.Independent) _ = Updater.RunAutomaticChecksAsync();
     }
@@ -84,12 +93,10 @@ public partial class App : Application
     }
 
     /// <summary>Runs on a thread-pool thread, because the launch comes from another process.</summary>
-    public void OnFilesFromAnotherLaunch(string[] files)
-    {
-        var main = _windows.FirstOrDefault();
-        main?.DispatcherQueue.TryEnqueue(() => {
+    public void OnFilesFromAnotherLaunch(string[] files) =>
+        Dispatcher.TryEnqueue(() => {
+            if (NewestWindow is not { } window) return;   // the last one has just closed
             if (files.Length > 0 && Settings.OpenInNewWindow) OpenWindow(files);
-            else _windows[^1].ReceiveFiles(files);
+            else window.ReceiveFiles(files);
         });
-    }
 }

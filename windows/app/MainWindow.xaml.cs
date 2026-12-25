@@ -61,9 +61,6 @@ public sealed partial class MainWindow : Window
         BuildMenus();
         BuildToolbar();
         AppWindow.Closing += OnClosing;
-#if DEBUG
-        TestDriver.Start(this);
-#endif
         Closed += (_, _) => DisposeTabs();
         UpdateState();
     }
@@ -284,8 +281,9 @@ public sealed partial class MainWindow : Window
 
     private async Task ChangeToolColorAsync()
     {
-        if (await Dialogs.Color(Root.XamlRoot, "Tool colour", _tool.Color()) is not { } color) return;
-        _tool.SetColor(color);
+        var tool = _tool;   // it can change while the dialog waits for one in another window
+        if (await Dialogs.Color(Root.XamlRoot, "Tool colour", tool.Color()) is not { } color) return;
+        tool.SetColor(color);
         App.SaveSettings();
         UpdateState();
     }
@@ -378,7 +376,7 @@ public sealed partial class MainWindow : Window
     private void StartPresentation(bool fromCurrent)
     {
         if (CurrentTab is not { } tab) return;
-        _presentation?.Close();
+        _presentation?.End();
         var displays = DisplayArea.FindAll();
         DisplayArea? display = null;
         for (var i = 0; i < displays.Count; ++i)
@@ -386,7 +384,7 @@ public sealed partial class MainWindow : Window
         display ??= DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest);
 
         var view = tab.View;
-        var window = new PresentationWindow(view.Document, tab.Pages, fromCurrent ? view.CurrentPage : 0, DateTime.UtcNow.Ticks, view.DarkPages, display);
+        var window = new PresentationWindow(view, fromCurrent ? view.CurrentPage : 0, display);
         window.Finished += page => {
             _presentation = null;
             // The tab may have closed while the presentation ran.
@@ -435,11 +433,11 @@ public sealed partial class MainWindow : Window
         Tabs.TabItemsChanged += (_, _) => UpdateState();
         if (_initialFiles.Length > 0) {
             await OpenFilesAsync(_initialFiles);
-        } else if (App.Settings.RestoreSession && !Program.Independent) {
-            var session = App.Settings.Session.Select(entry => entry.Path).Where(File.Exists).ToArray();
-            var index = App.Settings.SessionIndex;
-            await OpenFilesAsync(session);
-            if (index >= 0 && index < Tabs.TabItems.Count) Tabs.SelectedIndex = index;
+        } else if ((App.Settings.RestoreSession || Program.RestoreSession) && !Program.Independent) {
+            var session = App.Settings.Session.Select(entry => entry.Path).ToArray();
+            var selected = session.ElementAtOrDefault(App.Settings.SessionIndex);
+            await OpenFilesAsync(session.Where(File.Exists));
+            if (FindTab(selected) is { } tab) Tabs.SelectedItem = tab;
         }
     }
 
@@ -478,12 +476,13 @@ public sealed partial class MainWindow : Window
         if (place.Length > 0 && string.Equals(CurrentTab?.FilePath, path, StringComparison.OrdinalIgnoreCase)) CurrentView?.JumpToLink(place);
     }
 
+    private TabViewItem? FindTab(string? path) => AllTabs.FirstOrDefault(
+        tab => string.Equals((tab.Content as DocumentTab)?.FilePath, path, StringComparison.OrdinalIgnoreCase));
+
     private async Task OpenFileAsync(string path)
     {
         var fullPath = Path.GetFullPath(path);
-        var existing = AllTabs.FirstOrDefault(
-            tab => string.Equals((tab.Content as DocumentTab)?.FilePath, fullPath, StringComparison.OrdinalIgnoreCase));
-        if (existing != null) {
+        if (FindTab(fullPath) is { } existing) {
             Tabs.SelectedItem = existing;
             return;
         }
@@ -550,12 +549,14 @@ public sealed partial class MainWindow : Window
     private static async Task MeasureInBackgroundAsync(DocumentTab tab, bool sizes)
     {
         var document = tab.View.Document;
-        var count = tab.Pages.Length;
+        var before = tab.Pages;
+        var count = before.Length;
         try {
             var (pages, labels) = await Task.Run(() => {
                 var bounds = sizes ? Measure(document, count) : null;
                 return (bounds, ReadLabels(document, count));
             });
+            if (tab.Pages != before) return;   // the file was reloaded meanwhile, and measured again
             if (pages != null) tab.View.UpdatePageSizes(pages);
             tab.SetLabels(labels);
         } catch (Exception e) when (e is ObjectDisposedException or EngineException) {
@@ -608,10 +609,13 @@ public sealed partial class MainWindow : Window
     private async Task CloseTabAsync(TabViewItem tab)
     {
         if (tab.Content is not DocumentTab content) return;
-        Tabs.SelectedItem = tab;
+        var reading = Tabs.SelectedItem;
+        if (content.HasUnsavedWork) Tabs.SelectedItem = tab;   // so the user sees what the prompt is about
         if (!await content.MaybeSaveAsync()) return;
+        if (_presentation?.Source == content.View) _presentation.End();
         content.StoreState();
         _closedFiles.Push(content.FilePath);
+        if ((TabViewItem)Tabs.SelectedItem == tab && Tabs.TabItems.Contains(reading)) Tabs.SelectedItem = reading;
         Tabs.TabItems.Remove(tab);
         content.Dispose();
         App.SaveSettings();
@@ -672,7 +676,7 @@ public sealed partial class MainWindow : Window
     private void DisposeTabs()
     {
         _printer.Dispose();
-        _presentation?.Close();
+        _presentation?.End();
         foreach (var tab in AllTabs.ToArray()) (tab.Content as DocumentTab)?.Dispose();
         Tabs.TabItems.Clear();
     }
@@ -731,12 +735,29 @@ public sealed partial class MainWindow : Window
         if (e.DataView.Contains(StandardDataFormats.StorageItems)) e.AcceptedOperation = DataPackageOperation.Copy;
     }
 
+    private static async Task<StorageFile[]> DroppedFilesAsync(DragEventArgs e)
+    {
+        var deferral = e.GetDeferral();
+        try {
+            return (await e.DataView.GetStorageItemsAsync()).OfType<StorageFile>().ToArray();
+        } finally {
+            deferral.Complete();
+        }
+    }
+
     private async void OnDrop(object sender, DragEventArgs e)
     {
         if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
-        var deferral = e.GetDeferral();
-        var items = await e.DataView.GetStorageItemsAsync();
-        deferral.Complete();
-        await OpenFilesAsync(items.OfType<StorageFile>().Select(file => file.Path));
+        StorageFile[] files;
+        try {
+            files = await DroppedFilesAsync(e);
+        } catch (Exception error) {   // any error of the program the files come from
+            await Dialogs.Message(Root.XamlRoot, "Waddle can't open what you dropped", error.Message);
+            return;
+        }
+        await OpenFilesAsync(files.Select(file => file.Path).Where(path => path.Length > 0));
+        // Such as a mail attachment, or a file inside a zip.
+        foreach (var file in files.Where(file => file.Path.Length == 0))
+            await Dialogs.Message(Root.XamlRoot, $"Waddle can't open {file.Name}", "It isn't saved in a folder yet. Save it first, then open that copy.");
     }
 }

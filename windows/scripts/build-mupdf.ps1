@@ -17,7 +17,8 @@ $src = Join-Path $RepoRoot 'third_party\src'
 New-Item -ItemType Directory -Force $src | Out-Null
 $archive = Join-Path $src "mupdf-$Version.tar.gz"
 if (-not (Test-Path $archive)) {
-    Invoke-WebRequest "https://mupdf.com/downloads/archive/mupdf-$Version-source.tar.gz" -OutFile $archive
+    Invoke-WebRequest "https://mupdf.com/downloads/archive/mupdf-$Version-source.tar.gz" -OutFile "$archive.part"
+    Move-Item -Force "$archive.part" $archive   # so an interrupted download isn't taken for a whole one
 }
 
 $extracted = Join-Path $src "mupdf-$Version-source"

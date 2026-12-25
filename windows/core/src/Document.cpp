@@ -17,6 +17,9 @@ constexpr float kFallbackWidth = 612;    // US Letter, for broken pages
 constexpr float kFallbackHeight = 792;
 constexpr float kNoteSize = 20;
 constexpr const char* kFreeTextFont = "Helv";
+constexpr int kMaxOutlineDepth = 100;    // PdfDocument.Parse allows for it, and it bounds the recursion
+constexpr int kMaxLabelTreeDepth = 50;
+constexpr int kMaxLabelTreeNodes = 10000;
 const char* const kTempSuffix = ".waddle-tmp";
 
 // ---- JSON ----------------------------------------------------------------------------------
@@ -45,7 +48,7 @@ void appendNumber(std::string& out, double value)
         out += "null";
         return;
     }
-    char text[40];
+    char text[64];   // the biggest float has 39 digits before the point
     std::snprintf(text, sizeof text, "%.4f", value);
     out += text;
 }
@@ -84,27 +87,32 @@ std::string colorHex(int components, const float c[4])
     return text;
 }
 
-std::string annotationColor(fz_context* ctx, pdf_annot* a)
-{
+// A text box's font, size and colour, from its /DA string.
+struct TextStyle {
+    const char* font = nullptr;
+    float size = 0;
     int components = 0;
-    float c[4] = {0, 0, 0, 0};
-    if (pdf_annot_type(ctx, a) == PDF_ANNOT_FREE_TEXT) {   // /C is the box; the text colour is in /DA
-        const char* font = nullptr;
-        float size = 0;
-        pdf_annot_default_appearance(ctx, a, &font, &size, &components, c);
-    } else {
-        pdf_annot_color(ctx, a, &components, c);
-    }
-    return colorHex(components, c);
+    float color[4] = {0, 0, 0, 0};
+};
+
+TextStyle textStyle(fz_context* ctx, pdf_annot* a)
+{
+    TextStyle style;
+    pdf_annot_default_appearance(ctx, a, &style.font, &style.size, &style.components, style.color);
+    if (!std::isfinite(style.size)) style.size = 0;   // MuPDF takes "1e50" and "nan" as they are
+    return style;
 }
 
-float annotationFontSize(fz_context* ctx, pdf_annot* a)
+std::string annotationColor(fz_context* ctx, pdf_annot* a)
 {
-    const char* font = nullptr;
-    float size = 0, color[4];
+    if (pdf_annot_type(ctx, a) == PDF_ANNOT_FREE_TEXT) {   // /C is the box; the text colour is in /DA
+        const TextStyle style = textStyle(ctx, a);
+        return colorHex(style.components, style.color);
+    }
     int components = 0;
-    pdf_annot_default_appearance(ctx, a, &font, &size, &components, color);
-    return size;
+    float c[4] = {0, 0, 0, 0};
+    pdf_annot_color(ctx, a, &components, c);
+    return colorHex(components, c);
 }
 
 bool isTextMarkup(int type)
@@ -216,7 +224,7 @@ int pageNumberOf(fz_context* ctx, fz_document* doc, fz_location location)
     return page;
 }
 
-void appendOutline(fz_context* ctx, fz_document* doc, fz_outline* item, std::string& out)
+void appendOutline(fz_context* ctx, fz_document* doc, fz_outline* item, std::string& out, int depth = 1)
 {
     out += '[';
     for (bool first = true; item; item = item->next, first = false) {
@@ -229,10 +237,31 @@ void appendOutline(fz_context* ctx, fz_document* doc, fz_outline* item, std::str
         out += ",\"y\":";
         appendNumber(out, item->y);
         out += ",\"children\":";
-        appendOutline(ctx, doc, item->down, out);
+        appendOutline(ctx, doc, depth < kMaxOutlineDepth ? item->down : nullptr, out, depth + 1);
         out += '}';
     }
     out += ']';
+}
+
+bool labelTreeEnds(fz_context* ctx, pdf_obj* node, int depth, int* nodesLeft)
+{
+    if (depth > kMaxLabelTreeDepth || --*nodesLeft < 0) return false;
+    pdf_obj* kids = pdf_dict_get(ctx, node, PDF_NAME(Kids));
+    for (int i = 0; i < pdf_array_len(ctx, kids); ++i)
+        if (!labelTreeEnds(ctx, pdf_array_get(ctx, kids, i), depth + 1, nodesLeft)) return false;
+    return true;
+}
+
+// MuPDF follows the /Kids of the page label tree without a limit. A tree that
+// refers to itself overflows the stack, which fz_try can't catch.
+bool canReadLabels(fz_context* ctx, pdf_document* pdf)
+{
+    if (!pdf) return true;
+    int nodesLeft = kMaxLabelTreeNodes;
+    volatile bool ok = false;
+    fz_try(ctx) { ok = labelTreeEnds(ctx, pdf_dict_getp(ctx, pdf_trailer(ctx, pdf), "Root/PageLabels"), 0, &nodesLeft); }
+    fz_catch(ctx) { ok = false; }
+    return ok;
 }
 
 } // namespace
@@ -307,6 +336,7 @@ void Document::adopt(fz_context* ctx, fz_document* fresh)
     fz_drop_document(ctx, m_doc);
     m_doc = fresh;
     m_pdf = pdf_specifics(ctx, m_doc);
+    m_labelsReadable.reset();
     m_needsFullSave = false;
     if (m_pdf && m_ready) MU_TRY(ctx, pdf_enable_journal(ctx, m_pdf));
 }
@@ -370,6 +400,8 @@ std::string Document::pageLabel(int page)
 {
     fz_context* ctx = muContext();
     std::lock_guard lock(m_mutex);
+    if (!m_labelsReadable) m_labelsReadable = canReadLabels(ctx, m_pdf);
+    if (!*m_labelsReadable) return std::to_string(page + 1);
     fz_page* volatile p = nullptr;
     char label[64] = "";
     fz_try(ctx)
@@ -646,7 +678,7 @@ std::string Document::annotationsJson(int page, bool withText)
             out += ",\"lineWidth\":";
             appendNumber(out, pdf_annot_has_ink_list(ctx, a) ? pdf_annot_border_width(ctx, a) : 0);
             out += ",\"fontSize\":";
-            appendNumber(out, type == PDF_ANNOT_FREE_TEXT ? annotationFontSize(ctx, a) : 0);
+            appendNumber(out, type == PDF_ANNOT_FREE_TEXT ? textStyle(ctx, a).size : 0);
             out += ",\"quoted\":";
             if (withText && isTextMarkup(type)) {
                 char* quoted = markupText(ctx, text, a);
@@ -830,10 +862,12 @@ void Document::setAnnotationColor(int page, int index, wdl_color color)
     edit(page, "Change colour", [&](fz_context* ctx, pdf_page* p) {
         pdf_annot* a = nthAnnotation(ctx, p, index);
         if (!a) return;
-        if (pdf_annot_type(ctx, a) == PDF_ANNOT_FREE_TEXT)   // /C is the box; the text colour is in /DA
-            pdf_set_annot_default_appearance(ctx, a, kFreeTextFont, annotationFontSize(ctx, a), 3, components.data());
-        else
+        if (pdf_annot_type(ctx, a) == PDF_ANNOT_FREE_TEXT) {   // /C is the box; the text colour is in /DA
+            const TextStyle old = textStyle(ctx, a);
+            pdf_set_annot_default_appearance(ctx, a, old.font, old.size, 3, components.data());
+        } else {
             pdf_set_annot_color(ctx, a, 3, components.data());
+        }
         pdf_update_annot(ctx, a);
     });
 }
@@ -853,11 +887,8 @@ void Document::setAnnotationFontSize(int page, int index, float size)
     edit(page, "Change font size", [&](fz_context* ctx, pdf_page* p) {
         pdf_annot* a = nthAnnotation(ctx, p, index);
         if (!a) return;
-        const char* font = nullptr;
-        float oldSize = 0, color[4] = {0, 0, 0, 0};
-        int components = 0;
-        pdf_annot_default_appearance(ctx, a, &font, &oldSize, &components, color);
-        pdf_set_annot_default_appearance(ctx, a, kFreeTextFont, size, components, color);
+        const TextStyle old = textStyle(ctx, a);
+        pdf_set_annot_default_appearance(ctx, a, old.font, size, old.components, old.color);
         pdf_update_annot(ctx, a);
     });
 }
@@ -951,8 +982,9 @@ void Document::writeAndReplace(fz_context* ctx, const std::string& target, bool 
     files::remove(temp);
     pdf_write_options options = pdf_default_write_options;
     if (incremental) {
-        // Append the changes to a copy. Fast, and keeps signatures valid.
-        files::copy(target, temp);
+        // Append the changes to a copy. Fast, and keeps signatures valid. If the file is gone,
+        // MuPDF writes the bytes it was opened from first.
+        if (files::exists(target)) files::copy(target, temp);
         options.do_incremental = 1;
     } else {
         options.do_garbage = 1;

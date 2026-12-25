@@ -67,6 +67,9 @@ public sealed partial class DocumentView : UserControl, IDisposable
     /// <summary>The page, zoom or view options changed, so the window should update its controls.</summary>
     public event Action? StateChanged;
 
+    /// <summary>There are new page sizes, and perhaps another number of pages.</summary>
+    public event Action? PagesChanged;
+
     /// <summary>A page's annotations changed. -1 means every page.</summary>
     public event Action<int>? AnnotationsChanged;
 
@@ -223,6 +226,7 @@ public sealed partial class DocumentView : UserControl, IDisposable
         CurrentPage = Math.Clamp(CurrentPage, 0, pages.Length - 1);
         AllPagesChanged();
         ViewOptionsChanged();
+        PagesChanged?.Invoke();
     }
 
     /// <summary>The file was read again. The view stays where it is, but nothing selected may point into the old pages.</summary>

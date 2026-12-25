@@ -58,6 +58,13 @@ public class TextTests : IDisposable
     }
 
     [Fact]
+    public void SearchFindsEveryMatchOnADensePage()
+    {
+        using var document = Open([.. Enumerable.Repeat(new string('e', 50), 23)]);
+        Assert.Equal(23 * 50, document.Search(0, "e").Count);
+    }
+
+    [Fact]
     public void MatchCaseKeepsCase()
     {
         using var document = Open(["Apple apple APPLE"]);
@@ -114,6 +121,17 @@ public class TextTests : IDisposable
     {
         using var document = Open(["a"], ["b"]);
         Assert.Equal("2", document.GetPageLabel(1));
+    }
+
+    [Theory]
+    [InlineData("<< /Nums [0 << /S /r >>] >>", "ii")]
+    [InlineData("<< /Kids [<< /Nums [0 << /S /r >>] >>] >>", "ii")]
+    [InlineData("<< /Kids [5 0 R] >>", "2")]
+    [InlineData("<< /Kids [5 0 R 5 0 R] /Nums [0 << /S /r >>] >>", "2")]
+    public void ALabelTreeThatRefersToItselfIsIgnored(string labels, string expected)
+    {
+        using var document = PdfDocument.Open(_folder.Write("labels.pdf", TestPdf.CreateWithPageLabels(labels)));
+        Assert.Equal(expected, document.GetPageLabel(1));
     }
 
     [Fact]
@@ -174,6 +192,18 @@ public class TextTests : IDisposable
         var child = Assert.Single(top.Children);
         Assert.Equal("Section", child.Title);
         Assert.Equal(1, child.Page);
+    }
+
+    [Theory]
+    [InlineData(40, 40)]
+    [InlineData(5000, 100)]   // deeper levels are left out
+    public void ReadsADeepOutline(int depth, int expected)
+    {
+        using var document = PdfDocument.Open(_folder.Write("deep.pdf", TestPdf.CreateWithDeepOutline(depth)));
+
+        var levels = 0;
+        for (var items = document.GetOutline(); items.Length > 0; items = items[0].Children) ++levels;
+        Assert.Equal(expected, levels);
     }
 
     [Theory]
@@ -485,6 +515,27 @@ public class AnnotationTests : IDisposable
     }
 
     [Fact]
+    public void ChangingATextBoxKeepsItsFont()
+    {
+        var path = _folder.Write("times.pdf", TestPdf.CreateWithTextBox("/TiRo 12 Tf 0 g"));
+        using var document = Open(path);
+        document.SetAnnotationColor(0, 0, s_blue);
+        document.SetAnnotationFontSize(0, 0, 20);
+        document.Save();
+        Assert.Contains("/DA(/TiRo 20 Tf 0 0 1 rg)", File.ReadAllText(path));
+    }
+
+    [Theory]
+    [InlineData("1e50", 0)]
+    [InlineData("nan", 0)]
+    [InlineData("5e37", 5e37f)]
+    public void AnAbsurdFontSizeIsStillReadable(string size, float expected)
+    {
+        using var document = Open(_folder.Write("absurd.pdf", TestPdf.CreateWithTextBox($"/Helv {size} Tf 0 g")));
+        Assert.Equal(expected, Assert.Single(document.GetAnnotations(0)).FontSize);
+    }
+
+    [Fact]
     public void SaveAsMovesToTheNewFileAndLeavesTheOldOneAlone()
     {
         var path = Sample();
@@ -552,6 +603,32 @@ public class AnnotationTests : IDisposable
         document.Save();   // works once the file is free, and keeps the note
         Assert.Equal([path], Directory.GetFiles(_folder.Path));
         using var reopened = Open(path);
+        Assert.Single(reopened.GetAnnotations(0));
+    }
+
+    [Fact]
+    public void ALockedFileIsBlamedOnTheOtherProgram()
+    {
+        var path = Sample();
+        using var document = Open(path);
+        document.AddNote(0, new PagePoint(50, 50), "Note", s_red);
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            Assert.Contains("Another program", Assert.Throws<EngineException>(document.Save).Message);
+    }
+
+    [Fact]
+    public void SavingBringsBackADeletedFile()
+    {
+        var path = Sample();
+        using var document = Open(path);
+        document.AddNote(0, new PagePoint(50, 50), "Note", s_red);
+        File.Delete(path);
+
+        document.Save();
+
+        Assert.Equal([path], Directory.GetFiles(_folder.Path));
+        using var reopened = Open(path);
+        Assert.Equal("Hello world", reopened.CopySelection(0, new PagePoint(0, TestPdf.LineY(0)), new PagePoint(612, TestPdf.LineY(0))));
         Assert.Single(reopened.GetAnnotations(0));
     }
 
@@ -848,6 +925,36 @@ public class SettingsTests : IDisposable
 
         settings.Save(path);
         Assert.Equal("{ this is not json", File.ReadAllText(path + ".damaged"));
+    }
+
+    [Theory]
+    [InlineData("""{ "RecentFiles": null }""")]
+    [InlineData("""{ "Files": { "key": { "Bookmarks": null } } }""")]
+    public void AMissingListCountsAsDamaged(string json)
+    {
+        var path = _folder.Write("settings.json", System.Text.Encoding.UTF8.GetBytes(json));
+        Assert.Empty(AppSettings.Load(path).RecentFiles);
+        Assert.True(File.Exists(path + ".damaged"));
+    }
+
+    [Fact]
+    public void AFileInUseForAMomentIsRead()
+    {
+        var path = _folder.Write("settings.json", "{ \"DarkPages\": true }"u8.ToArray());
+        var other = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        Assert.True(AppSettings.Load(path, wait: other.Dispose).DarkPages);
+    }
+
+    [Fact]
+    public void AFileThatCouldntBeReadIsNotOverwritten()
+    {
+        var path = _folder.Write("settings.json", "{ \"DarkPages\": true }"u8.ToArray());
+        AppSettings settings;
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None)) settings = AppSettings.Load(path);
+        Assert.False(settings.DarkPages);
+
+        Assert.Throws<IOException>(() => settings.Save(path));
+        Assert.True(AppSettings.Load(path).DarkPages);
     }
 
     [Fact]

@@ -86,8 +86,13 @@ void requireWritable(const std::string& path)
 
 void copy(const std::string& from, const std::string& to)
 {
-    if (!CopyFileW(widen(from).c_str(), widen(to).c_str(), FALSE))
-        throw MuError("Cannot write next to the original file");
+    for (int attempt = 1; !CopyFileW(widen(from).c_str(), widen(to).c_str(), FALSE); ++attempt) {
+        const DWORD error = GetLastError();
+        if (error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION)
+            throw MuError("Cannot write next to the original file");
+        if (attempt == kReplaceAttempts) throw MuError("Cannot read the file. Another program may have it open.");
+        Sleep(kReplaceRetryMs);
+    }
 }
 
 void remove(const std::string& path)
