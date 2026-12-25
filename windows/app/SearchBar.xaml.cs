@@ -48,6 +48,12 @@ public sealed partial class SearchBar : UserControl
         Closed?.Invoke();
     }
 
+    /// <summary>The document was reloaded, so the matches are for pages that may have changed or gone.</summary>
+    public void Repeat()
+    {
+        if (Visibility == Visibility.Visible) StartSearch();
+    }
+
     private void StartSearch()
     {
         if (_view == null) return;

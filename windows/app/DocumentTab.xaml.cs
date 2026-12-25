@@ -348,6 +348,7 @@ public sealed partial class DocumentTab : UserControl, IDisposable
             Pages = pages;
             View.UpdatePageSizes(pages);
             View.ApplyState(state);
+            Find.Repeat();
             SidePanel.ReloadPages();
             StatusMessage?.Invoke($"Reloaded {DisplayName}");
         } catch (EngineException error) {
