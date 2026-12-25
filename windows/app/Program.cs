@@ -53,7 +53,7 @@ public static partial class Program
     {
         if (activation.Data is not ILaunchActivatedEventArgs launch || string.IsNullOrEmpty(launch.Arguments)) return [];
         return SplitCommandLine(launch.Arguments)
-            .Where(arg => !arg.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && arg != NewWindowFlag)
+            .Where(arg => !arg.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
             .ToArray();
     }
 

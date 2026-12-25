@@ -18,10 +18,7 @@ internal static class Updater
 
     public static string CurrentVersion => typeof(Updater).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
 
-    /// <summary>
-    /// A few seconds after startup, then every hour for as long as Waddle runs. Each run checks
-    /// only if the setting is on and the last successful check was at least a day ago.
-    /// </summary>
+    /// <summary>Never returns: checks a few seconds after startup, then every <see cref="s_retryInterval"/>.</summary>
     public static async Task RunAutomaticChecksAsync()
     {
         await Task.Delay(s_startupDelay);
@@ -100,11 +97,9 @@ internal static class Updater
         App.SaveSettings();
     }
 
-    private static string? AppPath => Environment.ProcessPath;
-
     private static async Task OfferAsync(MainWindow window, ReleaseInfo release)
     {
-        var reason = UpdateInstall.CannotInstallReason(Path.GetDirectoryName(AppPath), release);
+        var reason = UpdateInstall.CannotInstallReason(Path.GetDirectoryName(Environment.ProcessPath), release);
         var notes = UpdateFeed.NotesAsPlainText(release.Notes);
         switch (await Dialogs.UpdateAvailable(window.DialogRoot, release.Version, CurrentVersion, notes, reason)) {
             case UpdateChoice.Install:
@@ -134,8 +129,7 @@ internal static class Updater
     private static async Task InstallAsync(MainWindow window, ReleaseInfo release)
     {
         var root = window.DialogRoot;
-        var appPath = AppPath;
-        if (appPath == null) return;
+        var appPath = Environment.ProcessPath!;   // CannotInstallReason rules out null before Install is offered
         string folder;
         try {
             folder = Directory.CreateTempSubdirectory("waddle-update-").FullName;
@@ -144,7 +138,7 @@ internal static class Updater
             return;
         }
 
-        // Not disposed: the dialog may still call Cancel on it after this method returns.
+        // Not disposed: this method can finish while the dialog's call to Cancel is still running.
         var cancel = new CancellationTokenSource();
         var progressDialog = Dialogs.Progress(root, "Downloading Update", $"Downloading Waddle {release.Version}…", cancel.Cancel);
         string setup;
@@ -185,14 +179,10 @@ internal static class Updater
 
     private static bool IsUpdateError(Exception e) =>
         e is UpdateException or HttpRequestException or IOException or UnauthorizedAccessException
-            or OperationCanceledException or InvalidOperationException or NotSupportedException;
+            or InvalidOperationException or NotSupportedException;
 
-    private static string Describe(Exception e) => e switch {
-        UpdateException => e.Message,
-        HttpRequestException => $"Waddle couldn't reach GitHub. {e.Message}",
-        OperationCanceledException => "The connection timed out. Check that you're online and try again.",
-        _ => e.Message,
-    };
+    private static string Describe(Exception e) =>
+        e is HttpRequestException ? $"Waddle couldn't reach GitHub. {e.Message}" : e.Message;
 
     private static void DeleteFolder(string folder)
     {
