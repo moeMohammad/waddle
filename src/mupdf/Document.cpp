@@ -1080,6 +1080,22 @@ bool Document::saveBreaksSignatures()
     return !incremental;
 }
 
+bool Document::changedOnDisk()
+{
+    std::lock_guard lk(m_mutex);
+    struct stat now;
+    if (stat(QFile::encodeName(m_path).constData(), &now) != 0) return false;   // gone: nothing to lose
+    if (now.st_dev == m_fileId.st_dev && now.st_ino == m_fileId.st_ino && now.st_size == m_fileId.st_size &&
+        now.st_mtim.tv_sec == m_fileId.st_mtim.tv_sec && now.st_mtim.tv_nsec == m_fileId.st_mtim.tv_nsec)
+        return false;
+    if (now.st_size != qint64(m_file->len)) return true;
+    // The same bytes with a new time or inode are no change. Sync tools and
+    // network mounts do that.
+    QFile f(m_path);
+    return !f.open(QIODevice::ReadOnly) ||
+           f.readAll() != QByteArrayView(reinterpret_cast<const char*>(m_file->data), qsizetype(m_file->len));
+}
+
 // Writes the document over `path` and reopens it from there.
 void Document::writeLocked(fz_context* ctx, const QString& path, bool incremental)
 {

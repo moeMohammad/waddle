@@ -124,6 +124,9 @@ public:
     bool hasSignatures();                 // the document has signature fields
     bool saveBreaksSignatures();          // save() would rewrite the whole file
 
+    // Another program changed the file since it was opened or last saved, so
+    // save() would replace a version the user hasn't seen. False if it's gone.
+    bool changedOnDisk();
     void save();                          // throws MuError
     void saveAs(const QString& path);     // throws MuError
     void reload();                        // throws MuError; re-reads the file from disk

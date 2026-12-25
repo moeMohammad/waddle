@@ -27,9 +27,11 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPdfWriter>
@@ -137,6 +139,7 @@ private slots:
     void saveAsOverExistingFile();
     void fileRewrittenInPlace();
     void failedSaveForcesFullRewrite();
+    void saveAsksBeforeReplacingNewerFile();
     void fallbackCacheIsBounded();
     void fileWatchSurvivesSlowRebuild();
     void saveCommitsOpenTextBox();
@@ -810,6 +813,96 @@ void WaddleTests::failedSaveForcesFullRewrite()
         QCOMPARE(again->annotations(0)[0].contents.size(), length);
         QCOMPARE(again->annotations(1).size(), 1);
     }
+}
+
+void WaddleTests::saveAsksBeforeReplacingNewerFile()
+{
+    const QString path = makePdf(QStringLiteral("conflict.pdf"), 2);
+    const QByteArray newer = readFile(makePdf(QStringLiteral("conflict-newer.pdf"), 5));
+    const QString copy = m_dir.filePath(QStringLiteral("conflict-copy.pdf"));
+
+    // Answers the dialogs that open: the button with this role, and `copy` for a file dialog.
+    QVector<QMessageBox::ButtonRole> answers;
+    QStringList asked;
+    QTimer clicker;
+    clicker.setInterval(20);
+    connect(&clicker, &QTimer::timeout, this, [&] {
+        QWidget* dialog = QApplication::activeModalWidget();
+        if (auto* files = qobject_cast<QFileDialog*>(dialog)) {
+            files->findChild<QLineEdit*>()->setText(copy);
+            QMetaObject::invokeMethod(files, "accept");
+        } else if (auto* box = qobject_cast<QMessageBox*>(dialog)) {
+            asked << box->windowTitle();
+            const auto role = answers.isEmpty() ? QMessageBox::RejectRole : answers.takeFirst();
+            for (QAbstractButton* b : box->buttons())
+                if (box->buttonRole(b) == role) return b->click();
+            box->reject();
+        }
+    });
+    clicker.start();
+
+    const auto openWithNote = [&] {
+        makePdf(QStringLiteral("conflict.pdf"), 2);
+        std::unique_ptr<DocumentTab> tab(DocumentTab::open(path, nullptr));
+        tab->document()->addNote(0, QPointF(50, 50), QStringLiteral("mine"), Qt::yellow);
+        return tab;
+    };
+
+    // Nothing changed on disk: no question.
+    auto tab = openWithNote();
+    QVERIFY(tab->save());
+    QCOMPARE(asked, QStringList());
+    // Our own save is not a change either.
+    QVERIFY(tab->document()->addNote(0, QPointF(90, 50), QStringLiteral("mine too"), Qt::yellow));
+    QVERIFY(tab->save());
+    QCOMPARE(asked, QStringList());
+
+    // Cancel leaves both the newer file and the edits alone.
+    tab = openWithNote();
+    rewriteInPlace(path, newer);
+    answers = {QMessageBox::RejectRole};
+    QVERIFY(!tab->save());
+    QCOMPARE(asked.size(), 1);
+    QCOMPARE(readFile(path), newer);
+    QVERIFY(tab->isModified());
+
+    // Cancel after choosing Save in the close prompt keeps the tab open.
+    asked.clear();
+    answers = {QMessageBox::AcceptRole, QMessageBox::RejectRole};
+    QVERIFY(!tab->maybeSave());
+    QCOMPARE(asked.size(), 2);
+    QCOMPARE(readFile(path), newer);
+    QVERIFY(tab->isModified());
+
+    // Save As leaves the newer file and moves the tab to the new one.
+    asked.clear();
+    answers = {QMessageBox::AcceptRole};
+    QVERIFY(tab->save());
+    QCOMPARE(asked.size(), 1);
+    QCOMPARE(readFile(path), newer);
+    QCOMPARE(tab->path(), copy);
+    QVERIFY(!isDamaged(copy));
+
+    // Overwrite, with a file that was replaced by a rename this time.
+    asked.clear();
+    tab = openWithNote();
+    const QString replacement = m_dir.filePath(QStringLiteral("conflict-replacement.pdf"));
+    rewriteInPlace(replacement, newer);
+    QVERIFY(QFile::remove(path) && QFile::rename(replacement, path));
+    answers = {QMessageBox::DestructiveRole};
+    QVERIFY(tab->save());
+    QCOMPARE(asked.size(), 1);
+    QCOMPARE(tab->document()->pageCount(), 2);
+    QCOMPARE(tab->document()->annotations(0).size(), 1);
+    QVERIFY(!isDamaged(path));
+
+    // A file that is gone has nothing to lose: the save puts it back.
+    asked.clear();
+    QVERIFY(tab->document()->addNote(1, QPointF(50, 50), QStringLiteral("again"), Qt::yellow));
+    QVERIFY(QFile::remove(path));
+    QVERIFY(tab->save());
+    QCOMPARE(asked, QStringList());
+    QVERIFY(!isDamaged(path));
 }
 
 void WaddleTests::fallbackCacheIsBounded()

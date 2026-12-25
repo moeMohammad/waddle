@@ -172,6 +172,8 @@ Side effect: undo history resets after every save. `saveAs` does a full save, th
 
 Rename **before** closing the document: if the rename fails, the open document is the only copy of the user's edits. `ReplacementFile` does the temp file and the rename. It writes through symlinks, keeps the old file's permissions, and refuses read-only files, because a rename over them would succeed.
 
+`DocumentTab::save()` asks first (Overwrite, Save As, Cancel) when `Document::changedOnDisk()` says the file isn't the one that was opened or last saved. That compares device, inode, size and modification time, and then the contents, because sync tools and network mounts change the first four on their own. A file that is gone is written again without asking.
+
 ### Updates
 Behaviour shared with the other apps is in [shared-spec.md](shared-spec.md#updates). On Linux:
 - Only the **AppImage** updates itself. The runtime sets `$APPIMAGE` to the file it runs from, and `Update::cannotSelfUpdateReason` also needs that file and its folder writable. Every other build (`~/.local` from `install-local.sh`, RPM, DEB) gets **Open Download Page**.

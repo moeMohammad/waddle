@@ -19,6 +19,7 @@
 #include <QFileSystemWatcher>
 #include <QInputDialog>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QSplitter>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -172,6 +173,18 @@ bool DocumentTab::save()
     }
     m_view->annotations()->commitTextBox();
     if (!m_doc->isModified()) return true;   // the text box was empty
+    if (m_doc->changedOnDisk()) {
+        QMessageBox box(QMessageBox::Warning, tr("File Changed on Disk"),
+                        tr("“%1” was changed by another program after you opened it. "
+                           "Overwriting it discards those changes.").arg(displayName()),
+                        QMessageBox::Cancel, this);
+        const auto* overwrite = box.addButton(tr("Overwrite"), QMessageBox::DestructiveRole);
+        auto* newFile = box.addButton(tr("Save As…"), QMessageBox::AcceptRole);
+        box.setDefaultButton(newFile);
+        box.exec();
+        if (box.clickedButton() == newFile) return saveAs();
+        if (box.clickedButton() != overwrite) return false;
+    }
     if (m_doc->saveBreaksSignatures() && !confirmSignatureLoss()) return false;
     const auto st = state();
     m_lastSave.start();
