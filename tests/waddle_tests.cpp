@@ -201,6 +201,7 @@ private slots:
     void updateFeedParsing();
     void updateDownloadVerifiesChecksum();
     void updateReplacesAppImage();
+    void zoomShortcutsAndBox();
     void mainWindowScreenshot();
     void updateInstallAndRestart();   // last: it quits every window
 
@@ -2070,6 +2071,41 @@ void WaddleTests::savedPdfReplacesTargetOnlyWhenDone()
         blank.fill(Qt::white);
         QVERIFY2(img != blank, qPrintable(QStringLiteral("page %1 is blank").arg(i + 1)));
     }
+}
+
+void WaddleTests::zoomShortcutsAndBox()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowActive(&w));
+    QVERIFY(w.openFile(makePdf(QStringLiteral("zoom.pdf"), 1)));
+    QTest::qWait(50);   // the saved state is applied from the event loop
+    DocumentView* view = w.findChild<DocumentView*>();
+    for (const Qt::Key key : {Qt::Key_Plus, Qt::Key_Equal}) {
+        view->setZoom(1.0);
+        QTest::keyClick(view, key, Qt::ControlModifier);
+        QVERIFY2(view->zoom() > 1.0, qPrintable(QKeySequence(key).toString()));
+    }
+
+    auto* box = w.findChild<QComboBox*>();
+    const auto type = [&](const QString& text) {
+        box->setFocus();
+        box->lineEdit()->selectAll();
+        QTest::keyClicks(box->lineEdit(), text);
+        QTest::keyClick(box->lineEdit(), Qt::Key_Return);
+    };
+    for (const int percent : {20, 12, 110}) {
+        type(QString::number(percent));
+        QCOMPARE(qRound(view->zoom() * 100), percent);
+        QCOMPARE(box->currentText(), QStringLiteral("%1%").arg(percent));
+    }
+    // What can't be applied as typed shows the zoom that is really used.
+    type(QStringLiteral("9999"));
+    QCOMPARE(box->currentText(), QStringLiteral("800%"));
+    type(QStringLiteral("abc"));
+    QCOMPARE(box->currentText(), QStringLiteral("800%"));
+    type(QStringLiteral("fit p"));   // completed to Fit Page
+    QCOMPARE(view->zoomMode(), DocumentView::ZoomMode::FitPage);
 }
 
 void WaddleTests::mainWindowScreenshot()

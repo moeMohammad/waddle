@@ -14,6 +14,7 @@
 #include <QCloseEvent>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QCompleter>
 #include <QDoubleSpinBox>
 #include <QDragEnterEvent>
 #include <QFileDialog>
@@ -152,8 +153,8 @@ void MainWindow::createActions()
 
     m_zoomIn = make(tr("Zoom &In"), {"zoom-in"}, QKeySequence(),
                     withView([](DocumentView* v) { v->zoomIn(); }));
-    m_zoomIn->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Equal), QKeySequence(Qt::CTRL | Qt::Key_Plus),
-                            QKeySequence::ZoomIn});
+    // Not QKeySequence::ZoomIn as well: that is Ctrl++ again, and a doubled shortcut never triggers.
+    m_zoomIn->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Equal), QKeySequence(Qt::CTRL | Qt::Key_Plus)});
     m_zoomOut = make(tr("Zoom &Out"), {"zoom-out"}, QKeySequence(Qt::CTRL | Qt::Key_Minus),
                      withView([](DocumentView* v) { v->zoomOut(); }));
     m_zoomReset = make(tr("&Actual Size"), {"zoom-original"}, QKeySequence(Qt::CTRL | Qt::Key_0),
@@ -391,6 +392,11 @@ void MainWindow::createToolBar()
     m_zoomBox->addItem(tr("Fit Width"), -1);
     m_zoomBox->addItem(tr("Fit Page"), -2);
     for (int z : {50, 75, 100, 125, 150, 200, 300, 400}) m_zoomBox->addItem(QStringLiteral("%1%").arg(z));
+    // Complete only the names. Qt's own completer also turns a typed 20 into 200%.
+    auto* completer = new QCompleter({tr("Fit Width"), tr("Fit Page")}, m_zoomBox);
+    completer->setCompletionMode(QCompleter::InlineCompletion);
+    completer->setCaseSensitivity(Qt::CaseInsensitive);
+    m_zoomBox->setCompleter(completer);
     m_zoomBox->setToolTip(tr("Zoom"));
     auto applyZoom = [this] {
         auto* t = currentTab();
@@ -408,6 +414,7 @@ void MainWindow::createToolBar()
             if (ok && z > 0) t->view()->setZoom(z / 100.0);
         }
         t->view()->setFocus();
+        updateZoomWidgets();
     };
     connect(m_zoomBox, &QComboBox::activated, this, applyZoom);
     connect(m_zoomBox->lineEdit(), &QLineEdit::returnPressed, this, applyZoom);
