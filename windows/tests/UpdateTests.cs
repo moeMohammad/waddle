@@ -312,7 +312,11 @@ public class UpdateClientTests : IDisposable
     [Fact]
     public async Task AVersionWithPathCharactersIsRefused()
     {
-        var release = new ReleaseInfo("v../../x", "../../x", null, "", []);
+        const string version = "../../x";
+        var release = new ReleaseInfo("v" + version, version, null, "", [
+            new ReleaseAsset(UpdateFeed.InstallerName(version), new Uri(InstallerUrl), s_installer.Length),
+            new ReleaseAsset("SHA256SUMS", new Uri(SumsUrl), 200),
+        ]);
         using var client = Client();
 
         await Assert.ThrowsAsync<UpdateException>(() => client.DownloadInstallerAsync(release, DownloadFolder, null, CancellationToken.None));
@@ -327,6 +331,19 @@ public class UpdateClientTests : IDisposable
 
         await Assert.ThrowsAsync<UpdateException>(() => client.DownloadInstallerAsync(release, DownloadFolder, null, CancellationToken.None));
         Assert.Empty(_handler.Requested);
+    }
+
+    [Fact]
+    public async Task TheInstallerAlsoOnlyDownloadsOverHttps()
+    {
+        const string insecure = "http://example.com/download/Waddle-0.3.0-windows-x64-setup.exe";
+        _handler.Add(SumsUrl, Encoding.ASCII.GetBytes(SumsFor(Sha256(s_installer))));
+        _handler.Add(insecure, s_installer);
+        using var client = Client();
+
+        await Assert.ThrowsAsync<UpdateException>(
+            () => client.DownloadInstallerAsync(Release(s_installer.Length, installerUrl: insecure), DownloadFolder, null, CancellationToken.None));
+        Assert.Equal([SumsUrl], _handler.Requested);
     }
 
     [Fact]
@@ -349,7 +366,8 @@ public class UpdateClientTests : IDisposable
     public async Task AnHttpErrorBecomesAnUpdateException()
     {
         using var client = Client();   // the stub answers 404 for anything it doesn't know
-        await Assert.ThrowsAsync<UpdateException>(() => client.FetchLatestAsync(CancellationToken.None));
+        var error = await Assert.ThrowsAsync<UpdateException>(() => client.FetchLatestAsync(CancellationToken.None));
+        Assert.Contains("no published release", error.Message);
     }
 
     [Fact]
@@ -381,18 +399,25 @@ public class UpdateClientTests : IDisposable
         _handler.Add(SumsUrl, Encoding.ASCII.GetBytes(SumsFor(Sha256(s_installer))));
         _handler.Add(InstallerUrl, s_installer);
         using var cancel = new CancellationTokenSource();
-        cancel.Cancel();
+        var progress = new ProgressRecorder(cancel.Cancel);
         using var client = Client();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => client.DownloadInstallerAsync(Release(s_installer.Length), DownloadFolder, null, cancel.Token));
+            () => client.DownloadInstallerAsync(Release(s_installer.Length), DownloadFolder, progress, cancel.Token));
+        Assert.Contains(InstallerUrl, _handler.Requested);
+        Assert.Single(progress.Reports);   // it stopped there, and didn't read the rest first
         Assert.Empty(Directory.GetFiles(DownloadFolder));
     }
 
-    private sealed class ProgressRecorder : IProgress<DownloadProgress>
+    private sealed class ProgressRecorder(Action? onReport = null) : IProgress<DownloadProgress>
     {
         public List<DownloadProgress> Reports { get; } = [];
-        public void Report(DownloadProgress value) => Reports.Add(value);
+
+        public void Report(DownloadProgress value)
+        {
+            Reports.Add(value);
+            onReport?.Invoke();
+        }
     }
 }
 
