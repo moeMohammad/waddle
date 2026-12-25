@@ -435,11 +435,11 @@ public sealed partial class MainWindow : Window
         Tabs.TabItemsChanged += (_, _) => UpdateState();
         if (_initialFiles.Length > 0) {
             await OpenFilesAsync(_initialFiles);
-        } else if (App.Settings.RestoreSession && !Program.Independent) {
-            var session = App.Settings.Session.Select(entry => entry.Path).Where(File.Exists).ToArray();
-            var index = App.Settings.SessionIndex;
-            await OpenFilesAsync(session);
-            if (index >= 0 && index < Tabs.TabItems.Count) Tabs.SelectedIndex = index;
+        } else if ((App.Settings.RestoreSession || Program.RestoreSession) && !Program.Independent) {
+            var session = App.Settings.Session.Select(entry => entry.Path).ToArray();
+            var selected = session.ElementAtOrDefault(App.Settings.SessionIndex);
+            await OpenFilesAsync(session.Where(File.Exists));
+            if (FindTab(selected) is { } tab) Tabs.SelectedItem = tab;
         }
     }
 
@@ -472,12 +472,13 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private TabViewItem? FindTab(string? path) => AllTabs.FirstOrDefault(
+        tab => string.Equals((tab.Content as DocumentTab)?.FilePath, path, StringComparison.OrdinalIgnoreCase));
+
     private async Task OpenFileAsync(string path)
     {
         var fullPath = Path.GetFullPath(path);
-        var existing = AllTabs.FirstOrDefault(
-            tab => string.Equals((tab.Content as DocumentTab)?.FilePath, fullPath, StringComparison.OrdinalIgnoreCase));
-        if (existing != null) {
+        if (FindTab(fullPath) is { } existing) {
             Tabs.SelectedItem = existing;
             return;
         }
