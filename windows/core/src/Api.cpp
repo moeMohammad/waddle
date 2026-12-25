@@ -118,11 +118,6 @@ wdl_status wdl_page_label(wdl_document* doc, int32_t page, char** label)
     return call(doc, label && page >= 0, [&](Document& d) { *label = duplicate(d.pageLabel(page)); });
 }
 
-wdl_status wdl_title(wdl_document* doc, char** title)
-{
-    return call(doc, title != nullptr, [&](Document& d) { *title = duplicate(d.title()); });
-}
-
 wdl_status wdl_is_pdf(wdl_document* doc, int32_t* isPdf)
 {
     return call(doc, isPdf != nullptr, [&](Document& d) { *isPdf = d.isPdf() ? 1 : 0; });

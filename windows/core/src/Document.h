@@ -78,7 +78,6 @@ public:
     int pageCount();
     wdl_rect pageBounds(int page);
     std::string pageLabel(int page);
-    std::string title();
     bool isPdf();
 
     void render(int page, const wdl_render_request& request, uint8_t* pixels, int width, int height, int stride);

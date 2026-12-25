@@ -78,9 +78,6 @@ internal static unsafe partial class NativeMethods
     public static partial Status wdl_page_label(DocumentHandle document, int page, out byte* label);
 
     [LibraryImport(Library)]
-    public static partial Status wdl_title(DocumentHandle document, out byte* title);
-
-    [LibraryImport(Library)]
     public static partial Status wdl_is_pdf(DocumentHandle document, out int isPdf);
 
     [LibraryImport(Library)]

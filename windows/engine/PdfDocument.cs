@@ -73,15 +73,6 @@ public sealed unsafe class PdfDocument : IDisposable
         }
     }
 
-    /// <summary>The document's own title, or an empty string if it has none.</summary>
-    public string Title
-    {
-        get {
-            var status = NativeMethods.wdl_title(_handle, out var title);
-            return NativeMethods.TakeString(status, title).Trim();
-        }
-    }
-
     /// <summary>Page size in PDF points. The origin may be non-zero (CropBox).</summary>
     public PageBounds GetPageBounds(int page)
     {

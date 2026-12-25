@@ -382,17 +382,6 @@ std::string Document::pageLabel(int page)
     return label[0] ? label : std::to_string(page + 1);
 }
 
-std::string Document::title()
-{
-    fz_context* ctx = muContext();
-    std::lock_guard lock(m_mutex);
-    char buffer[512];
-    volatile int length = -1;
-    fz_try(ctx) { length = fz_lookup_metadata(ctx, m_doc, FZ_META_INFO_TITLE, buffer, sizeof buffer); }
-    fz_catch(ctx) { length = -1; }
-    return length > 0 ? std::string(buffer) : std::string();
-}
-
 bool Document::isPdf()
 {
     std::lock_guard lock(m_mutex);

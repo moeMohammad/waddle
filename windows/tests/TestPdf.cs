@@ -17,10 +17,9 @@ internal static class TestPdf
     private static readonly byte[] s_passwordPad = Convert.FromHexString(
         "28BF4E5E4E758A4164004E56FFFA01082E2E00B6D0683E802F0CA9FE6453697A");
 
-    public static byte[] Create((int Width, int Height)[] pages, string? title = null, string? userPassword = null)
+    public static byte[] Create((int Width, int Height)[] pages, string? userPassword = null)
     {
         var writer = new Writer(userPassword);
-        var objects = new List<string>();
         var kids = string.Join(' ', pages.Select((_, i) => $"{3 + i * 2} 0 R"));
 
         writer.Add(1, "<< /Type /Catalog /Pages 2 0 R >>");
@@ -32,9 +31,7 @@ internal static class TestPdf
                              $"/Contents {page + 1} 0 R /Resources << >> >>");
             writer.AddStream(page + 1, $"1 0 0 rg {SquareX} {SquareY} {SquareSize} {SquareSize} re f");
         }
-        var info = 3 + pages.Length * 2;
-        if (title != null) writer.Add(info, $"<< /Title {writer.EncodeString(info, title)} >>");
-        return writer.Finish(info, title != null);
+        return writer.Finish(3 + pages.Length * 2);
     }
 
     public const int TextX = 72;
@@ -63,7 +60,7 @@ internal static class TestPdf
                 content.Append($"BT /F1 {FontSize} Tf {TextX} {FirstLineBaseline - line * LineSpacing} Td ({pages[i][line]}) Tj ET\n");
             writer.AddStream(page + 1, content.ToString());
         }
-        return writer.Finish(4 + pages.Length * 2, false);
+        return writer.Finish(4 + pages.Length * 2);
     }
 
     /// <summary>One empty page and a form marked as signed. The signature itself is missing, which Waddle never checks.</summary>
@@ -73,7 +70,7 @@ internal static class TestPdf
         writer.Add(1, "<< /Type /Catalog /Pages 2 0 R /AcroForm << /SigFlags 3 /Fields [] >> >>");
         writer.Add(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
         writer.Add(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> >>");
-        return writer.Finish(4, false);
+        return writer.Finish(4);
     }
 
     /// <summary>The start of a PDF that is still being written: a page, but no catalog yet. MuPDF opens it with 0 pages.</summary>
@@ -94,7 +91,7 @@ internal static class TestPdf
         writer.Add(7, "<< /Type /Outlines /First 8 0 R /Last 8 0 R /Count 2 >>");
         writer.Add(8, "<< /Title (Chapter \\\"One\\\") /Parent 7 0 R /First 9 0 R /Last 9 0 R /Count 1 /Dest [3 0 R /Fit] >>");
         writer.Add(9, "<< /Title (Section) /Parent 8 0 R /Dest [4 0 R /Fit] >>");
-        return writer.Finish(10, false);
+        return writer.Finish(10);
     }
 
     private sealed class Writer
@@ -138,9 +135,6 @@ internal static class TestPdf
             Write("\nendstream\nendobj\n");
         }
 
-        public string EncodeString(int number, string text) =>
-            $"<{Convert.ToHexString(Encrypt(number, Encoding.ASCII.GetBytes(text)))}>";
-
         private byte[] Encrypt(int number, byte[] data)
         {
             if (_key == null) return data;
@@ -148,9 +142,9 @@ internal static class TestPdf
             return Rc4(MD5.HashData([.. _key, .. suffix])[..10], data);
         }
 
-        public byte[] Finish(int infoNumber, bool hasInfo)
+        /// <param name="size">One more than the highest object number.</param>
+        public byte[] Finish(int size)
         {
-            var size = infoNumber + 1;
             string? encrypt = null;
             if (_key != null) {
                 encrypt = $"{size} 0 R";
@@ -166,7 +160,6 @@ internal static class TestPdf
                 Write(_offsets.TryGetValue(i, out var offset) ? $"{offset:D10} 00000 n \n" : "0000000000 00000 f \n");
 
             var trailer = new StringBuilder($"<< /Size {size} /Root 1 0 R /ID [<{Convert.ToHexString(_id)}> <{Convert.ToHexString(_id)}>]");
-            if (hasInfo) trailer.Append($" /Info {infoNumber} 0 R");
             if (encrypt != null) trailer.Append($" /Encrypt {encrypt}");
             trailer.Append(" >>");
             Write($"trailer\n{trailer}\nstartxref\n{xref}\n%%EOF\n");

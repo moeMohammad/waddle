@@ -95,7 +95,6 @@ WDL_API wdl_status wdl_finish_open(wdl_document* doc);
 WDL_API wdl_status wdl_page_count(wdl_document* doc, int32_t* count);
 WDL_API wdl_status wdl_page_bounds(wdl_document* doc, int32_t page, wdl_rect* bounds);
 WDL_API wdl_status wdl_page_label(wdl_document* doc, int32_t page, char** label);
-WDL_API wdl_status wdl_title(wdl_document* doc, char** title);   // empty when it has none
 WDL_API wdl_status wdl_is_pdf(wdl_document* doc, int32_t* is_pdf);
 
 // ---- Rendering ---------------------------------------------------------------------------
