@@ -263,8 +263,12 @@ final class WaddleDocument: NSDocument {
                        completionHandler: @escaping (Error?) -> Void) {
         let warnings: [SaveWarning] = (savingKeepsProtection ? [] : [.protection]) + (hasSignatureFields ? [.signatures] : [])
         guard let warning = warnings.first(where: { !acceptedWarnings.contains($0) }) else {
+            let bookmarks = fileURL.map { Preferences.bookmarks(for: $0.path) } ?? []
             super.save(to: url, ofType: typeName, for: operation) { [self] error in
-                if error == nil { windowController?.showFileNote("") }      // about a change on disk
+                if error == nil {
+                    windowController?.showFileNote("")      // about a change on disk
+                    if operation == .saveAsOperation { windowController?.setBookmarks(bookmarks) }
+                }
                 completionHandler(error)
             }
             return

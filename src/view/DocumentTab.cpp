@@ -209,6 +209,7 @@ bool DocumentTab::saveAs()
     if (m_doc->hasSignatures() && !confirmSignatureLoss()) return false;
     const QString target = QFileDialog::getSaveFileName(this, tr("Save As"), m_doc->path(), tr("PDF documents (*.pdf)"));
     if (target.isEmpty()) return false;
+    const QVector<int> bookmarks = Settings::bookmarks(m_doc->path());
     try {
         m_doc->saveAs(target);
     } catch (const std::exception& e) {
@@ -218,7 +219,7 @@ bool DocumentTab::saveAs()
     }
     watchFile();
     emit titleChanged();
-    m_sidebar->reloadBookmarks();   // they belong to the path
+    Settings::setBookmarks(m_doc->path(), bookmarks);   // the sidebar still shows them
     Settings::addRecentFile(m_doc->path());
     return true;
 }

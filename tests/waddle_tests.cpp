@@ -234,7 +234,7 @@ private slots:
     void thumbnailCells();
     void thumbnailKeepsCurrentPage();
     void annotationPaneIgnoresOutdatedRows();
-    void saveAsShowsItsOwnBookmarks();
+    void saveAsKeepsBookmarks();
     void failedExportKeepsTheOldFile();
     void readOnlyFormatResetsTheTool();
     void twoPageLayout();
@@ -2256,19 +2256,19 @@ private:
     QTimer m_timer;
 };
 
-void WaddleTests::saveAsShowsItsOwnBookmarks()
+void WaddleTests::saveAsKeepsBookmarks()
 {
-    const QString path = makePdf(QStringLiteral("own-marks.pdf"), 3);
+    const QString path = makePdf(QStringLiteral("kept-marks.pdf"), 3);
     Settings::setBookmarks(path, {0, 2});
     std::unique_ptr<DocumentTab> tab(DocumentTab::open(path, nullptr));
     auto* bookmarks = qobject_cast<QListWidget*>(tab->findChild<QTabWidget*>()->widget(2));
     QCOMPARE(bookmarks->count(), 2);
-    const QString copy = m_dir.filePath(QStringLiteral("own-marks-copy.pdf"));
+    const QString copy = m_dir.filePath(QStringLiteral("kept-marks-copy.pdf"));
     FileDialogAnswer answer(copy);
     QVERIFY(tab->saveAs());
     QCOMPARE(tab->path(), copy);
-    QCOMPARE(bookmarks->count(), 1);
-    QCOMPARE(bookmarks->item(0)->data(Qt::UserRole).toInt(), -1);   // the hint
+    QCOMPARE(bookmarks->count(), 2);
+    QCOMPARE(Settings::bookmarks(copy), QVector<int>({0, 2}));
     QCOMPARE(Settings::bookmarks(path), QVector<int>({0, 2}));
 }
 

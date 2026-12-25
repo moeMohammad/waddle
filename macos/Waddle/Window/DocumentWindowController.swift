@@ -180,7 +180,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
 
     @objc func toggleBookmark(_ sender: Any?) {
         guard let path = waddleDocument.fileURL?.path, let i = reader.currentPageIndex else { return }
-        Preferences.setBookmarks(Preferences.toggled(i, in: Preferences.bookmarks(for: path)), for: path)
+        setBookmarks(Preferences.toggled(i, in: Preferences.bookmarks(for: path)))
+    }
+
+    func setBookmarks(_ pages: [Int]) {
+        guard let path = waddleDocument.fileURL?.path else { return }
+        Preferences.setBookmarks(pages, for: path)
         split.sidebar.reloadBookmarks()
     }
 

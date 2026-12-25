@@ -94,6 +94,7 @@ final class UpdateController {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
         if let accept { request.setValue(accept, forHTTPHeaderField: "Accept") }
         request.setValue("Waddle/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        request.setValue("en", forHTTPHeaderField: "Accept-Language")       // else macOS sends the user's languages
         return request
     }
 

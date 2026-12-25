@@ -167,7 +167,8 @@ final class SavingTests: XCTestCase {
         var saved = false
         doc.save(to: copy, ofType: "com.adobe.pdf", for: .saveAsOperation) { error in saved = error == nil }
         wait { saved }
-        XCTAssertEqual(table.numberOfRows, 0, "the new file has no bookmarks")
+        XCTAssertEqual(table.numberOfRows, 1, "page 90 isn't listed: the file has 5")
+        XCTAssertEqual(Preferences.bookmarks(for: copy.path), [3, 89])
         XCTAssertEqual(Preferences.bookmarks(for: url.path), [3, 89])
     }
 

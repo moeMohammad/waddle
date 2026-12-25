@@ -67,7 +67,7 @@ jobs:
             libfontconfig1 libfreetype6 libdbus-1-3 libcups2 \
             libwayland-client0 libwayland-cursor0 libwayland-egl1
 
-      # Ubuntu's own Qt 6 is too old (Waddle needs 6.5+), so use the Qt 6.8 LTS binaries.
+      # Ubuntu's own Qt 6 is too old (Waddle needs 6.6+), so use the Qt 6.8 LTS binaries.
       # This also installs the compiler and the X11 and OpenGL packages Qt needs.
       - uses: jurplel/install-qt-action@v4
         with:
