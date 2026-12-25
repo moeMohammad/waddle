@@ -976,7 +976,8 @@ void Document::writeAndReplace(fz_context* ctx, const std::string& target, bool 
     try {
         files::replace(temp, target);
     } catch (const MuError&) {
-        files::remove(temp);
+        // A swap that ended half-way can leave the temp file as the only copy.
+        if (files::exists(target)) files::remove(temp);
         throw;
     }
 }

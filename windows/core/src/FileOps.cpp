@@ -26,7 +26,8 @@ std::string narrow(const std::wstring& text)
 bool isBusy(DWORD error)
 {
     return error == ERROR_SHARING_VIOLATION || error == ERROR_ACCESS_DENIED || error == ERROR_LOCK_VIOLATION ||
-           error == ERROR_UNABLE_TO_REMOVE_REPLACED || error == ERROR_UNABLE_TO_MOVE_REPLACEMENT;
+           error == ERROR_UNABLE_TO_REMOVE_REPLACED || error == ERROR_UNABLE_TO_MOVE_REPLACEMENT ||
+           error == ERROR_UNABLE_TO_MOVE_REPLACEMENT_2;
 }
 
 } // namespace
@@ -90,16 +91,24 @@ void replace(const std::string& source, const std::string& target)
 {
     const std::wstring from = widen(source);
     const std::wstring to = widen(target);
-    const bool targetExists = exists(target);
+    // Without a backup name, ReplaceFileW can delete the original and then fail to move the new file in.
+    const std::wstring backup = to + L".waddle-old";
     for (int attempt = 0; attempt < kReplaceAttempts; ++attempt) {
-        const BOOL done = targetExists
-            ? ReplaceFileW(to.c_str(), from.c_str(), nullptr, REPLACEFILE_IGNORE_MERGE_ERRORS | REPLACEFILE_IGNORE_ACL_ERRORS, nullptr, nullptr)
+        const BOOL done = exists(target)
+            ? ReplaceFileW(to.c_str(), from.c_str(), backup.c_str(), REPLACEFILE_IGNORE_MERGE_ERRORS | REPLACEFILE_IGNORE_ACL_ERRORS, nullptr, nullptr)
             : MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_WRITE_THROUGH);
-        if (done) return;
-        if (!isBusy(GetLastError())) break;
+        if (done) {
+            DeleteFileW(backup.c_str());
+            return;
+        }
+        const DWORD error = GetLastError();
+        // The original already has the backup's name, and nothing took its place. Put it back.
+        if (error == ERROR_UNABLE_TO_MOVE_REPLACEMENT_2) MoveFileExW(backup.c_str(), to.c_str(), 0);
+        if (!isBusy(error)) break;
         Sleep(kReplaceRetryMs);
     }
-    throw MuError("Cannot replace the file. Another program may have it open.");
+    throw MuError(exists(target) ? "Cannot replace the file. Another program may have it open."
+                                 : "The new file couldn't be renamed. It's in the same folder, with a name ending in .waddle-tmp.");
 }
 
 } // namespace waddle::files

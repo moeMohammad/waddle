@@ -18,7 +18,8 @@ void copy(const std::string& from, const std::string& to);
 void remove(const std::string& path);   // never fails
 
 // Swaps source in for target, keeping target's permissions. A brief retry covers virus
-// scanners and indexers, which often hold a newly written file for a moment.
+// scanners and indexers, which often hold a newly written file for a moment. If it fails, both
+// files still exist: source under its own name, and target too or, at worst, as target.waddle-old.
 void replace(const std::string& source, const std::string& target);
 
 } // namespace waddle::files
