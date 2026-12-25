@@ -38,7 +38,6 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
         search = SearchController(pdfView: pdfView, field: toolbarController.searchItem.searchField)
         search.onStatusChanged = { [weak self] in self?.updateSubtitle() }
         reader.onPageChanged = { [weak self] in self?.updateSubtitle() }
-        pdfView.onToolChanged = { [weak self] in self?.toolChanged() }
         pdfView.onSelectionChanged = { [weak self] in self?.toolChanged() }
         split.sidebar.onExportAnnotations = { [weak self] in self?.exportAnnotations(nil) }
 

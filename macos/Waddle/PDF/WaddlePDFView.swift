@@ -14,13 +14,11 @@ final class WaddlePDFView: PDFView {
             overlay.reset()
             selected = nil
             window?.invalidateCursorRects(for: self)
-            onToolChanged?()
         }
     }
-    var onToolChanged: (() -> Void)?
     /// An annotation was added, changed or removed.
     var onAnnotationsChanged: ((PDFPage) -> Void)?
-    /// The selected annotation changed.
+    /// The selected annotation, the tool or the document changed.
     var onSelectionChanged: (() -> Void)?
 
     var commentingAllowed: Bool { document?.allowsCommenting ?? false }
@@ -91,7 +89,7 @@ final class WaddlePDFView: PDFView {
         if !commentingAllowed { tool = .select }
         observeScrolling()
         applyDarkPages()
-        onToolChanged?()
+        onSelectionChanged?()
     }
 
     // Keep the overlay above PDFKit's own subviews.
