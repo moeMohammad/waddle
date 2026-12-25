@@ -539,7 +539,8 @@ public sealed partial class MainWindow : Window
     private static async Task MeasureInBackgroundAsync(DocumentTab tab, bool sizes)
     {
         var document = tab.View.Document;
-        var count = tab.Pages.Length;
+        var before = tab.Pages;
+        var count = before.Length;
         try {
             var (pages, labels) = await Task.Run(() => {
                 var bounds = sizes ? Measure(document, count) : null;
@@ -547,6 +548,7 @@ public sealed partial class MainWindow : Window
                 for (var i = 0; i < count; ++i) names[i] = document.GetPageLabel(i);
                 return (bounds, PageLabels.Useful(names));
             });
+            if (tab.Pages != before) return;   // the file was reloaded meanwhile, and measured again
             if (pages != null) tab.View.UpdatePageSizes(pages);
             tab.SetLabels(labels);
         } catch (Exception e) when (e is ObjectDisposedException or EngineException) {
