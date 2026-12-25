@@ -1,0 +1,92 @@
+import AppKit
+import PDFKit
+import XCTest
+@testable import Waddle
+
+/// Saving through a real WaddleDocument and its window, the way the menus and close prompts do it.
+final class SavingTests: XCTestCase {
+    /// Opens a copy of `pdf` from a temporary file. The window stays off screen.
+    @MainActor private func open(_ pdf: PDFDocument) throws -> (doc: WaddleDocument, view: WaddlePDFView, url: URL) {
+        let url = TestPDF.tempURL()
+        XCTAssertTrue(pdf.write(to: url))
+        let doc = try WaddleDocument(contentsOf: url, ofType: "com.adobe.pdf")
+        doc.makeWindowControllers()
+        addTeardownBlock { @MainActor in
+            doc.close()
+            try FileManager.default.removeItem(at: url)
+        }
+        return (doc, try XCTUnwrap(doc.windowControllers.first as? DocumentWindowController).pdfView, url)
+    }
+
+    @MainActor private func wait(for condition: () -> Bool) {
+        let deadline = Date(timeIntervalSinceNow: 5)
+        while !condition(), Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
+    }
+
+    /// Saves like the Save button of a close or quit prompt: NSDocument calls this one, not `save(_:)`.
+    /// Returns what the prompt is told, which decides whether the window closes.
+    @MainActor private func saveFromPrompt(_ doc: WaddleDocument) -> Bool? {
+        let reply = SaveReply()
+        doc.save(withDelegate: reply, didSave: #selector(SaveReply.document(_:didSave:contextInfo:)), contextInfo: nil)
+        wait { reply.saved != nil }
+        return reply.saved
+    }
+
+    @MainActor private func notes(in url: URL) throws -> [String?] {
+        try XCTUnwrap(PDFDocument(data: Data(contentsOf: url))?.page(at: 0)).annotations
+            .filter { AnnotationFactory.subtype($0) == "Text" }.map(\.contents)
+    }
+
+    @MainActor private func type(_ text: String, into view: WaddlePDFView) throws {
+        try XCTUnwrap(view.noteEditor.textView).insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
+
+    // MARK: Notes still being typed
+
+    @MainActor func testSaveIncludesNewNoteStillOpen() throws {
+        let (doc, view, url) = try open(TestPDF.blank(pages: 1))
+        view.placeOrEditNote(at: NSPoint(x: view.bounds.midX, y: view.bounds.midY))
+        try type("Typed, not closed", into: view)
+        doc.save(nil)
+        wait { !doc.isDocumentEdited }
+        XCTAssertEqual(try notes(in: url), ["Typed, not closed"])
+    }
+
+    @MainActor func testClosingIncludesEditedNoteStillOpen() throws {
+        let pdf = TestPDF.blank(pages: 1)
+        pdf.page(at: 0)!.addAnnotation(AnnotationFactory.note(at: NSPoint(x: 300, y: 400), color: .yellow, contents: "Old"))
+        let (doc, view, url) = try open(pdf)
+        let page = try XCTUnwrap(doc.pdf?.page(at: 0))
+        let note = try XCTUnwrap(page.annotations.first { AnnotationFactory.subtype($0) == "Text" })
+        view.noteEditor.show(note, on: page, isNew: false)
+        try type(" and new", into: view)
+        doc.commitEditing()                                     // the first thing canClose and Quit do
+        XCTAssertTrue(doc.isDocumentEdited, "otherwise closing wouldn't offer to save")
+        XCTAssertEqual(saveFromPrompt(doc), true)
+        XCTAssertEqual(try notes(in: url), ["Old and new"])
+    }
+
+    /// The first popover's closing animation is still running when the second note opens.
+    @MainActor func testOpeningAnotherNoteKeepsBothTexts() throws {
+        let (doc, view, _) = try open(TestPDF.blank(pages: 1))
+        let page = try XCTUnwrap(doc.pdf?.page(at: 0))
+        let first = AnnotationFactory.note(at: NSPoint(x: 100, y: 400), color: .yellow)
+        let second = AnnotationFactory.note(at: NSPoint(x: 300, y: 400), color: .yellow)
+        page.addAnnotation(first)
+        page.addAnnotation(second)
+        view.noteEditor.show(first, on: page, isNew: true)
+        try type("First", into: view)
+        view.noteEditor.show(second, on: page, isNew: true)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 1))   // the first popover reports that it closed
+        try type("Second", into: view)
+        view.endEditing()
+        XCTAssertEqual(page.annotations.filter { AnnotationFactory.subtype($0) == "Text" }.map(\.contents),
+                       ["First", "Second"])
+    }
+}
+
+/// NSDocument reports the result of a save through an Objective-C selector.
+private final class SaveReply: NSObject {
+    var saved: Bool?
+    @objc func document(_ document: NSDocument, didSave: Bool, contextInfo: UnsafeMutableRawPointer?) { saved = didSave }
+}

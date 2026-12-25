@@ -48,7 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NSDocumentController.shared.documents.compactMap { $0 as? WaddleDocument }
     }
 
-    /// AppKit checks for unsaved documents before the delegate hears about quitting, so a text box
+    /// AppKit checks for unsaved documents before the delegate hears about quitting, so text
     /// still being typed has to be committed first.
     @objc func quit(_ sender: Any?) {
         for document in waddleDocuments { document.commitEditing() }

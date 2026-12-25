@@ -96,6 +96,7 @@ macos/
     Resources/                        icons, Info.plist (no entitlements file: the app isn't sandboxed)
   WaddleTests/
     AnnotationRoundTripTests.swift, FeatureTests.swift, ViewThreadingTests.swift
+    SavingTests.swift                 saves through a document window: notes still open
     UpdateTests.swift                 update logic, verification, swap script, settings migration
     TestPDF.swift                     makes the test PDF
 ```
@@ -135,7 +136,7 @@ PDF page space is in points with the origin at the **bottom left** of the page. 
 ### Documents and saving
 - View rotation is not saved: `WaddleDocument` adds it to every page and takes it off again while writing (`write(to:ofType:)`), because PDFView can't rotate on its own.
 - File changes come from `FileWatcher` (a dispatch source plus polling while the file is gone). Keep `NSDocument`'s `revert` as the only reload path: it also backs Revert to Saved.
-- A text box being typed must be committed before saving or closing (`WaddleDocument.commitEditing`). Undo registration marks the document edited only when the event ends, so `commitEditing` marks it itself.
+- A text box or note being typed must be committed before saving or closing (`WaddleDocument.commitEditing`). Undo registration marks the document edited only when the event ends, so `commitEditing` marks it itself. `NoteEditor` can't leave this to `popoverDidClose`, which arrives only after the closing animation.
 - PDFKit rewrites the whole file on save, which invalidates digital signatures, so `WaddleDocument` warns first.
 
 ### PDFKit quirks the code works around

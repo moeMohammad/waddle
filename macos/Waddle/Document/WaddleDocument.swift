@@ -108,13 +108,13 @@ final class WaddleDocument: NSDocument {
         super.close()
     }
 
-    // MARK: Text boxes being typed
+    // MARK: Text being typed
 
-    /// Commits a text box that is still open, so it is part of what gets saved. Undo registration
+    /// Commits a text box or note that is still open, so it is part of what gets saved. Undo registration
     /// marks the document edited only when the event ends, which is too late for a save or close.
     func commitEditing() {
-        guard let view = windowController?.pdfView, let editor = view.textBoxEditor else { return }
-        let changed = editor.hasChanges
+        guard let view = windowController?.pdfView else { return }
+        let changed = view.hasUncommittedText
         view.endEditing()
         if changed { updateChangeCount(.changeDone) }
     }

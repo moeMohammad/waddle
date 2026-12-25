@@ -5,15 +5,17 @@ import PDFKit
 final class NoteEditor: NSObject, NSPopoverDelegate {
     private unowned let pdfView: WaddlePDFView
     private var popover: NSPopover?
-    private var textView: NSTextView?
+    private(set) var textView: NSTextView?
     private var current: (annotation: PDFAnnotation, page: PDFPage, isNew: Bool, original: String)?
 
     init(pdfView: WaddlePDFView) {
         self.pdfView = pdfView
     }
 
+    var hasChanges: Bool { current.map { $0.original != textView?.string } ?? false }
+
     func show(_ a: PDFAnnotation, on page: PDFPage, isNew: Bool) {
-        popover?.close()
+        commit()
         let editable = pdfView.commentingAllowed
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 240, height: 160))
         scroll.hasVerticalScroller = true
@@ -45,11 +47,19 @@ final class NoteEditor: NSObject, NSPopoverDelegate {
         tv.window?.makeFirstResponder(tv)
     }
 
+    /// Arrives only after the closing animation, when another note's popover may already be open.
     func popoverDidClose(_ notification: Notification) {
+        if notification.object as? NSPopover === popover { commit() }
+    }
+
+    /// Stores the text and closes the popover.
+    func commit() {
         guard let c = current, let tv = textView else { return }
+        let closing = popover
         current = nil
         popover = nil
         textView = nil
+        closing?.close()
         let text = tv.string
         let editor = pdfView.editor
         if c.isNew {

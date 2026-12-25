@@ -428,9 +428,13 @@ final class WaddlePDFView: PDFView {
         return annotationMenu(for: hit.annotation)
     }
 
-    /// Commits a text box being edited (before tool changes, saves, closing, scrolling).
+    /// A text box or note that is open has text that isn't in the document yet.
+    var hasUncommittedText: Bool { textBoxEditor?.hasChanges ?? false || noteEditor.hasChanges }
+
+    /// Commits a text box or note being edited (before tool changes, saves, closing).
     func endEditing() {
         textBoxEditor?.commit()
+        noteEditor.commit()
     }
 
     // PDFView implements printDocument: and print:, which would otherwise swallow responder-chain
