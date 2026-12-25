@@ -848,6 +848,16 @@ bool MainWindow::quitAll()
     return true;
 }
 
+QStringList MainWindow::restartArguments()
+{
+    // Reopens the saved session, even if the preference for that is off.
+    if (g_saveSessions) return {QStringLiteral("--restore-session")};
+    QStringList args{QStringLiteral("--new-window")};
+    for (const MainWindow* w : std::as_const(g_windows))
+        for (int i = 0; i < w->m_tabs->count(); ++i) args << w->tabAt(i)->path();
+    return args;
+}
+
 bool MainWindow::maybeSaveTabs()
 {
     const int current = m_tabs->currentIndex();

@@ -47,6 +47,8 @@
 #include <QSignalSpy>
 #include <QSpinBox>
 #include <QTabWidget>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTextEdit>
 #include <QScrollBar>
@@ -212,6 +214,9 @@ private slots:
     void updateFeedParsing();
     void updateDownloadVerifiesChecksum();
     void updateReplacesAppImage();
+    void updateDownloadStoppedByQuitting();
+    void updateCheckAskedForDuringAutomaticOne();
+    void newWindowRestartsWithItsTabs();
     void forwardedFileNames();
     void presentationKeepsToExistingPages();
     void presentationForgetsTypedNumber();
@@ -2504,6 +2509,72 @@ void WaddleTests::updateReplacesAppImage()
     QVERIFY(f.open(QIODevice::ReadOnly));
     QCOMPARE(f.readAll(), QByteArray("new"));
     QVERIFY(QFileInfo(target).isExecutable());
+}
+
+void WaddleTests::updateDownloadStoppedByQuitting()
+{
+    QTcpServer server;   // sends the start of the file, and then nothing
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    connect(&server, &QTcpServer::newConnection, &server, [&server] {
+        QTcpSocket* socket = server.nextPendingConnection();
+        connect(socket, &QTcpSocket::readyRead, socket, [socket] {
+            socket->write("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nstart");
+        });
+    });
+    const QString sums = m_dir.filePath(QStringLiteral("quit-SHA256SUMS"));
+    rewriteInPlace(sums, QByteArray(64, 'a') + "  file\n");
+    Update::Release release;
+    release.version = QStringLiteral("9.0.0");
+    release.assets = {{QStringLiteral("file"), QUrl(QStringLiteral("http://127.0.0.1:%1/").arg(server.serverPort()))},
+                      {QStringLiteral("SHA256SUMS"), QUrl::fromLocalFile(sums)}};
+    const QString dest = m_dir.filePath(QStringLiteral("quit.part"));
+    auto* downloader = new UpdateDownloader(release, QStringLiteral("file"), dest);
+    downloader->start();
+    QTRY_VERIFY(QFile::exists(dest));
+    delete downloader;
+    QVERIFY(!QFile::exists(dest));
+}
+
+void WaddleTests::updateCheckAskedForDuringAutomaticOne()
+{
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    qputenv("WADDLE_UPDATE_FEED", QByteArray("http://127.0.0.1:") + QByteArray::number(server.serverPort()));
+    UpdateManager::instance()->automaticCheck();
+    QTRY_VERIFY(server.hasPendingConnections());
+    QTcpSocket* socket = server.nextPendingConnection();
+    QByteArray request;
+    QTRY_VERIFY((request += socket->readAll()).endsWith("\r\n\r\n"));
+    // Nothing about the user: Qt adds the system's language unless it is set.
+    QVERIFY2(request.toLower().contains("\r\naccept-language: en\r\n"), request.constData());
+
+    MainWindow w;
+    w.show();
+    UpdateManager::instance()->checkNow(&w);
+    QString shown;
+    QTimer closer;
+    connect(&closer, &QTimer::timeout, this, [&] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            shown = box->text();
+            box->accept();
+        }
+    });
+    closer.start(20);
+    socket->write("HTTP/1.1 500 Error\r\nContent-Length: 0\r\n\r\n");
+    QTRY_VERIFY(shown.startsWith(QStringLiteral("Couldn't check for updates.")));
+    qunsetenv("WADDLE_UPDATE_FEED");
+}
+
+void WaddleTests::newWindowRestartsWithItsTabs()
+{
+    const QStringList files{makePdf(QStringLiteral("restart-a.pdf"), 1), makePdf(QStringLiteral("restart-b.pdf"), 1)};
+    MainWindow w;
+    w.openFiles(files);
+    QCOMPARE(MainWindow::restartArguments(), QStringList{QStringLiteral("--restore-session")});
+    MainWindow::setSessionSavingEnabled(false);
+    const QStringList args = MainWindow::restartArguments();
+    MainWindow::setSessionSavingEnabled(true);
+    QCOMPARE(args, QStringList{QStringLiteral("--new-window")} + files);
 }
 
 void WaddleTests::forwardedFileNames()

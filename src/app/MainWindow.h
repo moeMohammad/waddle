@@ -41,6 +41,8 @@ public:
     // Quit: Save/Discard/Cancel for every window, save the session, close them all.
     // False if the user cancelled.
     static bool quitAll();
+    // After quitAll: the command line that starts Waddle with the same tabs.
+    static QStringList restartArguments();
 
 protected:
     void closeEvent(QCloseEvent* e) override;

@@ -78,6 +78,7 @@ class UpdateDownloader : public QObject {
 public:
     UpdateDownloader(const Update::Release& release, const QString& assetName, const QString& destPath,
                      QObject* parent = nullptr);
+    ~UpdateDownloader() override;
     void start();
     void cancel();
 
