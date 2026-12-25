@@ -46,7 +46,6 @@ final class SearchController: NSObject, NSSearchFieldDelegate, PDFDocumentDelega
         field.target = self
         field.action = #selector(fieldChanged(_:))
         field.sendsSearchStringImmediately = false
-        field.sendsWholeSearchString = false
         updateFieldMenu()
     }
 

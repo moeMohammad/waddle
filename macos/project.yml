@@ -7,9 +7,13 @@ options:
 
 settings:
   base:
-    MARKETING_VERSION: "0.2.1"        # user-facing version; bump for every release
-    CURRENT_PROJECT_VERSION: "3"      # build number; bump for every release
+    # packaging/set-version.sh sets both versions for a release (see docs/releasing.md).
+    MARKETING_VERSION: "0.2.1"        # user-facing version
+    CURRENT_PROJECT_VERSION: "3"      # build number
     SWIFT_VERSION: "6.0"
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"          # ad-hoc = "Sign to Run Locally"
+    DEVELOPMENT_TEAM: ""
 
 targets:
   Waddle:
@@ -37,9 +41,6 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.moeMohammad.Waddle
         PRODUCT_NAME: Waddle
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        CODE_SIGN_STYLE: Manual
-        CODE_SIGN_IDENTITY: "-"          # ad-hoc = "Sign to Run Locally"
-        DEVELOPMENT_TEAM: ""
         ENABLE_HARDENED_RUNTIME: YES       # no entitlements: no App Sandbox, so updates can replace the app
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         SWIFT_APPROACHABLE_CONCURRENCY: YES
@@ -56,9 +57,6 @@ targets:
       - target: Waddle
     settings:
       base:
-        CODE_SIGN_STYLE: Manual
-        CODE_SIGN_IDENTITY: "-"
-        DEVELOPMENT_TEAM: ""
         GENERATE_INFOPLIST_FILE: YES
 
 schemes:

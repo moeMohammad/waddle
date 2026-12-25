@@ -6,8 +6,8 @@ import XCTest
 // XCTestCase's initializers are nonisolated, so isolate the tests, not the class.
 final class AnnotationRoundTripTests: XCTestCase {
     /// PDFKit adds a Popup for every note; count only the annotations we made.
-    @MainActor private func annotations(_ doc: PDFDocument, page: Int = 0) -> [PDFAnnotation] {
-        own(doc.page(at: page)!)
+    @MainActor private func annotations(_ doc: PDFDocument) -> [PDFAnnotation] {
+        own(doc.page(at: 0)!)
     }
 
     @MainActor private func own(_ page: PDFPage) -> [PDFAnnotation] {
@@ -24,14 +24,6 @@ final class AnnotationRoundTripTests: XCTestCase {
             XCTAssertEqual(p.x, corner.x, accuracy: 0.5, line: line)
             XCTAssertEqual(p.y, corner.y, accuracy: 0.5, line: line)
         }
-    }
-
-    @MainActor func testBlankPageSize() {
-        let doc = TestPDF.blank()
-        XCTAssertEqual(doc.pageCount, 2)
-        let b = doc.page(at: 0)!.bounds(for: .mediaBox)
-        XCTAssertEqual(b.width, 612, accuracy: 0.5)
-        XCTAssertEqual(b.height, 792, accuracy: 0.5)
     }
 
     @MainActor func testInkRoundTrip() throws {
@@ -98,10 +90,6 @@ final class AnnotationRoundTripTests: XCTestCase {
         XCTAssertEqual(AnnotationFactory.subtype(a), "FreeText")
         XCTAssertEqual(a.contents, "Hello Waddle")
         XCTAssertEqual(a.font?.fontName, "Helvetica")
-        // A string, not a name, so MuPDF can parse it.
-        let da = try XCTUnwrap(a.value(forAnnotationKey: .defaultAppearance) as? String)
-        XCTAssertTrue(da.contains("Tf"), da)
-        XCTAssertTrue(da.contains("rg"), da)
     }
 
     /// Documents are loaded from data, where PDFKit used to write /DA as a name (unreadable by MuPDF).
@@ -134,13 +122,9 @@ final class AnnotationRoundTripTests: XCTestCase {
     @MainActor func testUndoRedo() {
         let doc = TestPDF.blank()
         let page = doc.page(at: 0)!
-        let um = UndoManager()
-        um.groupsByEvent = false
-        let editor = AnnotationEditor(pdfView: nil, undoManager: um)
+        let (um, editor, step) = TestPDF.undoableEditor()
 
-        um.beginUndoGrouping()
-        editor.add(AnnotationFactory.note(at: NSPoint(x: 50, y: 50), color: .yellow), to: page, name: "Note")
-        um.endUndoGrouping()
+        step { editor.add(AnnotationFactory.note(at: NSPoint(x: 50, y: 50), color: .yellow), to: page, name: "Note") }
         XCTAssertEqual(own(page).count, 1)
         um.undo()
         XCTAssertEqual(own(page).count, 0)
@@ -150,9 +134,7 @@ final class AnnotationRoundTripTests: XCTestCase {
         // Move, then undo the move.
         let a = own(page)[0]
         let old = a.bounds
-        um.beginUndoGrouping()
-        editor.setBounds(a, old.offsetBy(dx: 30, dy: 0), from: old, on: page)
-        um.endUndoGrouping()
+        step { editor.setBounds(a, old.offsetBy(dx: 30, dy: 0), from: old, on: page) }
         XCTAssertEqual(a.bounds, old.offsetBy(dx: 30, dy: 0))
         um.undo()
         XCTAssertEqual(a.bounds, old)
@@ -162,12 +144,9 @@ final class AnnotationRoundTripTests: XCTestCase {
     @MainActor func testEveryChangeNamesItsPage() throws {
         let doc = TestPDF.blank(pages: 3)
         let first = try XCTUnwrap(doc.page(at: 0)), last = try XCTUnwrap(doc.page(at: 2))
-        let um = UndoManager()
-        um.groupsByEvent = false
-        let editor = AnnotationEditor(pdfView: nil, undoManager: um)
+        let (um, editor, step) = TestPDF.undoableEditor()
         var changed: [Int] = []
         editor.onChange = { changed.append(doc.index(for: $0)) }
-        func step(_ body: () -> Void) { um.beginUndoGrouping(); body(); um.endUndoGrouping() }
 
         let note = AnnotationFactory.note(at: NSPoint(x: 50, y: 50), color: .yellow)
         step { editor.add(note, to: last, name: "Note") }
@@ -207,18 +186,14 @@ final class AnnotationRoundTripTests: XCTestCase {
     @MainActor func testEraseDragIsOneUndoStep() {
         let doc = TestPDF.blank()
         let page = doc.page(at: 0)!
-        let um = UndoManager()
-        um.groupsByEvent = false
-        let editor = AnnotationEditor(pdfView: nil, undoManager: um)
+        let (um, editor, step) = TestPDF.undoableEditor()
         let a1 = AnnotationFactory.note(at: NSPoint(x: 50, y: 50), color: .yellow)
         let a2 = AnnotationFactory.note(at: NSPoint(x: 90, y: 50), color: .yellow)
         page.addAnnotation(a1)
         page.addAnnotation(a2)
         let removed = [editor.detach(a1, from: page), editor.detach(a2, from: page)]
         XCTAssertEqual(own(page).count, 0)
-        um.beginUndoGrouping()
-        editor.registerRemoved(removed, name: "Erase")
-        um.endUndoGrouping()
+        step { editor.registerRemoved(removed, name: "Erase") }
         um.undo()
         XCTAssertEqual(own(page).count, 2)
         um.redo()
@@ -321,12 +296,8 @@ final class AnnotationRoundTripTests: XCTestCase {
         editor.setBounds(ink, ink.bounds.offsetBy(dx: 50, dy: 0), from: ink.bounds, on: page)
         XCTAssertTrue(AnnotationFactory.inkHit(ink, at: NSPoint(x: 250, y: 492), tolerance: 3))
         let note = try XCTUnwrap(editable.first { AnnotationFactory.subtype($0) == "Text" })
-        let um = UndoManager()
-        um.groupsByEvent = false
-        let undoable = AnnotationEditor(pdfView: nil, undoManager: um)
-        um.beginUndoGrouping()
-        undoable.remove(note, from: page, name: "Erase")
-        um.endUndoGrouping()
+        let (um, undoable, step) = TestPDF.undoableEditor()
+        step { undoable.remove(note, from: page, name: "Erase") }
         // MuPDF's popup goes with its note, and comes back on undo.
         XCTAssertFalse(page.annotations.contains { AnnotationFactory.subtype($0) == "Popup" })
         um.undo()

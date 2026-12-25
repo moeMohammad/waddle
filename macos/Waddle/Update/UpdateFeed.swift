@@ -19,8 +19,7 @@ nonisolated struct AppVersion: Comparable, CustomStringConvertible, Sendable {
         guard parts.count == 3 else { return nil }
         var numbers: [Int] = []
         for part in parts {
-            guard !part.isEmpty, part.allSatisfy({ $0.isASCII && $0.isNumber }),
-                  let n = Int(part) else { return nil }
+            guard part.allSatisfy({ $0.isASCII && $0.isNumber }), let n = Int(part) else { return nil }
             numbers.append(n)
         }
         major = numbers[0]

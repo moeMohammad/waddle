@@ -12,13 +12,10 @@ final class UpdateProgressWindow: NSWindowController {
         let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 380, height: 110),
                              styleMask: [.titled], backing: .buffered, defer: false)
         window.title = "Updating Waddle"
-        window.isReleasedWhenClosed = false
         super.init(window: window)
 
         label.stringValue = message
-        bar.style = .bar
         bar.isIndeterminate = false
-        bar.minValue = 0
         bar.maxValue = 1
         cancelButton.target = self
         cancelButton.action = #selector(cancel(_:))
@@ -47,13 +44,8 @@ final class UpdateProgressWindow: NSWindowController {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func show() {
-        showWindow(nil)
-        window?.makeKeyAndOrderFront(nil)
-    }
-
     func setProgress(_ fraction: Double) {
-        bar.doubleValue = min(max(fraction, 0), 1)
+        bar.doubleValue = fraction
     }
 
     /// After the download: verifying, unpacking and copying can't be cancelled halfway.

@@ -14,7 +14,6 @@ final class PresentationPDFView: PDFView {
         super.init(frame: frame)
         blank.wantsLayer = true
         blank.isHidden = true
-        blank.autoresizingMask = [.width, .height]
         addSubview(blank)
 
         counter.font = .monospacedDigitSystemFont(ofSize: 15, weight: .medium)
@@ -25,7 +24,6 @@ final class PresentationPDFView: PDFView {
         counter.alphaValue = 0
         counter.wantsLayer = true
         counter.layer?.cornerRadius = 6
-        counter.autoresizingMask = [.minXMargin, .maxYMargin]
         addSubview(counter)
 
         NotificationCenter.default.addObserver(self, selector: #selector(pageChanged(_:)),
@@ -34,9 +32,7 @@ final class PresentationPDFView: PDFView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override var acceptsFirstResponder: Bool { true }
-
-    func hideScrollers() {
+    private func hideScrollers() {
         guard let scroll = documentView?.enclosingScrollView else { return }
         scroll.hasVerticalScroller = false
         scroll.hasHorizontalScroller = false

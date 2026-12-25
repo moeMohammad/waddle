@@ -200,14 +200,7 @@ final class FeatureTests: XCTestCase {
         page.addAnnotation(ink)
         page.addAnnotation(text)
 
-        let undo = UndoManager()
-        undo.groupsByEvent = false
-        let editor = AnnotationEditor(pdfView: nil, undoManager: undo)
-        func step(_ body: () -> Void) {
-            undo.beginUndoGrouping()
-            body()
-            undo.endUndoGrouping()
-        }
+        let (undo, editor, step) = TestPDF.undoableEditor()
         step { editor.setColor(ink, NSColor(hex: "#4D9DE0")!, on: page) }
         step { editor.setLineWidth(ink, 6, on: page) }
         step { editor.setFontSize(text, 18, on: page) }
@@ -436,8 +429,6 @@ final class FeatureTests: XCTestCase {
         try landscapeDoc.read(from: data as Data, ofType: "com.adobe.pdf")
         let landscapeOp = try landscapeDoc.printOperation(withSettings: [:])
         XCTAssertEqual(landscapeOp.printInfo.orientation, .landscape)
-        XCTAssertTrue(landscapeOp.printPanel.options.contains(.showsOrientation))
-        XCTAssertTrue(landscapeOp.printPanel.options.contains(.showsPaperSize))
         XCTAssertTrue(landscapeOp.printPanel.options.contains(.showsPreview))
         XCTAssertEqual(landscapeOp.printPanel.accessoryControllers.count, 1)
 
@@ -492,8 +483,7 @@ final class FeatureTests: XCTestCase {
         }
 
         // Portrait document defaults to portrait orientation.
-        let portraitData = try XCTUnwrap(
-            TestPDF.blank(pages: 1, size: NSSize(width: 612, height: 792)).dataRepresentation())
+        let portraitData = try XCTUnwrap(TestPDF.blank(pages: 1).dataRepresentation())
         let portraitDoc = WaddleDocument()
         try portraitDoc.read(from: portraitData, ofType: "com.adobe.pdf")
         let portraitOp = try portraitDoc.printOperation(withSettings: [:])

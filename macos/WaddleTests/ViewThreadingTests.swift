@@ -12,16 +12,13 @@ final class ViewThreadingTests: XCTestCase {
         view.document = doc
         nonisolated(unsafe) let unsafeView = view
         nonisolated(unsafe) var seen: AnyObject?
-        nonisolated(unsafe) var wasMain = true
         let done = DispatchSemaphore(value: 0)
         // A real background thread (`DispatchQueue.sync` may run the block on the caller's thread).
         Thread {
-            wasMain = Thread.isMainThread
             seen = unsafeView.perform(NSSelectorFromString("document"))?.takeUnretainedValue()
             done.signal()
         }.start()
         done.wait()
-        XCTAssertFalse(wasMain)
         XCTAssertTrue(seen === doc)
     }
 

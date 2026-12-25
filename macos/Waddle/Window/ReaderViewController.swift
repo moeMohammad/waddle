@@ -29,32 +29,24 @@ final class ReaderViewController: NSViewController {
         ])
         container.frame = NSRect(x: 0, y: 0, width: 800, height: 700)
         view = container
-        pdfView.displayMode = .singlePageContinuous
-        pdfView.displayDirection = .vertical
-        pdfView.displaysPageBreaks = true
-        pdfView.pageShadowsEnabled = true
-        pdfView.autoScales = true                    // = fit width in continuous mode
         pdfView.backgroundColor = .underPageBackgroundColor
-        pdfView.minScaleFactor = 0.1
-        pdfView.maxScaleFactor = 8.0
         NotificationCenter.default.addObserver(self, selector: #selector(pageChanged(_:)),
                                                name: .PDFViewPageChanged, object: pdfView)
     }
 
     func showDocument() {
         guard let pdf = document.pdf else { return }
-        loadViewIfNeeded()          // loadView sets up the display mode, which `apply` must come after
+        loadViewIfNeeded()          // loadView starts listening for page changes
         pdfView.undoManagerForEdits = document.undoManager
         pdfView.document = pdf
         pdfView.documentChanged()
-        pdfView.minScaleFactor = 0.1
+        pdfView.minScaleFactor = 0.1                 // setting the document resets the limits
         pdfView.maxScaleFactor = 8.0
         let state = document.fileURL.flatMap { Preferences.fileState(for: $0.path) } ?? Preferences.FileState()
         document.setViewRotation(state.rotation)
         let page = pdf.page(at: min(max(state.page, 0), pdf.pageCount - 1))
         // After the window's first layout; going earlier lands on the wrong page once it resizes.
         DispatchQueue.main.async { [weak self] in self?.apply(state, page: page) }
-        onPageChanged?()
     }
 
     private func apply(_ state: Preferences.FileState, page: PDFPage?) {
@@ -76,7 +68,7 @@ final class ReaderViewController: NSViewController {
     }
 
     var pageStatus: String {
-        guard let pdf = pdfView.document, pdf.pageCount > 0, let i = currentPageIndex,
+        guard let pdf = pdfView.document, let i = currentPageIndex,
               let page = pdf.page(at: i) else { return "" }
         if let label = PageLabels.label(of: page, index: i) {
             return "Page \(label) (\(i + 1) of \(pdf.pageCount))"
