@@ -232,6 +232,7 @@ public sealed partial class DocumentView
         if (_disposed) return;
         if (image == null) {
             _failed.Add(request);   // don't ask again on every paint
+            PageCanvas.Invalidate();   // the pages ahead were waiting for this one
             return;
         }
         if (!PageCanvas.ReadyToDraw) return;
