@@ -1,7 +1,6 @@
 // The C API: argument checks and error conversion around Document. Nothing here may let an
 // exception escape, because the caller is managed code.
 #include "Document.h"
-#include "MuContext.h"
 #include "Print.h"
 
 #include <cstdlib>
@@ -85,7 +84,7 @@ wdl_status wdl_open(const char* path, wdl_document** out)
 
 void wdl_close(wdl_document* doc)
 {
-    guarded([&] { delete doc; });
+    delete doc;
 }
 
 wdl_status wdl_needs_password(wdl_document* doc, int32_t* needs)
@@ -116,11 +115,6 @@ wdl_status wdl_page_bounds(wdl_document* doc, int32_t page, wdl_rect* bounds)
 wdl_status wdl_page_label(wdl_document* doc, int32_t page, char** label)
 {
     return call(doc, label && page >= 0, [&](Document& d) { *label = duplicate(d.pageLabel(page)); });
-}
-
-wdl_status wdl_title(wdl_document* doc, char** title)
-{
-    return call(doc, title != nullptr, [&](Document& d) { *title = duplicate(d.title()); });
 }
 
 wdl_status wdl_is_pdf(wdl_document* doc, int32_t* isPdf)
@@ -215,11 +209,9 @@ wdl_status wdl_add_free_text(wdl_document* doc, int32_t page, wdl_rect rect, con
     return call(doc, text && page >= 0, [&](Document& d) { d.addFreeText(page, rect, text, fontSize, color); });
 }
 
-wdl_status wdl_add_ink(wdl_document* doc, int32_t page, const int32_t* strokeSizes, int32_t strokeCount,
-                       const wdl_point* points, int32_t pointCount, float width, wdl_color color)
+wdl_status wdl_add_ink(wdl_document* doc, int32_t page, const wdl_point* points, int32_t count, float width, wdl_color color)
 {
-    return call(doc, strokeSizes && points && strokeCount > 0 && pointCount > 0 && page >= 0,
-                [&](Document& d) { d.addInk(page, strokeSizes, strokeCount, points, pointCount, width, color); });
+    return call(doc, points && count > 0 && page >= 0, [&](Document& d) { d.addInk(page, points, count, width, color); });
 }
 
 wdl_status wdl_delete_annotation(wdl_document* doc, int32_t page, int32_t index)

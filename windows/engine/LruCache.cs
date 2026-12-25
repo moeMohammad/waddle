@@ -9,7 +9,6 @@ public sealed class LruCache<TKey, TValue>(long maxCost, Action<TValue>? evicted
     private readonly LinkedList<Entry> _order = [];   // most recently used first
 
     public long TotalCost { get; private set; }
-    public int Count => _entries.Count;
 
     public bool TryGet(TKey key, out TValue value)
     {

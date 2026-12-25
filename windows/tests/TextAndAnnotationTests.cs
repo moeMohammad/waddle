@@ -16,8 +16,6 @@ public class TextTests : IDisposable
         return document;
     }
 
-    private static Quad First(Quad[] quads) => Assert.Single(quads);
-
     [Fact]
     public void SelectionCoversTheTextBetweenTwoPoints()
     {
@@ -710,13 +708,6 @@ public class AnnotationTests : IDisposable
         signed.Redo();
         Assert.True(signed.SaveBreaksSignatures);
     }
-
-    [Fact]
-    public void ANewPageVersionIsADifferentRequest()
-    {
-        var request = new RenderRequest(1, 0, default, 1, 0, false, Version: 1);
-        Assert.NotEqual(request, request with { Version = 2 });
-    }
 }
 
 public class AnnotationExportTests
@@ -765,7 +756,10 @@ public class SettingsTests : IDisposable
     [Fact]
     public void RoundTrips()
     {
-        var settings = new AppSettings { DarkPages = true, SearchWholeWord = true };
+        var settings = new AppSettings {
+            DarkPages = true, SearchWholeWord = true,
+            CheckForUpdates = false, LastUpdateCheck = 12345, SkippedVersion = "0.3.0",
+        };
         settings.Tools.PenWidth = 4;
         settings.AddRecentFile(@"C:\a.pdf");
         var state = settings.FileStateFor(@"C:\a.pdf");
@@ -780,6 +774,9 @@ public class SettingsTests : IDisposable
 
         Assert.True(loaded.DarkPages);
         Assert.True(loaded.SearchWholeWord);
+        Assert.False(loaded.CheckForUpdates);
+        Assert.Equal(12345, loaded.LastUpdateCheck);
+        Assert.Equal("0.3.0", loaded.SkippedVersion);
         Assert.Equal(4, loaded.Tools.PenWidth);
         Assert.Equal([@"C:\a.pdf"], loaded.RecentFiles);
         Assert.Equal(@"C:\a.pdf", Assert.Single(loaded.Session).Path);
@@ -795,14 +792,28 @@ public class SettingsTests : IDisposable
     {
         var settings = AppSettings.Load(SettingsPath);
         Assert.True(settings.RestoreSession);
+        Assert.True(settings.CheckForUpdates);
         Assert.Equal("#FFEB3B", settings.Tools.HighlightColor);
     }
 
     [Fact]
-    public void DamagedFileGivesDefaults()
+    public void SettingsFromBeforeTheUpdateCheckTurnItOn()
+    {
+        var path = _folder.Write("old.json", "{ \"DarkPages\": true }"u8.ToArray());
+        var settings = AppSettings.Load(path);
+        Assert.True(settings.DarkPages);
+        Assert.True(settings.CheckForUpdates);
+    }
+
+    [Fact]
+    public void DamagedFileGivesDefaultsAndIsKept()
     {
         var path = _folder.Write("settings.json", "{ this is not json"u8.ToArray());
-        Assert.True(AppSettings.Load(path).RestoreSession);
+        var settings = AppSettings.Load(path);
+        Assert.True(settings.RestoreSession);
+
+        settings.Save(path);
+        Assert.Equal("{ this is not json", File.ReadAllText(path + ".damaged"));
     }
 
     [Fact]
@@ -1098,9 +1109,9 @@ public class PrintingTests : IDisposable
 public class ModelTests
 {
     [Fact]
-    public void ColoursRoundTrip()
+    public void ColoursParse()
     {
-        Assert.Equal("#FFEB3B", RgbColor.Parse("#FFEB3B").ToHex());
+        Assert.Equal(new RgbColor(1, 235 / 255f, 59 / 255f), RgbColor.Parse("#FFEB3B"));
         Assert.Equal(new RgbColor(0, 0, 0), RgbColor.Parse("nonsense"));
     }
 

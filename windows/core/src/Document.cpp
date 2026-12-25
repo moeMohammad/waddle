@@ -222,7 +222,7 @@ void appendOutline(fz_context* ctx, fz_document* doc, fz_outline* item, std::str
     for (bool first = true; item; item = item->next, first = false) {
         if (!first) out += ',';
         out += "{\"title\":";
-        appendString(out, item->title ? item->title : "");
+        appendString(out, item->title);
         out += ",\"page\":" + std::to_string(pageNumberOf(ctx, doc, item->page));
         out += ",\"x\":";
         appendNumber(out, item->x);
@@ -245,7 +245,7 @@ fz_matrix pageMatrix(const wdl_rect& b, double scale, int rotation, fz_irect* fu
     const fz_irect box = fz_round_rect(fz_transform_rect(fz_make_rect(b.x0, b.y0, b.x1, b.y1), ctm));
     // Move the (possibly rotated) page so its pixel box starts at 0,0.
     ctm = fz_concat(ctm, fz_translate(float(-box.x0), float(-box.y0)));
-    if (full) *full = fz_make_irect(0, 0, box.x1 - box.x0, box.y1 - box.y0);
+    *full = fz_make_irect(0, 0, box.x1 - box.x0, box.y1 - box.y0);
     return ctm;
 }
 
@@ -361,7 +361,7 @@ wdl_rect Document::pageBounds(int page)
     }
     fz_always(ctx) { fz_drop_page(ctx, p); }
     fz_catch(ctx) { r = fz_empty_rect; }
-    if (fz_is_empty_rect(r) || r.x1 - r.x0 < 1 || r.y1 - r.y0 < 1)
+    if (r.x1 - r.x0 < 1 || r.y1 - r.y0 < 1)
         r = fz_make_rect(0, 0, kFallbackWidth, kFallbackHeight);
     return {r.x0, r.y0, r.x1, r.y1};
 }
@@ -380,17 +380,6 @@ std::string Document::pageLabel(int page)
     fz_always(ctx) { fz_drop_page(ctx, p); }
     fz_catch(ctx) { label[0] = 0; }
     return label[0] ? label : std::to_string(page + 1);
-}
-
-std::string Document::title()
-{
-    fz_context* ctx = muContext();
-    std::lock_guard lock(m_mutex);
-    char buffer[512];
-    volatile int length = -1;
-    fz_try(ctx) { length = fz_lookup_metadata(ctx, m_doc, FZ_META_INFO_TITLE, buffer, sizeof buffer); }
-    fz_catch(ctx) { length = -1; }
-    return length > 0 ? std::string(buffer) : std::string();
 }
 
 bool Document::isPdf()
@@ -661,7 +650,7 @@ std::string Document::annotationsJson(int page, bool withText)
             out += ",\"quoted\":";
             if (withText && isTextMarkup(type)) {
                 char* quoted = markupText(ctx, text, a);
-                appendString(out, quoted ? quoted : "");
+                appendString(out, quoted);
                 fz_free(ctx, quoted);
             } else {
                 out += "\"\"";
@@ -770,17 +759,16 @@ void Document::addFreeText(int page, wdl_rect rect, const char* text, float font
     });
 }
 
-void Document::addInk(int page, const int* strokeSizes, int strokeCount, const wdl_point* points, int pointCount,
-                      float width, wdl_color color)
+void Document::addInk(int page, const wdl_point* points, int count, float width, wdl_color color)
 {
     std::vector<fz_point> converted;
-    converted.reserve(size_t(pointCount));
-    for (int i = 0; i < pointCount; ++i) converted.push_back(toFz(points[i]));
+    converted.reserve(size_t(count));
+    for (int i = 0; i < count; ++i) converted.push_back(toFz(points[i]));
     std::vector<float> components = rgb(color);
     edit(page, "Ink", [&](fz_context* ctx, pdf_page* p) {
         pdf_annot* a = pdf_create_annot(ctx, p, PDF_ANNOT_INK);
         pdf_set_annot_border_width(ctx, a, width);
-        pdf_set_annot_ink_list(ctx, a, strokeCount, strokeSizes, converted.data());
+        pdf_set_annot_ink_list(ctx, a, 1, &count, converted.data());
         pdf_set_annot_color(ctx, a, 3, components.data());
         pdf_update_annot(ctx, a);
         pdf_drop_annot(ctx, a);
@@ -973,12 +961,11 @@ void Document::writeAndReplace(fz_context* ctx, const std::string& target, bool 
     // From here on MuPDF counts this save as done, even if it fails. Until the document is
     // reopened, another incremental save would point at changes the file doesn't have.
     m_needsFullSave = true;
-    char failure[512] = "";
     fz_try(ctx) { pdf_save_document(ctx, m_pdf, temp.c_str(), &options); }
-    fz_catch(ctx) { std::snprintf(failure, sizeof failure, "%s", fz_caught_message(ctx)); }
-    if (failure[0]) {
+    fz_catch(ctx)
+    {
         files::remove(temp);
-        throw MuError(failure);
+        throw MuError(fz_caught_message(ctx));
     }
     try {
         files::replace(temp, target);

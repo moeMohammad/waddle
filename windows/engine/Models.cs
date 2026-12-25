@@ -26,8 +26,8 @@ internal sealed class PageBoundsConverter : JsonConverter<PageBounds>
 {
     public override PageBounds Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
-        var v = JsonSerializer.Deserialize<float[]>(ref reader, options) ?? [];
-        return v.Length == 4 ? new PageBounds(v[0], v[1], v[2], v[3]) : default;
+        var v = JsonSerializer.Deserialize<float[]>(ref reader, options)!;
+        return new PageBounds(v[0], v[1], v[2], v[3]);
     }
 
     public override void Write(Utf8JsonWriter writer, PageBounds value, JsonSerializerOptions options) =>
@@ -60,9 +60,6 @@ public readonly record struct RgbColor(float R, float G, float B)
             return new RgbColor(((value >> 16) & 255) / 255f, ((value >> 8) & 255) / 255f, (value & 255) / 255f);
         return new RgbColor(0, 0, 0);
     }
-
-    public string ToHex() =>
-        $"#{(int)Math.Round(R * 255):X2}{(int)Math.Round(G * 255):X2}{(int)Math.Round(B * 255):X2}";
 }
 
 public enum MarkupKind

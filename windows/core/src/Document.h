@@ -78,7 +78,6 @@ public:
     int pageCount();
     wdl_rect pageBounds(int page);
     std::string pageLabel(int page);
-    std::string title();
     bool isPdf();
 
     void render(int page, const wdl_render_request& request, uint8_t* pixels, int width, int height, int stride);
@@ -98,8 +97,7 @@ public:
     void addMarkup(int page, int kind, const wdl_quad* quads, int count, wdl_color color);
     void addNote(int page, wdl_point position, const char* text, wdl_color color);
     void addFreeText(int page, wdl_rect rect, const char* text, float fontSize, wdl_color color);
-    void addInk(int page, const int* strokeSizes, int strokeCount, const wdl_point* points, int pointCount,
-                float width, wdl_color color);
+    void addInk(int page, const wdl_point* points, int count, float width, wdl_color color);
     void deleteAnnotation(int page, int index);
     void setAnnotationContents(int page, int index, const char* text);
     void moveAnnotation(int page, int index, float dx, float dy);

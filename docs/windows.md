@@ -30,7 +30,7 @@ windows\scripts\install.ps1   # builds, then installs for this user
 
 **Install location:** `%LOCALAPPDATA%\Programs\Waddle`, plus `Waddle.lnk` in the user's Start menu. It needs no admin rights. It also registers Waddle under Explorer's "Open with" in `HKCU\Software\Classes` for the five file types. **Don't change the default PDF app** unless the user asks: the installer only adds `OpenWithProgids` entries, never a type's default.
 
-**Settings:** `%LOCALAPPDATA%\Waddle\settings.json` holds the user's real recent files, session, bookmarks, tool colours and update-check state. Don't touch it. Tests use their own folder.
+**Settings:** `%LOCALAPPDATA%\Waddle\settings.json` holds the user's real recent files, session, bookmarks, tool colours and update-check state. Don't touch it. Tests use their own folder. A file that isn't valid JSON is renamed to `settings.json.damaged`, and Waddle starts with the defaults.
 
 **Network:** Waddle contacts `api.github.com` to check for updates: a few seconds after launch and then hourly, but only once a day after a successful check. It sends nothing but its version, in the User-Agent (`Waddle/<version>`). Turn it off with **Edit → Preferences… → Check for updates automatically**. Help → Check for Updates… still works. See [Updates](#updates).
 
@@ -136,7 +136,7 @@ Much of this follows the Linux app, so `docs/linux.md` is useful background.
 - Mouse moves only read the `_links` cache. The UI thread must not wait for the document lock on every move.
 
 ### MuPDF error handling
-The rules in `core/src/MuContext.h` are the same as on Linux: never `return` out of `fz_try`, don't construct objects with destructors inside it, and make locals read afterwards `volatile`.
+The rules are in `core/src/MuContext.h`: never `return` out of `fz_try`, don't keep an object with a destructor made inside it across a MuPDF call, and make locals read afterwards `volatile`.
 
 ### Rendering & HiDPI
 - `logical scale = zoom * 96/72`, and `physical scale = logical scale * Dpi/96`. A bitmap is created at the window's DPI, then drawn pixel for pixel at a position snapped to physical pixels, so text stays sharp at 125% and 150%.
@@ -175,7 +175,7 @@ Windows adds a problem: it won't rename over a file that's open. So:
 ### Updates
 The shared behaviour is in [shared-spec.md](shared-spec.md). Pure logic is in `engine/Updates.cs`, so the tests reach it. `app/Updater.cs` drives it.
 
-- **Feed:** `UpdateClient` GETs `https://api.github.com/repos/moeMohammad/waddle/releases/latest` with `Accept: application/vnd.github+json` and `User-Agent: Waddle/<version>`, and nothing else (no cookies). `WADDLE_UPDATE_FEED` points it at another URL for trying it by hand, and a `file://` feed works, with `file://` asset URLs. Plain `http` and `file` are refused unless the feed was overridden. `UpdateFeed` parses the JSON, cuts the notes at the `## Downloads` line and turns them into plain text (WinUI has no Markdown view). `ReleaseVersion` compares MAJOR.MINOR.PATCH, and a tag that doesn't parse never counts as newer.
+- **Feed:** `UpdateClient` GETs `https://api.github.com/repos/moeMohammad/waddle/releases/latest` with `Accept: application/vnd.github+json` and `User-Agent: Waddle/<version>`, and nothing else (no cookies). `WADDLE_UPDATE_FEED` points it at another URL for trying it by hand, and a `file://` feed works, with `file://` asset URLs. Plain `http` and `file` are refused unless the feed was overridden. `UpdateFeed` parses the JSON, cuts the notes at the `## Downloads` line and turns them into plain text (WinUI has no Markdown view). `ReleaseVersion` accepts only MAJOR.MINOR.PATCH, and a tag that doesn't parse never counts as newer.
 - **When:** `RunAutomaticChecksAsync` starts from `App.OnLaunched` (not in `--new-window` runs). It runs 5 seconds after launch, then every hour. Each run checks only if `CheckForUpdates` is on and `LastUpdateCheck` is at least 24 hours old. Errors are silent. The automatic prompt waits while a presentation, a full-screen window or a `Dialogs` dialog is open (`App.CanPromptNow`). Then the check time isn't recorded, so the next hourly run asks again. `LastUpdateCheck` is written only after a successful check, never after an error. `SkippedVersion` hides that version from automatic checks only. Help → Check for Updates… always shows its result, errors included.
 - **The prompt:** "Update Available" with **Install and Restart**, **Skip This Version** and **Later**. A copy without `unins000.exe` next to `Waddle.exe` came from the zip. It gets **Open Download Page** instead (only an `https` page from the feed, else the releases page), with the line "This copy was unpacked from the zip, so it can't update itself."
 - **Install:** download `Waddle-<v>-windows-x64-setup.exe` to `%TEMP%\waddle-update-*`, with a progress dialog and Cancel. Then check the asset's `size` and the SHA-256 from the release's `SHA256SUMS`. Any failure deletes the download. Next, `App.PrepareToQuitAsync` runs the usual Save/Discard/Cancel prompt in every window. Cancel there deletes the download and keeps Waddle running. Otherwise it saves the session (every window's tabs, the current window's first), and `UpdateInstall.StartHelper` starts the helper. Then every window closes.

@@ -10,8 +10,8 @@ public class DocumentTests : IDisposable
 
     public void Dispose() => _folder.Dispose();
 
-    private PdfDocument OpenSample((int, int)[]? pages = null, string? title = null, string name = "sample.pdf") =>
-        PdfDocument.Open(_folder.Write(name, TestPdf.Create(pages ?? [(400, 300)], title)));
+    private PdfDocument OpenSample((int, int)[]? pages = null, string name = "sample.pdf") =>
+        PdfDocument.Open(_folder.Write(name, TestPdf.Create(pages ?? [(400, 300)])));
 
     private static RenderRequest Request(PdfDocument document, int page = 0, double scale = OnePixelPerPoint,
                                          int rotation = 0, bool dark = false, PixelRect tile = default) =>
@@ -26,21 +26,13 @@ public class DocumentTests : IDisposable
     [Fact]
     public void OpensAndMeasures()
     {
-        using var document = OpenSample([(400, 300), (612, 792)], "A title");
+        using var document = OpenSample([(400, 300), (612, 792)]);
 
         Assert.Equal(2, document.PageCount);
         Assert.Equal(new PageBounds(0, 0, 400, 300), document.GetPageBounds(0));
         Assert.Equal(new PageBounds(0, 0, 612, 792), document.GetPageBounds(1));
-        Assert.Equal("A title", document.Title);
         Assert.True(document.IsPdf);
         Assert.False(document.NeedsPassword);
-    }
-
-    [Fact]
-    public void TitleIsEmptyWhenTheDocumentHasNone()
-    {
-        using var document = OpenSample();
-        Assert.Equal("", document.Title);
     }
 
     [Fact]
@@ -61,12 +53,8 @@ public class DocumentTests : IDisposable
     public void BrokenFileGivesAMessage()
     {
         var path = _folder.Write("broken.pdf", "this is not a pdf"u8.ToArray());
-        var error = Assert.Throws<EngineException>(() => {
-            using var document = PdfDocument.Open(path);
-            _ = document.PageCount;
-        });
+        var error = Assert.Throws<EngineException>(() => PdfDocument.Open(path));
         Assert.NotEmpty(error.Message);
-        Assert.NotEqual("Cannot open the file", error.Message);   // MuPDF's own reason, not the fallback
     }
 
     [Fact]

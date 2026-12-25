@@ -76,7 +76,7 @@ typedef struct wdl_render_request {
     int32_t tile_height;
 } wdl_render_request;
 
-// The message for the last failed call on this thread. Valid until the next call on it.
+// The message for the last WDL_ERROR on this thread. Valid until the next call on it.
 WDL_API const char* wdl_last_error(void);
 WDL_API void wdl_free(void* memory);
 
@@ -95,7 +95,6 @@ WDL_API wdl_status wdl_finish_open(wdl_document* doc);
 WDL_API wdl_status wdl_page_count(wdl_document* doc, int32_t* count);
 WDL_API wdl_status wdl_page_bounds(wdl_document* doc, int32_t page, wdl_rect* bounds);
 WDL_API wdl_status wdl_page_label(wdl_document* doc, int32_t page, char** label);
-WDL_API wdl_status wdl_title(wdl_document* doc, char** title);   // empty when it has none
 WDL_API wdl_status wdl_is_pdf(wdl_document* doc, int32_t* is_pdf);
 
 // ---- Rendering ---------------------------------------------------------------------------
@@ -147,9 +146,9 @@ WDL_API wdl_status wdl_add_markup(wdl_document* doc, int32_t page, int32_t kind,
 WDL_API wdl_status wdl_add_note(wdl_document* doc, int32_t page, wdl_point position, const char* utf8_text, wdl_color color);
 WDL_API wdl_status wdl_add_free_text(wdl_document* doc, int32_t page, wdl_rect rect, const char* utf8_text,
                                      float font_size, wdl_color color);
-// stroke_sizes[i] is the number of points in stroke i, and points holds all strokes in order.
-WDL_API wdl_status wdl_add_ink(wdl_document* doc, int32_t page, const int32_t* stroke_sizes, int32_t stroke_count,
-                               const wdl_point* points, int32_t point_count, float width, wdl_color color);
+// One stroke through the points.
+WDL_API wdl_status wdl_add_ink(wdl_document* doc, int32_t page, const wdl_point* points, int32_t count,
+                               float width, wdl_color color);
 
 WDL_API wdl_status wdl_delete_annotation(wdl_document* doc, int32_t page, int32_t index);
 WDL_API wdl_status wdl_set_annotation_contents(wdl_document* doc, int32_t page, int32_t index, const char* utf8_text);

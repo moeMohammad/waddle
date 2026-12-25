@@ -40,12 +40,11 @@ public class UpdateFeedTests
 
     [Theory]
     [InlineData("1.2.3", 1, 2, 3)]
-    [InlineData("v0.10.0", 0, 10, 0)]
-    [InlineData(" V12.0.7 ", 12, 0, 7)]
+    [InlineData("0.10.0", 0, 10, 0)]
+    [InlineData("12.0.7", 12, 0, 7)]
     public void VersionsParse(string text, int major, int minor, int patch)
     {
-        Assert.True(ReleaseVersion.TryParse(text, out var version));
-        Assert.Equal(new ReleaseVersion(major, minor, patch), version);
+        Assert.Equal(new Version(major, minor, patch), ReleaseVersion.TryParse(text));
     }
 
     [Theory]
@@ -59,10 +58,12 @@ public class UpdateFeedTests
     [InlineData("-1.2.3")]
     [InlineData("+1.2.3")]
     [InlineData("1. 2.3")]
+    [InlineData("v1.2.3")]
     [InlineData("vv1.2.3")]
+    [InlineData(" 1.2.3")]
     public void BadVersionsDontParse(string? text)
     {
-        Assert.False(ReleaseVersion.TryParse(text, out _));
+        Assert.Null(ReleaseVersion.TryParse(text));
     }
 
     [Theory]
@@ -111,6 +112,14 @@ public class UpdateFeedTests
         Assert.Equal("", release.Notes);
         Assert.Empty(release.Assets);
         Assert.Null(release.PageUrl);
+    }
+
+    [Theory]
+    [InlineData("v0.4.0", "0.4.0")]
+    [InlineData(" V12.0.7 ", "12.0.7")]
+    public void TheVersionIsTheTagWithoutItsV(string tag, string version)
+    {
+        Assert.Equal(version, UpdateFeed.Parse($$"""{ "tag_name": "{{tag}}" }""").Version);
     }
 
     [Theory]
@@ -497,29 +506,6 @@ public class UpdateInstallTests : IDisposable
         var encoded = arguments.IndexOf("-EncodedCommand");
         Assert.True(encoded >= 0 && encoded == arguments.Count - 2);
         Assert.Equal(script, Encoding.Unicode.GetString(Convert.FromBase64String(arguments[^1])));
-    }
-}
-
-public class UpdateSettingsTests : IDisposable
-{
-    private readonly TempFolder _folder = new();
-
-    public void Dispose() => _folder.Dispose();
-
-    [Fact]
-    public void UpdateSettingsRoundTripAndDefaultToChecking()
-    {
-        var path = Path.Combine(_folder.Path, "settings.json");
-        Assert.True(AppSettings.Load(path).CheckForUpdates);
-        Assert.True(AppSettings.Load(_folder.Write("old.json", "{ \"DarkPages\": true }"u8.ToArray())).CheckForUpdates);
-
-        var settings = new AppSettings { CheckForUpdates = false, LastUpdateCheck = 12345, SkippedVersion = "0.3.0" };
-        settings.Save(path);
-        var loaded = AppSettings.Load(path);
-
-        Assert.False(loaded.CheckForUpdates);
-        Assert.Equal(12345, loaded.LastUpdateCheck);
-        Assert.Equal("0.3.0", loaded.SkippedVersion);
     }
 }
 
