@@ -93,10 +93,16 @@ public sealed partial class DocumentView
             session.DrawImage(sharp, size, sharp.Bounds, 1, CanvasImageInterpolation.NearestNeighbor);
             return true;
         }
-        if (BitmapCache.Fallback(request) is { } fallback)
-            session.DrawImage(fallback, destination, fallback.Bounds, 1, CanvasImageInterpolation.Linear);
+        DrawFallback(session, request, destination);
         Request(request, RenderPriority.Visible, dpiScale);
         return _failed.Contains(request);   // a page that can't render mustn't hold up the others
+    }
+
+    /// <summary>The page's last image, scaled, so it doesn't flash white while the new one renders.</summary>
+    private static void DrawFallback(CanvasDrawingSession session, RenderRequest request, Rect destination)
+    {
+        if (BitmapCache.Fallback(request) is { } fallback)
+            session.DrawImage(fallback, destination, fallback.Bounds, 1, CanvasImageInterpolation.Linear);
     }
 
     private void DrawTiles(CanvasDrawingSession session, RenderRequest whole, int width, int height,
@@ -105,8 +111,10 @@ public sealed partial class DocumentView
         var baseRequest = whole with { Scale = whole.Scale * TileBaseSize / Math.Max(width, height) };
         if (BitmapCache.Sharp(baseRequest) is { } image)
             session.DrawImage(image, destination, image.Bounds, 1, CanvasImageInterpolation.Linear);
-        else
+        else {
+            DrawFallback(session, baseRequest, destination);
             Request(baseRequest, RenderPriority.Visible, dpiScale);
+        }
 
         var visibleLeft = Math.Max(0, -x * dpiScale);
         var visibleTop = Math.Max(0, -y * dpiScale);
