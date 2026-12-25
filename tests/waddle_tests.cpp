@@ -179,6 +179,7 @@ private slots:
     void mouseMoveKeepsStatusMessages();
     void sessionCoversEveryWindow();
     void pageLabels();
+    void brokenPageLabels();
     void signatureDetection();
     void searchOptions();
     void annotationDetailsAndEdits();
@@ -1242,6 +1243,26 @@ void WaddleTests::pageLabels()
     auto plain = openDoc(makePdf(QStringLiteral("nolabels.pdf"), 2));
     QCOMPARE(plain->pageLabel(1), QStringLiteral("2"));
     QCOMPARE(plain->pageForLabel(QStringLiteral("2")), 1);
+}
+
+void WaddleTests::brokenPageLabels()
+{
+    const auto open = [&](const QString& name, const QString& labels) {
+        const QString page = QStringLiteral("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>");
+        return openDoc(writeRawPdf(name, {
+            QStringLiteral("<< /Type /Catalog /Pages 2 0 R /PageLabels 5 0 R >>"),
+            QStringLiteral("<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>"), page, page, labels}));
+    };
+    // MuPDF recurses without end into a tree that contains itself.
+    for (const char* labels : {"<< /Kids [5 0 R] >>", "<< /Kids [5 0 R 5 0 R] /Nums [0 << /S /r >>] >>"}) {
+        auto doc = open(QStringLiteral("labels-loop.pdf"), QString::fromLatin1(labels));
+        QCOMPARE(doc->pageCount(), 2);
+        QCOMPARE(doc->pageLabel(1), QStringLiteral("2"));
+    }
+    // A label of nothing but a byte order mark.
+    auto doc = open(QStringLiteral("labels-bom.pdf"), QStringLiteral("<< /Nums [0 << /P <FEFFFEFF> >> 1 << /S /r >>] >>"));
+    QCOMPARE(doc->pageLabel(0), QStringLiteral("1"));
+    QCOMPARE(doc->pageLabel(1), QStringLiteral("i"));
 }
 
 void WaddleTests::signatureDetection()

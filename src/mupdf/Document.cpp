@@ -44,7 +44,28 @@ inline void colorToFloats(const QColor& c, float out[3])
     out[2] = float(c.blueF());
 }
 
-QRectF boundPage(fz_context* ctx, fz_document* doc, int i, QString* label)
+// MuPDF follows the /Kids of the page label tree without a limit. A tree that
+// refers to itself overflows the stack, which fz_try can't catch.
+bool labelTreeEnds(fz_context* ctx, pdf_obj* node, int depth, int* nodesLeft)
+{
+    if (depth > 50 || --*nodesLeft < 0) return false;
+    pdf_obj* kids = pdf_dict_get(ctx, node, PDF_NAME(Kids));
+    for (int i = 0; i < pdf_array_len(ctx, kids); ++i)
+        if (!labelTreeEnds(ctx, pdf_array_get(ctx, kids, i), depth + 1, nodesLeft)) return false;
+    return true;
+}
+
+bool canReadLabels(fz_context* ctx, pdf_document* pdf)
+{
+    if (!pdf) return true;
+    int nodesLeft = 10000;
+    volatile bool ok = false;
+    fz_try(ctx) { ok = labelTreeEnds(ctx, pdf_dict_getp(ctx, pdf_trailer(ctx, pdf), "Root/PageLabels"), 0, &nodesLeft); }
+    fz_catch(ctx) { ok = false; }
+    return ok;
+}
+
+QRectF boundPage(fz_context* ctx, fz_document* doc, int i, bool readLabel, QString* label)
 {
     fz_page* volatile page = nullptr;
     fz_rect r = fz_empty_rect;
@@ -53,7 +74,7 @@ QRectF boundPage(fz_context* ctx, fz_document* doc, int i, QString* label)
     {
         page = fz_load_page(ctx, doc, i);
         r = fz_bound_page(ctx, page);
-        fz_page_label(ctx, page, buf, sizeof buf);
+        if (readLabel) fz_page_label(ctx, page, buf, sizeof buf);
     }
     fz_always(ctx) { fz_drop_page(ctx, page); }
     fz_catch(ctx)
@@ -61,7 +82,8 @@ QRectF boundPage(fz_context* ctx, fz_document* doc, int i, QString* label)
         r = fz_empty_rect;
         buf[0] = 0;
     }
-    *label = buf[0] ? QString::fromUtf8(buf) : QString::number(i + 1);
+    *label = QString::fromUtf8(buf);   // drops a byte order mark, which may be all there is
+    if (label->isEmpty()) *label = QString::number(i + 1);
     if (fz_is_empty_rect(r) || r.x1 - r.x0 < 1 || r.y1 - r.y0 < 1)
         r = fz_make_rect(0, 0, 612, 792);   // US Letter as a fallback for broken pages
     return toQ(r);
@@ -316,11 +338,13 @@ void Document::measurePages()
     volatile int n = 0;
     QRectF first;
     QString firstLabel;
+    bool readLabels = false;
     {
         std::lock_guard lk(m_mutex);
         MU_TRY(ctx, n = fz_count_pages(ctx, m_doc));
         if (n <= 0) throw MuError("The document has no pages");
-        first = boundPage(ctx, m_doc, 0, &firstLabel);
+        readLabels = canReadLabels(ctx, m_pdf);
+        first = boundPage(ctx, m_doc, 0, readLabels, &firstLabel);
     }
     const int count = n;
     // Cache keys contain the version, so a reload must never reuse one: the
@@ -336,7 +360,7 @@ void Document::measurePages()
         b[0] = first;
         labels[0] = firstLabel;
         std::lock_guard lk(m_mutex);
-        for (int i = 1; i < count; ++i) b[i] = boundPage(ctx, m_doc, i, &labels[i]);
+        for (int i = 1; i < count; ++i) b[i] = boundPage(ctx, m_doc, i, readLabels, &labels[i]);
         m_bounds = b;
         m_labels = usefulLabels(labels);
         return;
@@ -348,7 +372,7 @@ void Document::measurePages()
     m_labels.clear();
     std::weak_ptr<Document> weak = weak_from_this();
     QPointer<Document> self(this);
-    QThreadPool::globalInstance()->start([weak, self, count, gen] {
+    QThreadPool::globalInstance()->start([weak, self, count, gen, readLabels] {
         QVector<QRectF> b(count);
         QVector<QString> labels(count);
         for (int i = 0; i < count; ++i) {
@@ -357,7 +381,7 @@ void Document::measurePages()
             fz_context* c = MuContext::get();
             std::lock_guard lk(d->m_mutex);
             if (!d->m_doc) return;
-            b[i] = boundPage(c, d->m_doc, i, &labels[i]);
+            b[i] = boundPage(c, d->m_doc, i, readLabels, &labels[i]);
         }
         QMetaObject::invokeMethod(
             qApp,   // always alive; `self` is checked on the UI thread
