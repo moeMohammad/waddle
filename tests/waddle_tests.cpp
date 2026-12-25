@@ -25,6 +25,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
+#include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
@@ -202,6 +203,7 @@ private slots:
     void updateDownloadVerifiesChecksum();
     void updateReplacesAppImage();
     void zoomShortcutsAndBox();
+    void settingsReachEveryWindow();
     void mainWindowScreenshot();
     void updateInstallAndRestart();   // last: it quits every window
 
@@ -2106,6 +2108,39 @@ void WaddleTests::zoomShortcutsAndBox()
     QCOMPARE(box->currentText(), QStringLiteral("800%"));
     type(QStringLiteral("fit p"));   // completed to Fit Page
     QCOMPARE(view->zoomMode(), DocumentView::ZoomMode::FitPage);
+}
+
+static QAction* actionWithText(const QWidget& w, const QString& text)
+{
+    for (QAction* a : w.actions())
+        if (a->text().remove(QLatin1Char('&')) == text) return a;
+    return nullptr;
+}
+
+void WaddleTests::settingsReachEveryWindow()
+{
+    MainWindow a, b;
+    a.show();
+    b.show();
+    QAction* darkA = actionWithText(a, QStringLiteral("Dark Pages"));
+    QAction* darkB = actionWithText(b, QStringLiteral("Dark Pages"));
+    QVERIFY(!darkB->isChecked());
+    darkA->trigger();
+    QVERIFY(darkB->isChecked());
+    darkB->trigger();
+    QVERIFY(!darkA->isChecked());
+
+    actionWithText(a, QStringLiteral("Pen"))->setEnabled(true);   // disabled without a document
+    actionWithText(b, QStringLiteral("Pen"))->setEnabled(true);
+    actionWithText(a, QStringLiteral("Pen"))->trigger();
+    actionWithText(b, QStringLiteral("Pen"))->trigger();
+    auto* widthA = a.findChild<QDoubleSpinBox*>();
+    auto* widthB = b.findChild<QDoubleSpinBox*>();
+    const double before = widthA->value();
+    widthA->setValue(before + 5);
+    QCOMPARE(widthB->value(), before + 5);
+    widthB->setValue(before);
+    QCOMPARE(widthA->value(), before);
 }
 
 void WaddleTests::mainWindowScreenshot()

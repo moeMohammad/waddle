@@ -170,8 +170,10 @@ void MainWindow::createActions()
     m_dark = make(tr("&Dark Pages"), {"weather-clear-night", "color-mode-invert-text"}, QKeySequence(Qt::CTRL | Qt::Key_D),
                   [this](bool on) {
                       Settings::setDarkMode(on);
-                      for (MainWindow* w : g_windows)
+                      for (MainWindow* w : g_windows) {
+                          w->m_dark->setChecked(on);
                           for (int i = 0; i < w->m_tabs->count(); ++i) w->tabAt(i)->view()->setDarkMode(on);
+                      }
                   });
     m_dark->setCheckable(true);
     m_dark->setChecked(Settings::darkMode());
@@ -441,6 +443,8 @@ void MainWindow::createToolBar()
         if (currentTool() == ToolMode::FreeText) ToolOptions::instance().fontSize = v;
         else ToolOptions::instance().penWidth = v;
         Settings::saveToolOptions();
+        for (MainWindow* w : g_windows)
+            if (w != this) w->updateColorButton();   // here it would rewrite the number being typed
     });
     tb->addWidget(m_widthBox);
     tb->addSeparator();
@@ -705,7 +709,7 @@ void MainWindow::chooseToolColor()
     if (!c.isValid()) return;
     ToolOptions::instance().colors[int(tool)] = c;
     Settings::saveToolOptions();
-    updateColorButton();
+    for (MainWindow* w : g_windows) w->updateColorButton();
 }
 
 // ---------------------------------------------------------------- presentation & window
