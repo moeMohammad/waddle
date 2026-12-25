@@ -24,6 +24,7 @@ public sealed partial class DocumentTab : UserControl, IDisposable
     private long _lastSaveTicks;
     private bool _signatureWarningShown;
     private bool _saving;
+    private int _edits;                  // counts annotation changes, to spot those made during a save
     private static bool s_asking;        // a close prompt is open in some window
 
     public DocumentTab(PdfDocument document, PageBounds[] pages, bool isPdf, WindowId window)
@@ -138,6 +139,7 @@ public sealed partial class DocumentTab : UserControl, IDisposable
     private void OnAnnotationsChanged(int page)
     {
         IsModified = true;
+        ++_edits;
         RefreshHistory();
         SidePanel.OnAnnotationsChanged(page);
         StateChanged?.Invoke();
@@ -209,6 +211,7 @@ public sealed partial class DocumentTab : UserControl, IDisposable
         if (_saving) return false;
         _saving = true;
         _lastSaveTicks = Environment.TickCount64;
+        var edits = _edits;
         try {
             await Task.Run(write);
         } catch (EngineException error) {
@@ -218,7 +221,7 @@ public sealed partial class DocumentTab : UserControl, IDisposable
             _saving = false;
         }
         _lastSaveTicks = Environment.TickCount64;
-        IsModified = false;
+        IsModified = _edits != edits;   // an edit made meanwhile isn't in the file
         RefreshHistory();
         View.ClearAnnotationSelection();
         View.AllPagesChanged();
