@@ -148,6 +148,7 @@ public sealed partial class DocumentView
     private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
     {
         Focus(FocusState.Pointer);
+        e.Handled = true;   // or a ScrollViewer around the view takes the focus when the button is released
         var point = e.GetCurrentPoint(PageCanvas);
         var properties = point.Properties;
         if (properties.IsXButton1Pressed) {
