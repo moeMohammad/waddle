@@ -84,6 +84,25 @@ final class SavingTests: XCTestCase {
                        ["First", "Second"])
     }
 
+    // MARK: Changed by another program
+
+    /// AppKit asks this itself, as long as `fileModificationDate` is left alone when the file changes.
+    @MainActor func testSavingAsksBeforeReplacingANewerFile() throws {
+        let (doc, _, url) = try open(TestPDF.blank(pages: 1))
+        doc.updateChangeCount(.changeDone)
+        XCTAssertTrue(TestPDF.blank(pages: 3).write(to: url))
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 60)], ofItemAtPath: url.path)
+        let newer = try Data(contentsOf: url)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 1))   // the file watcher notices
+
+        let window = try XCTUnwrap(doc.windowForSheet)
+        doc.save(nil)
+        wait { window.attachedSheet != nil }
+        XCTAssertNotNil(window.attachedSheet)
+        XCTAssertEqual(try Data(contentsOf: url), newer)
+        if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) }
+    }
+
     // MARK: Signatures
 
     @MainActor func testEverySaveWarnsAboutSignaturesOnce() throws {

@@ -11,6 +11,26 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 - Linux: resizing the window or sidebar and pinch-zooming use far less CPU and memory, and the page sharpens sooner afterwards.
 - Linux: saving no longer renders the open pages and thumbnails again.
 - Windows: closing a tab frees the memory its pages used, up to about 430 MB.
+- Linux, Windows: if another program changed a PDF since you opened it, saving asks whether to overwrite it, save as a new file or cancel. Before, the newer version was replaced without a word.
+- Linux: saving no longer damages a PDF that another program rewrote while it was open.
+- Linux, Windows: saving again after a failed save, for example on a full disk, no longer writes a broken PDF.
+- Linux: Save as PDF replaces an existing file only once the new one is complete, so cancelling or running out of space keeps the old file. You can also save over the PDF you have open.
+- Linux: saving no longer scrolls the view back to the top of the page.
+- Linux: a failed annotation export or deletion now says so.
+- Linux: a printer that ignores the chosen orientation no longer cuts off the side of the page.
+- macOS: text in a sticky note that is still open is now saved when you save, close or quit.
+- macOS: opening a second sticky note right after typing in another no longer loses text.
+- macOS: closing or quitting now warns before saving a PDF with signature fields, as Save already did.
+- macOS: a page whose printed page number is empty now shows its position in the file instead.
+- macOS: if an update can't start installing after Waddle quits, the next launch says so and offers the download page.
+- Windows: Ctrl+Q and File → Quit ask about unsaved annotations and remember your open tabs, like closing the window does.
+- Windows: annotations made while a save is running are no longer treated as saved.
+- Windows: a save that is interrupted while replacing the file can no longer lose the PDF.
+- Windows: no more crashes when you press Escape while selecting text, use Find Next after a file reloads with fewer pages, or open a PDF with very tall pages.
+- Windows: a PDF that's still being written no longer breaks its open tab.
+- Windows: in documents over 300 pages with mixed page sizes, thumbnails, presentations and printing use each page's own size.
+- Windows: a page whose annotations can't be read no longer hides those on later pages.
+- Windows: Waddle says so when it can't save its settings, open a link or install an update. A damaged settings file is kept as `settings.json.damaged`.
 
 ## [0.2.1] - 2026-12-24
 
