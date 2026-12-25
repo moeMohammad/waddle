@@ -292,12 +292,13 @@ final class UpdateTests: XCTestCase {
     // MARK: Settings migration (a test suite, never the app's domain)
 
     @MainActor func testSettingsMigrationCopiesMissingKeysOnce() throws {
-        let suite = "WaddleTests.migration.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("WaddleTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
+        // A path keeps the plist in this folder. A plain name would leave an empty one in ~/Library/Preferences.
+        let suite = dir.appendingPathComponent("settings").path
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
 
         let plist = dir.appendingPathComponent("old.plist")
         XCTAssertEqual(SettingsMigration.migrate(from: plist, into: defaults, domain: suite), [], "no old settings")
