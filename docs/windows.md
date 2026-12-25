@@ -148,7 +148,8 @@ The rules are in `core/src/MuContext.h`: never `return` out of `fz_try`, don't k
 - `GlideBy` is for wheel and key scrolling: it eases towards a target, frame by frame, on `CompositionTarget.Rendering`. `ScrollTo` jumps, and cancels any glide. Scrollbars, panning and page jumps use it.
 - `SetScroll` runs every frame while gliding, so it only sets the bars' values. Setting a bar's range or visibility would trigger a layout pass each time.
 - Anything that runs on a page change runs during scrolling, so it must not wait for the document lock. `DocumentTab.CanUndo` and `CanRedo` are cached for that reason.
-- `PagesAhead` renders beyond the visible pages, so a glide reaches sharp pages. It waits until the visible pages are sharp, so zooming and resizing don't render neighbours at sizes that are only passed through.
+- `PagesAhead` renders beyond the visible pages, so a glide reaches sharp pages. It waits until the visible pages are sharp, so zooming and resizing don't render neighbours at sizes that are only passed through. It also stops at what fits in `BitmapCache` beside the visible pages, or the images would push each other out and rendering would never end.
+- The current page is the one in the middle of the view, except after `GoToPage`: then it's the page asked for, until the user scrolls. Otherwise a short page would never be the current one, and reopening a file would move ahead each time.
 
 ### Printing
 `DocumentPrinter.cs` uses `PrintManagerInterop` (`GetForWindow` and `ShowPrintUIForWindowAsync`) with Win2D's `CanvasPrintDocument`, which gives the native Windows print dialog with live print preview, orientation and custom page ranges in an unpackaged app. Each page is rendered by MuPDF on a worker thread (capped at 150 DPI for preview and 300 DPI for printing), fitted and centred upright inside the printer's printable area by `PrintLayout.FitPage`. Annotations print, and dark pages don't. `Print.cpp` (GDI via `PrintDlgEx`) stays as a fallback if `PrintManager.IsSupported()` is false, and for the headless `PrintingTests`.
@@ -170,6 +171,13 @@ Windows adds a problem: it won't rename over a file that's open. So:
 - The user can keep annotating while a save runs. `DocumentTab` counts edits, so one made meanwhile leaves the tab marked as unsaved.
 - Saves keep encrypted files encrypted, with the remembered password reopening them.
 
+### Reloading
+`DocumentTab.OnFileChangedAsync` is the one place that replaces an open document's contents.
+- It waits, trying again every 400 ms, while a text box, a drag, a dialog or a menu is open, because those point into the pages as they are.
+- The tab ignores the pointer while the file is read. An annotation made then would be lost.
+- `DocumentView.DocumentReloaded` clears the selections and lays out the new pages around the same spot. Then the search runs again and `SetLabels` rebuilds the sidebar.
+- The sidebar's annotation list is read in the background, so a row's index can be out of date. `Sidebar.CurrentIndex` finds the annotation by its contents before anything is done to it.
+
 ### Updates
 The shared behaviour is in [shared-spec.md](shared-spec.md). Pure logic is in `engine/Updates.cs`, so the tests reach it. `app/Updater.cs` drives it.
 
@@ -180,7 +188,7 @@ The shared behaviour is in [shared-spec.md](shared-spec.md). Pure logic is in `e
 - **The helper** is Windows PowerShell from System32, started hidden with the script as `-EncodedCommand`, so paths never pass through command-line quoting. Inside the script they're single-quoted (`QuotePowerShell` doubles `'` and the typographic quotes PowerShell also accepts). It waits for every `Waddle` process with this one's id or this `Waddle.exe` path, then runs the installer with `/SILENT /SUPPRESSMSGBOXES /NORESTART` and waits for it. It deletes the download and starts `Waddle.exe` again, which restores the session the normal way. It relaunches even if the install failed. Then it shows a message with the installer's exit code or the reason it couldn't start. That comes last, so an open message can't keep Waddle closed, and only once Waddle's window is up, which would otherwise cover it. Every code but 0 counts, including 5: that's Cancel, but also what Setup ends with when a file is in use and `/SUPPRESSMSGBOXES` answers for the user. `waddle.iss` keeps `CloseApplications=no` and `skipifsilent` on its `[Run]` entry for this, so interactive installs are unchanged.
 
 ### UI conventions
-- Every command is a menu item in `BuildMenus`, so its shortcut works everywhere. Tool letters (S H U K N T P E) are handled in `DocumentView.OnKeyDown`, not as accelerators, so they can't swallow typing in the find bar. Keys typed into the page's text box bubble up to that handler too, so it does nothing while `_editor` is open.
+- Every command is a menu item in `BuildMenus`, so its shortcut works everywhere. Tool letters (S H U K N T P E) are handled in `DocumentView.OnKeyDown`, not as accelerators, so they can't swallow typing in the find bar. Keys typed into the page's text box bubble up to that handler too, so it does nothing while `_editor` is open. It also leaves every key pressed with Alt, Ctrl or Win alone, because menu shortcuts only run for keys nothing handled.
 - The tab title prefix `• ` means unsaved changes. Closing a tab or window and quitting prompt Save/Discard/Cancel (`DocumentTab.MaybeSaveAsync`), which commits a text box still being typed first. It asks one question at a time: closing something else unsaved while the prompt is open does nothing.
 - `Window.Close()` skips `AppWindow.Closing`, so it closes without a prompt and without saving the session. File → Quit goes through `App.QuitAsync`, which prompts in every window first, like the updater.
 - Show dialogs through `Dialogs`, because WinUI throws on a second `ContentDialog` while one is open.
@@ -196,6 +204,7 @@ Each of these has already cost time here:
 - The XAML compiler generates setters for the public properties of types used in XAML, which fails on `readonly record struct`s such as `PageBounds`. Keep those `internal` on XAML-facing classes.
 - Some names clash with WinUI types, such as `ZoomMode` and `Rotation`. Use an alias or another name.
 - WinUI ignores mouse messages posted to its window, so tests can't click that way. Key messages do work.
+- **Mark pointer presses on the page as handled.** Otherwise a `ScrollViewer` around the view takes the keyboard focus when the button is released, and tool letters stop working.
 - **Typed keys bubble out of a `TextBox`,** letters included, to every parent's `KeyDown`. A multi-line `TextBox` also keeps Enter from its own `KeyDown`, so use `PreviewKeyDown` for shortcuts on one.
 - **A `TextBox`'s focused look ignores `Foreground` and `Background`.** Override `TextControlForegroundFocused` and `TextControlBackgroundFocused` in its `Resources`.
 - **`LostFocus` arrives after the element has gone,** so a handler must check that it still applies to the current box.
