@@ -99,9 +99,11 @@ internal sealed class DocumentPrinter : IDisposable
         if (_disposed) return;
 
         switch (completion) {
-        case PrintTaskCompletion.Submitted:
+        // Windows calls a job that stopped partway submitted too.
+        case PrintTaskCompletion.Submitted when session.Error == null:
             _showMessage($"Sent {session.Title} to the printer");
             break;
+        case PrintTaskCompletion.Submitted:
         case PrintTaskCompletion.Failed:
             await _showError("Printing failed", session.Error ?? "The document could not be printed.");
             break;
@@ -132,6 +134,7 @@ internal sealed class DocumentPrinter : IDisposable
         private readonly int _initialPage;
         private readonly Action _onPrintingStarted;
         private bool _firstOptions = true;
+        private int _running;   // preview and print handlers that haven't finished
         private bool _disposed;
 
         public PrintSession(PdfDocument document, PageBounds[] pages, int initialPage, string title, Action onPrintingStarted)
@@ -151,6 +154,7 @@ internal sealed class DocumentPrinter : IDisposable
         public PageBounds[] Pages { get; }
         public string Title { get; }
         public CanvasPrintDocument PrintDocument { get; }
+        /// <summary>Why the printout is incomplete, or null if it isn't.</summary>
         public string? Error { get; private set; }
 
         private void OnPrintTaskOptionsChanged(CanvasPrintDocument sender, CanvasPrintTaskOptionsChangedEventArgs args)
@@ -166,31 +170,30 @@ internal sealed class DocumentPrinter : IDisposable
         private async void OnPreview(CanvasPrintDocument sender, CanvasPreviewEventArgs args)
         {
             var deferral = args.GetDeferral();
+            ++_running;
             try {
                 if (_disposed) return;
                 var pageIndex = (int)args.PageNumber - 1;
                 if (pageIndex < 0 || pageIndex >= Pages.Length) return;
 
                 var desc = args.PrintTaskOptions.GetPageDescription(args.PageNumber);
-                var placement = Fit(pageIndex, desc, PrintLayout.MaxPreviewDpi);
-                if (placement.IsEmpty) return;
-
-                var image = await RenderAsync(pageIndex, placement);
-                if (_disposed) return;
+                var (image, placement) = await RenderAsync(pageIndex, desc, PrintLayout.MaxPreviewDpi);
+                if (_disposed || image == null) return;
 
                 DrawPage(args.DrawingSession, image, placement);
             } catch (ObjectDisposedException) {
                 // The tab closed during the preview.
-            } catch (EngineException error) {
-                Error ??= error.Message;
+            } catch (EngineException) {
+                // The page stays blank, and printing it says why.
             } finally {
-                deferral.Complete();
+                Finish(deferral);
             }
         }
 
         private async void OnPrint(CanvasPrintDocument sender, CanvasPrintEventArgs args)
         {
             var deferral = args.GetDeferral();
+            ++_running;
             try {
                 if (_disposed) return;
                 _onPrintingStarted();
@@ -204,41 +207,48 @@ internal sealed class DocumentPrinter : IDisposable
                 var printerDpi = Math.Max(firstDesc.DpiX, firstDesc.DpiY);
                 args.Dpi = (float)(printerDpi > 0 ? Math.Min(PrintLayout.MaxPrintDpi, printerDpi) : PrintLayout.MaxPrintDpi);
 
+                var failed = 0;
+                var firstFailure = "";
                 for (var i = 0; i < pageIndices.Length; ++i) {
                     if (_disposed) return;
                     var pageIndex = pageIndices[i];
                     var desc = options.GetPageDescription((uint)(i + 1));
-                    var placement = Fit(pageIndex, desc, PrintLayout.MaxPrintDpi);
-                    if (placement.IsEmpty) continue;
+                    try {
+                        var (image, placement) = await RenderAsync(pageIndex, desc, PrintLayout.MaxPrintDpi);
+                        if (_disposed) return;
+                        if (image == null) continue;
 
-                    var image = await RenderAsync(pageIndex, placement);
-                    if (_disposed) return;
-
-                    using var drawingSession = args.CreateDrawingSession();
-                    DrawPage(drawingSession, image, placement);
+                        using var drawingSession = args.CreateDrawingSession();
+                        DrawPage(drawingSession, image, placement);
+                    } catch (EngineException error) {
+                        if (failed++ == 0) firstFailure = $"page {pageIndex + 1}: {error.Message}";
+                    }
                 }
+                if (failed > 0)
+                    Error = $"{failed} of {pageIndices.Length} pages couldn't be printed. The first was {firstFailure}";
             } catch (ObjectDisposedException) {
-                // The tab closed while it printed.
-            } catch (EngineException error) {
-                Error = error.Message;
+                Error = "The document was closed before all its pages were printed.";
             } finally {
-                deferral.Complete();
+                Finish(deferral);
             }
         }
 
-        private PrintPagePlacement Fit(int pageIndex, PrintPageDescription desc, double maxDpi)
+        /// <summary>The image is null if the paper has no room for the page.</summary>
+        private Task<(RenderedImage? Image, PrintPagePlacement Placement)> RenderAsync(
+            int pageIndex, PrintPageDescription desc, double maxDpi)
         {
             var imageable = new ViewRect(desc.ImageableRect.X, desc.ImageableRect.Y,
                                          desc.ImageableRect.Width, desc.ImageableRect.Height);
             var paper = new Waddle.Engine.Size(desc.PageSize.Width, desc.PageSize.Height);
-            return PrintLayout.FitPage(Pages[pageIndex], imageable, paper, Math.Max(desc.DpiX, desc.DpiY), maxDpi);
-        }
-
-        private Task<RenderedImage> RenderAsync(int pageIndex, PrintPagePlacement placement)
-        {
-            var request = new RenderRequest(_document.Uid, pageIndex, Pages[pageIndex],
-                                            placement.RenderScale, Rotation: 0, Dark: false);
-            return Task.Run(() => _document.Render(request));
+            return Task.Run<(RenderedImage?, PrintPagePlacement)>(() => {
+                // Not from Pages: a long document may still be being measured, or the file may have changed.
+                var bounds = _document.GetPageBounds(pageIndex);
+                var placement = PrintLayout.FitPage(bounds, imageable, paper, Math.Max(desc.DpiX, desc.DpiY), maxDpi);
+                if (placement.IsEmpty) return (null, placement);
+                var request = new RenderRequest(_document.Uid, pageIndex, bounds,
+                                                placement.RenderScale, Rotation: 0, Dark: false);
+                return (_document.Render(request), placement);
+            });
         }
 
         private static void DrawPage(CanvasDrawingSession session, RenderedImage image, PrintPagePlacement placement)
@@ -259,7 +269,20 @@ internal sealed class DocumentPrinter : IDisposable
             PrintDocument.PrintTaskOptionsChanged -= OnPrintTaskOptionsChanged;
             PrintDocument.Preview -= OnPreview;
             PrintDocument.Print -= OnPrint;
-            PrintDocument.Dispose();
+            if (_running == 0) DisposePrintDocument();
         }
+
+        private void Finish(CanvasPrintDeferral deferral)
+        {
+            deferral.Complete();
+            if (--_running == 0 && _disposed) DisposePrintDocument();
+        }
+
+        /// <summary>
+        /// Win2D draws the page after its deferral completes, from the same queue at normal priority,
+        /// and crashes if the document has been disposed by then.
+        /// </summary>
+        private void DisposePrintDocument() =>
+            DispatcherQueue.GetForCurrentThread().TryEnqueue(DispatcherQueuePriority.Low, PrintDocument.Dispose);
     }
 }
