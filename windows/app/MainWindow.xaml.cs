@@ -720,12 +720,29 @@ public sealed partial class MainWindow : Window
         if (e.DataView.Contains(StandardDataFormats.StorageItems)) e.AcceptedOperation = DataPackageOperation.Copy;
     }
 
+    private static async Task<StorageFile[]> DroppedFilesAsync(DragEventArgs e)
+    {
+        var deferral = e.GetDeferral();
+        try {
+            return (await e.DataView.GetStorageItemsAsync()).OfType<StorageFile>().ToArray();
+        } finally {
+            deferral.Complete();
+        }
+    }
+
     private async void OnDrop(object sender, DragEventArgs e)
     {
         if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
-        var deferral = e.GetDeferral();
-        var items = await e.DataView.GetStorageItemsAsync();
-        deferral.Complete();
-        await OpenFilesAsync(items.OfType<StorageFile>().Select(file => file.Path));
+        StorageFile[] files;
+        try {
+            files = await DroppedFilesAsync(e);
+        } catch (Exception error) {   // any error of the program the files come from
+            await Dialogs.Message(Root.XamlRoot, "Waddle can't open what you dropped", error.Message);
+            return;
+        }
+        await OpenFilesAsync(files.Select(file => file.Path).Where(path => path.Length > 0));
+        // Such as a mail attachment, or a file inside a zip.
+        foreach (var file in files.Where(file => file.Path.Length == 0))
+            await Dialogs.Message(Root.XamlRoot, $"Waddle can't open {file.Name}", "It isn't saved in a folder yet. Save it first, then open that copy.");
     }
 }
