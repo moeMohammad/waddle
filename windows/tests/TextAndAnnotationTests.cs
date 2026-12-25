@@ -537,6 +537,7 @@ public class AnnotationTests : IDisposable
         CreateJunction(link, folder);
         Assert.False(document.ChangedOnDisk);   // the new file is this document's own
         document.Save();
+        Directory.Delete(link);   // the recursive delete of the test folder fails on a junction
         Assert.Equal(1, document.PageCount);
         using var reopened = Open(path);
         Assert.Equal(1, reopened.PageCount);
