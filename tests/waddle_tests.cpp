@@ -942,6 +942,15 @@ void WaddleTests::saveAsksBeforeReplacingNewerFile()
     QCOMPARE(tab->document()->annotations(0).size(), 1);
     QVERIFY(!isDamaged(path));
 
+    // Only different contents count, not a new time or inode.
+    const QByteArray saved = readFile(path);
+    QTest::qWait(20);   // file times are only this exact
+    rewriteInPlace(path, saved);
+    QVERIFY(!tab->document()->changedOnDisk());
+    rewriteInPlace(path, QByteArray(saved.size(), 'x'));
+    QVERIFY(tab->document()->changedOnDisk());
+    rewriteInPlace(path, saved);
+
     // A file that is gone has nothing to lose: the save puts it back.
     asked.clear();
     QVERIFY(tab->document()->addNote(1, QPointF(50, 50), QStringLiteral("again"), Qt::yellow));
