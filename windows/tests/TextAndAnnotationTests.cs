@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Waddle.Engine;
 
 namespace Waddle.Tests;
@@ -512,6 +513,44 @@ public class AnnotationTests : IDisposable
     }
 
     [Fact]
+    public async Task ASaveThatFailsAfterTheSwapCanBeRepeated()
+    {
+        // The document is open through a link that disappears while it saves, so the new file is
+        // written and swapped in, but reading it back fails.
+        var folder = Directory.CreateDirectory(Path.Combine(_folder.Path, "real")).FullName;
+        var path = Path.Combine(folder, "sample.pdf");
+        File.Move(Sample(), path);
+        var link = Path.Combine(_folder.Path, "link");
+        CreateJunction(link, folder);
+        using var document = Open(Path.Combine(link, "sample.pdf"));
+        document.AddNote(0, new PagePoint(50, 50), "Note", s_red);
+
+        Task save;
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)) {   // holds up the swap
+            save = Task.Run(document.Save);
+            Assert.True(SpinWait.SpinUntil(() => File.Exists(path + ".waddle-tmp"), TimeSpan.FromSeconds(30)));
+            Directory.Delete(link);
+        }
+        await Assert.ThrowsAsync<EngineException>(() => save);
+        Assert.Single(document.GetAnnotations(0));
+
+        CreateJunction(link, folder);
+        document.Save();
+        Assert.Equal(1, document.PageCount);
+        using var reopened = Open(path);
+        Assert.Equal(1, reopened.PageCount);
+        Assert.Single(reopened.GetAnnotations(0));
+    }
+
+    // Unlike a symbolic link, a junction needs no administrator rights.
+    private static void CreateJunction(string link, string target)
+    {
+        using var process = Process.Start(new ProcessStartInfo("cmd.exe", ["/c", "mklink", "/J", link, target]) { RedirectStandardOutput = true })!;
+        process.WaitForExit();
+        Assert.Equal(0, process.ExitCode);
+    }
+
+    [Fact]
     public void SavingKeepsEncryptedFilesEncrypted()
     {
         var path = _folder.Write("locked.pdf", TestPdf.Create([(400, 300)], userPassword: "secret"));
@@ -564,6 +603,20 @@ public class AnnotationTests : IDisposable
         Assert.Throws<EngineException>(document.Reload);
 
         Assert.Equal(1, document.PageCount);
+    }
+
+    [Fact]
+    public void ReloadingAHalfWrittenFileKeepsTheOpenDocument()
+    {
+        var path = Sample();
+        using var document = Open(path);
+        document.AddNote(0, new PagePoint(50, 50), "Note", s_red);
+        File.WriteAllBytes(path, TestPdf.CreateUnfinished());
+
+        Assert.Throws<EngineException>(document.Reload);
+
+        Assert.Equal(1, document.PageCount);
+        Assert.Single(document.GetAnnotations(0));
     }
 
     [Fact]

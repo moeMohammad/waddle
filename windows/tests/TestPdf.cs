@@ -66,6 +66,10 @@ internal static class TestPdf
         return writer.Finish(4 + pages.Length * 2, false);
     }
 
+    /// <summary>The start of a PDF that is still being written: a page, but no catalog yet. MuPDF opens it with 0 pages.</summary>
+    public static byte[] CreateUnfinished() => Encoding.ASCII.GetBytes(
+        "%PDF-1.4\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> >>\nendobj\n");
+
     /// <summary>Two pages, with a web link and a page link on the first, and a two-level outline.</summary>
     public static byte[] CreateWithLinks()
     {

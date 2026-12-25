@@ -176,6 +176,15 @@ public class DocumentTests : IDisposable
     }
 
     [Fact]
+    public void APageTooTallToRenderGivesAnErrorInsteadOfCrashing()
+    {
+        // A receipt roll, at the width of a sidebar thumbnail. RenderQueue only expects an EngineException.
+        using var document = OpenSample([(72, 14400)]);
+        var request = Request(document, scale: 170.0 / 72);
+        Assert.Throws<EngineException>(() => document.Render(request));
+    }
+
+    [Fact]
     public void DisposedDocumentRefusesCalls()
     {
         var document = OpenSample();
