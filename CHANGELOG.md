@@ -4,6 +4,8 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-26
+
 ### Fixed
 
 - Windows: pages render at full speed again. 0.2.2 shipped with a slower build of the PDF engine.

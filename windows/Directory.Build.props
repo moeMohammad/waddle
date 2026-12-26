@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
     <!-- The version of all three apps. packaging/set-version.sh sets it (see docs/releasing.md). -->
-    <Version>0.2.2</Version>
+    <Version>0.2.3</Version>
     <Platforms>x64</Platforms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

@@ -4,7 +4,7 @@ This file is the reference for Waddle's version number, the changelog and releas
 
 ## Current version
 
-Current version: **0.2.2** (released 2026-12-26)
+Current version: **0.2.3** (released 2026-12-26)
 
 0.2.0 was the first public release. This line is the one place in prose that states the current version. `packaging/set-version.sh` updates it, along with every other place the version lives:
 
