@@ -125,7 +125,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/.nuget/packages
-          key: nuget-${{ steps.dotnet.outputs.dotnet-version }}-${{ hashFiles('windows/**/*.csproj') }}
+          key: nuget-${{ hashFiles('windows/**/*.csproj') }}-${{ steps.dotnet.outputs.dotnet-version }}
 
       - name: Restore MuPDF
         id: mupdf

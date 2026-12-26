@@ -1,0 +1,4 @@
+# GitHub's Windows runners check files out with CRLF line endings. CI's cache keys hash these
+# files, and the hash has to be the same on every OS (see .github/workflows/ci.yml).
+mupdf-version.txt text eol=lf
+*.csproj text eol=lf

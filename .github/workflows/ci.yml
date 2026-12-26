@@ -5,6 +5,7 @@
 # MuPDF and the NuGet packages are cached, but only runs on main save them. Other branches can
 # read main's caches, not each other's. When every branch saved its own copies, they filled
 # GitHub's 10 GB limit and pushed main's out, so most new branches rebuilt MuPDF.
+# A push to main also builds an app whose caches are missing there, to save them again.
 name: CI
 
 on:
@@ -33,7 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read            # to find the last commit that passed
+      actions: read            # to find the last commit that passed, and main's caches
     outputs:
       linux: ${{ steps.affected.outputs.linux }}
       windows: ${{ steps.affected.outputs.windows }}
@@ -45,6 +46,11 @@ jobs:
       - id: affected
         env:
           GH_TOKEN: ${{ github.token }}
+          # How the keys of the caches below start. Keep them the same as in the jobs.
+          LINUX_CACHES: mupdf-${{ hashFiles('mupdf-version.txt') }}-ubuntu-24.04
+          WINDOWS_CACHES: >-
+            mupdf-${{ hashFiles('mupdf-version.txt') }}-win-x64-v145-no-ltcg
+            nuget-${{ hashFiles('windows/**/*.csproj') }}-
         shell: bash   # adds pipefail, so a crash of the script fails the run
         run: .github/scripts/affected-platforms.sh | tee -a "$GITHUB_OUTPUT"
 
@@ -132,7 +138,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/.nuget/packages
-          key: nuget-${{ steps.dotnet.outputs.dotnet-version }}-${{ hashFiles('windows/**/*.csproj') }}
+          key: nuget-${{ hashFiles('windows/**/*.csproj') }}-${{ steps.dotnet.outputs.dotnet-version }}
 
       - name: Restore MuPDF
         id: mupdf

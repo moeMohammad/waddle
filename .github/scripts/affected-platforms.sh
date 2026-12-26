@@ -5,11 +5,17 @@
 # So a change whose run was cancelled or failed is still tested by the next push, even if
 # that push only touches another platform.
 #
+# A push to main also builds an app when one of its caches is missing there: only main saves
+# them, and every branch reads them. Without this, main would skip a merge that its branch
+# already tested, and the caches would stay missing.
+#
 # Everything is built for a manual run, a release (tag), a file it doesn't recognise, or
 # when no passing ancestor is found.
 #
 # Needs GH_TOKEN, GITHUB_REPOSITORY, GITHUB_EVENT_NAME and GITHUB_REF, and the full git
-# history. Set PASSED_COMMITS (one hash per line) to try it without the GitHub API.
+# history. LINUX_CACHES and WINDOWS_CACHES list how the needed cache keys start, separated by
+# spaces. Set PASSED_COMMITS (one hash per line) and SAVED_CACHES (one key per line) to try it
+# without the GitHub API.
 set -euo pipefail
 
 everything() {
@@ -47,4 +53,27 @@ while IFS= read -r file; do
 done <<<"$changed"
 
 echo "Compared with $base, the newest commit that passed" >&2
+
+if [[ "${GITHUB_REF:-}" == refs/heads/main ]]; then
+  if [[ -z "${SAVED_CACHES+set}" ]]; then
+    SAVED_CACHES=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/caches" --paginate \
+      -f ref=refs/heads/main -f per_page=100 --jq '.actions_caches[].key') ||
+      everything "couldn't list main's caches"
+  fi
+  # True if a saved key starts with each of the given ones.
+  all_saved() {
+    local start key found
+    for start in "$@"; do
+      found=false
+      while IFS= read -r key; do
+        if [[ "$key" == "$start"* ]]; then found=true; break; fi
+      done <<<"$SAVED_CACHES"
+      if ! $found; then echo "main has no cache $start" >&2; return 1; fi
+    done
+  }
+  # Not quoted: the lists are split at the spaces.
+  all_saved ${LINUX_CACHES:-} || linux=true
+  all_saved ${WINDOWS_CACHES:-} || windows=true
+fi
+
 printf 'linux=%s\nwindows=%s\nmacos=%s\n' "$linux" "$windows" "$macos"
