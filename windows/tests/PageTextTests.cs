@@ -147,6 +147,21 @@ public class PageTextTests : IDisposable
         Assert.Equal("", document.GetAnnotations(0, withText: true).Single().Quoted);
     }
 
+    [Theory]
+    [InlineData("/Span <</ActualText (xyz)>> BDC (abc) Tj EMC", "abc")]
+    // These two crashed MuPDF.
+    [InlineData("/Span <</ActualText (xab)>> BDC (ab) Tj EMC", "ab")]
+    [InlineData("/Span <</ActualText (xy)>> BDC /Span <</ActualText (z)>> BDC (ab) Tj EMC EMC", "ab")]
+    [InlineData("(one) Tj /Span <</ActualText (xab)>> BDC (ab) Tj EMC", "onexab")]
+    [InlineData("3 Tr (one) Tj /Span <</ActualText (xyz)>> BDC (abc) Tj EMC", "onexyz")]
+    [InlineData("/Span <</ActualText (x)>> BDC EMC (one) Tj /Span <</ActualText (xyz)>> BDC (abc) Tj EMC (!) Tj", "onexyz!")]
+    public void ReplacementTextAtTheStartOfAPageDoesntCrash(string content, string expected)
+    {
+        using var document = Open(TestPdf.CreateWithContent($"BT /F 20 Tf 72 700 Td {content} ET"));
+        Assert.Equal(expected, document.GetPageText(0).Text);
+        Assert.Single(document.Search(0, expected));
+    }
+
     [Fact]
     public void AnEmptyPageHasNothingToSelect()
     {

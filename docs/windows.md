@@ -164,6 +164,7 @@ The rules are in `core/src/MuContext.h`: never `return` out of `fz_try`, don't k
 - **Selecting text** goes through `PageText`, never MuPDF's `fz_highlight_selection`, `fz_copy_selection` or `fz_snap_selection`. `docs/linux.md` says why, under "Selecting text". It is a port of the Linux file without Qt, so fix a problem in both. It's built from the cached text of a page when first needed.
 - If a drag starts away from any text, `Document::pictureLocked` draws the page in gray and `PageText` looks for lines of writing in it. That happens once per page, on the UI thread, so it gives up after a second.
 - `Document` keeps a page's contents (`displayList`) apart from its annotations and form fields (`annotationList`), and `render` draws one over the other. An edit or an undo only drops the second, so it never reads a big page again.
+- MuPDF 1.26 crashes on some `/ActualText` before the first text of a page. `guardActualText` keeps those from its text device, and says why. Check if it's still needed when updating MuPDF.
 - MuPDF embeds the fonts of formatted text boxes and reuses them by object number, even after an undo removed them. `forgetEmbeddedFonts` clears that cache after every undo, redo and failed edit.
 
 ### Scrolling
