@@ -55,6 +55,7 @@ macos/
     App/
       main.swift, AppDelegate.swift   launch, Settings, reopen closed tab, settings migration and update hooks
       MainMenu.swift                  the whole menu bar, built in code
+      SessionRestore.swift            captures and restores open tabs and active tab on launch
     Document/
       WaddleDocument.swift            NSDocument: load, save, revert, passwords, warnings before saving
       FileWatcher.swift               reports when the file changes on disk
@@ -103,6 +104,7 @@ macos/
     EditingTests.swift                annotation changes made with the mouse, keys and menus; text boxes; toolbar
     PenDrawingTests.swift             pen smoothing, live overlay, dirty rects, pending handoff, thumbnails
     PresentationTests.swift           typing a page number
+    SessionRestoreTests.swift         session persistence, launch decision, missing-file filtering and tab ordering
     UpdateTests.swift                 update logic, verification, swap script, settings migration
     TestPDF.swift                     makes the test PDFs
     LocalServer.swift                 a loopback HTTP server for the download tests

@@ -13,6 +13,9 @@ enum Preferences {
         static let textColor = "textColor"
         static let penWidth = "penWidth"
         static let rememberLastPage = "rememberLastPage"
+        static let restoreSession = "restoreSession"
+        static let sessionPaths = "sessionPaths"
+        static let sessionActiveIndex = "sessionActiveIndex"
         static let lastPages = "lastPages"
         static let fileStates = "fileStates"
         static let fileStatesOrder = "fileStatesOrder"
@@ -52,7 +55,7 @@ enum Preferences {
     static let maxRememberedFiles = 500
     private static var defaults: UserDefaults { .standard }
 
-    static func registerDefaults() {
+    static func registerDefaults(in defaults: UserDefaults = .standard) {
         defaults.register(defaults: [
             Key.openInTabs: true,
             Key.highlightColor: "#FFD84D",
@@ -63,6 +66,7 @@ enum Preferences {
             Key.textColor: "#000000",
             Key.penWidth: 2.0,
             Key.rememberLastPage: true,
+            Key.restoreSession: true,
             Key.checkForUpdatesAutomatically: true,
         ])
     }
@@ -70,6 +74,22 @@ enum Preferences {
     static var openInTabs: Bool { defaults.bool(forKey: Key.openInTabs) }
     static var presentationScreen: String { defaults.string(forKey: Key.presentationScreen) ?? "" }
     static var rememberLastPage: Bool { defaults.bool(forKey: Key.rememberLastPage) }
+    static var restoreSession: Bool { defaults.bool(forKey: Key.restoreSession) }
+
+    static var sessionPaths: [String] { defaults.stringArray(forKey: Key.sessionPaths) ?? [] }
+    static var sessionActiveIndex: Int { defaults.integer(forKey: Key.sessionActiveIndex) }
+
+    static func saveSession(_ snapshot: SessionRestore.Snapshot, in defaults: UserDefaults = .standard) {
+        let normalized = SessionRestore.normalized(paths: snapshot.paths, activeIndex: snapshot.activeIndex)
+        defaults.set(normalized.paths, forKey: Key.sessionPaths)
+        defaults.set(normalized.activeIndex, forKey: Key.sessionActiveIndex)
+    }
+
+    static func loadSession(from defaults: UserDefaults = .standard) -> SessionRestore.Snapshot {
+        let paths = defaults.stringArray(forKey: Key.sessionPaths) ?? []
+        let activeIndex = defaults.integer(forKey: Key.sessionActiveIndex)
+        return SessionRestore.normalized(paths: paths, activeIndex: activeIndex)
+    }
 
     static var darkPages: Bool {
         get { defaults.bool(forKey: Key.darkPages) }

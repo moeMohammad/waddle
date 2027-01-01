@@ -55,7 +55,7 @@ Waddle is one product built as separate native apps that share no code. This fil
 | Reload when the file changes on disk | Yes | Yes | Yes |
 | Remember page, zoom and rotation per file | Yes | Yes | Yes |
 | Reopen closed tab, recent files | Yes | Yes | Yes |
-| Restore the open tabs on launch | Yes | No Waddle code for it; macOS may restore windows itself | Yes |
+| Restore the open tabs on launch | Yes | Yes | Yes |
 | Presentation mode on a chosen display | Yes | Yes | Yes |
 | Hand (pan) tool | Yes | No | Yes |
 | Smooth wheel and key scrolling | Yes, with a fixed distance per notch and direct touchpad scrolling | Yes | Yes |
@@ -69,7 +69,7 @@ Non-goals in every app: editing a PDF's existing text or images, filling forms, 
 
 ### Open parity gaps
 
-These rows differ between apps. The hand tool and session restore are candidates to close. The rows about marking text and text boxes are to be brought to macOS (see [TODO.md](../TODO.md)). The EPUB row exists because PDFKit only reads PDF.
+These rows differ between apps. The hand tool is a candidate to close. The rows about marking text and text boxes are to be brought to macOS (see [TODO.md](../TODO.md)). The EPUB row exists because PDFKit only reads PDF.
 
 ## Updates
 

@@ -22,7 +22,6 @@ Differences between the apps are listed in [docs/shared-spec.md](docs/shared-spe
   - **Highlight**, **Underline** and **Strike Out** in the context menu of text selected with the select tool. `pageMenu` in `WaddlePDFView` is the place, and `commitMarkup` already marks the current selection.
   - A click on a highlight, underline or strike-out opens a bar with colours and Remove, with their tools too. Now that takes the select tool and Delete.
 - A hand (pan) tool.
-- Restoring the open tabs on launch. Check first what macOS already restores by itself.
 - A setting for the scroll speed of the mouse wheel, as on Linux (25 to 300%).
 
 ## Linux

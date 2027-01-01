@@ -21,6 +21,7 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 - Linux, Windows: scanned pages can be highlighted, underlined and struck out. Waddle finds the lines in the picture. Their text still can't be copied or searched.
 - Linux, Windows: that also works on scans that are turned by 90° on the page.
 - macOS: Waddle asks before opening links that aren't web or mail addresses.
+- macOS: reopen the previous tabs and active tab when starting without files (can be turned off in Settings ▸ General).
 
 ### Changed
 

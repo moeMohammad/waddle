@@ -278,9 +278,16 @@ final class UpdateController {
         guard let swap = pendingSwap else { return }
         pendingSwap = nil
         // macOS restores the windows itself only when "Close windows when quitting an application" is off.
+        // Otherwise pass open files in tab order so update restarts still reopen them even if restoreSession is off;
+        // opening via `open -a Waddle <files>` is not a default launch, so AppDelegate won't duplicate them.
+        let snapshot = SessionRestore.capture(
+            orderedWindows: NSApp.orderedWindows,
+            fallbackDocuments: NSDocumentController.shared.documents.compactMap { $0 as? WaddleDocument }
+        )
         let files = UserDefaults.standard.bool(forKey: "NSQuitAlwaysKeepsWindows") ? []
-            : NSDocumentController.shared.documents.compactMap(\.fileURL)
-                .filter { FileManager.default.fileExists(atPath: $0.path) }     // `open` opens none if one is missing
+            : snapshot.paths
+                .filter { FileManager.default.fileExists(atPath: $0) }     // `open` opens none if one is missing
+                .map { URL(fileURLWithPath: $0) }
         do {
             try UpdateInstaller.launchSwap(staged: swap.staged, replacing: Bundle.main.bundleURL,
                                            bundleIdentifier: Bundle.main.bundleIdentifier ?? "",
