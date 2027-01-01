@@ -4,10 +4,23 @@ import PDFKit
 final class WaddleDocument: NSDocument {
     private(set) var pdf: PDFDocument?
     /// The password that unlocked an encrypted PDF. A reload and a rotated print copy need it again.
-    var password: String?
+    var password: String? {
+        didSet {
+            guard password != oldValue else { return }
+            keepsProtection = nil
+            aes256FEK = nil
+            usesAES256Reencryption = false
+        }
+    }
     /// The warnings the user has answered with Save Anyway.
     private var acceptedWarnings: Set<SaveWarning> = []
     private var cipher: String?
+    /// Parsed AES-256 `/Encrypt` dictionary from the opened file, used to re-encrypt PDFKit's output on save.
+    private var aes256Encryption: PDFAES256Encryption?
+    /// Unwrapped 32-byte File Encryption Key for `aes256Encryption`, cached once verified.
+    private var aes256FEK: Data?
+    /// True when `write(to:ofType:)` should re-encrypt PDFKit's output with `PDFClassicReencryptor`.
+    private var usesAES256Reencryption = false
     /// Nil until the first save after reading the file.
     private var keepsProtection: Bool?
     private var printOrientationConfigured = false
@@ -36,6 +49,7 @@ final class WaddleDocument: NSDocument {
         guard let doc = PDFDocument(data: data) else {
             throw CocoaError(.fileReadCorruptFile)
         }
+        let parsedAES256 = doc.isEncrypted ? PDFAES256Crypto.parseEncryption(from: data) : nil
         nonisolated(unsafe) let loaded = doc
         MainActor.assumeIsolated {
             loaded.delegate = pdfDelegate
@@ -43,6 +57,9 @@ final class WaddleDocument: NSDocument {
             if loaded.isLocked, let password { loaded.unlock(withPassword: password) }
             pdf = loaded
             cipher = loaded.isEncrypted ? Self.cipher(in: data) : nil
+            aes256Encryption = parsedAES256
+            aes256FEK = nil
+            usesAES256Reencryption = false
             keepsProtection = nil
             acceptedWarnings.remove(.protection)
             if !loaded.isLocked { Self.rotate(loaded, by: viewRotation) }
@@ -52,32 +69,63 @@ final class WaddleDocument: NSDocument {
     // NSDocument passes a temporary URL here and swaps it in atomically (safe save).
     // Asynchronous saving is off, so this also runs on the main thread.
     nonisolated override func write(to url: URL, ofType typeName: String) throws {
-        let ok = MainActor.assumeIsolated {
-            guard let pdf else { return false }
+        let result: Data?? = MainActor.assumeIsolated {
+            guard let pdf else { return nil }
             Self.rotate(pdf, by: -viewRotation)
             defer { Self.rotate(pdf, by: viewRotation) }
-            return pdf.write(to: url, withOptions: savingKeepsProtection ? nil : replacementProtection)
+            let keeps = savingKeepsProtection
+            if usesAES256Reencryption, let enc = aes256Encryption, let fek = aes256FEK {
+                guard let raw = pdf.dataRepresentation(),
+                      let encrypted = PDFClassicReencryptor.reencrypt(
+                          pdfKitData: raw, encryption: enc, fileEncryptionKey: fek, unlockPassword: password ?? ""
+                      ) else { return nil }
+                return .some(encrypted)
+            }
+            return pdf.write(to: url, withOptions: keeps ? nil : replacementProtection) ? .some(nil) : nil
         }
-        guard ok else { throw CocoaError(.fileWriteUnknown) }
+        guard let written = result else { throw CocoaError(.fileWriteUnknown) }
+        if let data = written {
+            try data.write(to: url)
+        }
     }
 
     // MARK: Encryption
 
-    /// Without password options, PDFKit writes the file's own encryption again: both passwords, the restrictions
-    /// and the cipher. It can't do that for a 256-bit file that needed a password: opened with the user password
-    /// it is written with no encryption at all, opened with the owner password the user password stops working.
-    /// So this looks at what PDFKit really writes.
+    /// Without password options, PDFKit writes the file's own encryption again for RC4 and AES-128.
+    /// For password-locked AES-256 (V=5, R=5/6) files PDFKit drops or downgrades the encryption, so Waddle
+    /// unwraps the original File Encryption Key and re-encrypts PDFKit's output with the original `/Encrypt`
+    /// dictionary verbatim. Exotic V=5 variants that can't be re-encrypted fall back to the warning + 128-bit path.
     private var savingKeepsProtection: Bool {
         if let keepsProtection { return keepsProtection }
         guard let pdf, pdf.isEncrypted else { return true }
         var keeps = false
-        if let data = pdf.dataRepresentation(), let saved = PDFDocument(data: data) {
-            keeps = saved.isEncrypted && saved.isLocked == (password != nil) && Self.cipher(in: data) == cipher
-            if let password { saved.unlock(withPassword: password) }
-            keeps = keeps && saved.permissionsStatus == pdf.permissionsStatus
-                && saved.accessPermissions == pdf.accessPermissions
+        var useReencrypt = false
+        if let data = pdf.dataRepresentation() {
+            if Self.savedDataKeepsProtection(data, matching: pdf, password: password, cipher: cipher) {
+                keeps = true
+            } else if let enc = aes256Encryption,
+                      let fek = PDFAES256Crypto.unwrapFileEncryptionKey(password: password ?? "", encryption: enc),
+                      let reencrypted = PDFClassicReencryptor.reencrypt(
+                          pdfKitData: data, encryption: enc, fileEncryptionKey: fek, unlockPassword: password ?? ""
+                      ),
+                      Self.savedDataKeepsProtection(reencrypted, matching: pdf, password: password, cipher: cipher) {
+                aes256FEK = fek
+                useReencrypt = true
+                keeps = true
+            }
         }
+        usesAES256Reencryption = useReencrypt
         keepsProtection = keeps
+        return keeps
+    }
+
+    private static func savedDataKeepsProtection(_ data: Data, matching pdf: PDFDocument,
+                                                 password: String?, cipher: String?) -> Bool {
+        guard let saved = PDFDocument(data: data) else { return false }
+        var keeps = saved.isEncrypted && saved.isLocked == (password != nil) && Self.cipher(in: data) == cipher
+        if let password { saved.unlock(withPassword: password) }
+        keeps = keeps && saved.permissionsStatus == pdf.permissionsStatus
+            && saved.accessPermissions == pdf.accessPermissions
         return keeps
     }
 

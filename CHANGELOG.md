@@ -49,6 +49,7 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 - The sidebar and the Markdown export show the text that is really under a highlight.
 - macOS: each document now keeps its own print setup instead of sharing one until Page Setup is used.
 - macOS: multi-line text boxes no longer show a stray character at line ends when opened on Linux, Windows or in MuPDF.
+- macOS: saving a password-protected 256-bit encrypted PDF now keeps 256-bit encryption, both passwords and its restrictions, without showing a warning.
 
 ## [0.2.3] - 2026-12-26
 

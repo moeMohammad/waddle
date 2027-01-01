@@ -59,6 +59,10 @@ macos/
     Document/
       WaddleDocument.swift            NSDocument: load, save, revert, passwords, warnings before saving
       FileWatcher.swift               reports when the file changes on disk
+      PDFAES256Crypto.swift           AES-256 (V=5, R=5/6) /Encrypt parsing, FEK unwrap and AES-256-CBC encryption
+      PDFBinaryScanner.swift          zero-copy PDF binary tokenizer and classic xref parser
+      PDFClassicReencryptor.swift     rewrites PDFKit's saved output under the original AES-256 /Encrypt dictionary
+      PDFStandardDecryptor.swift      strips PDFKit's temporary V=1..4 encryption layer for owner-unlocked AES-256 saves
     PDF/
       WaddlePDFView.swift             PDFView subclass: routes mouse input to PDFKit or the current tool
       WaddlePDFView+Tools.swift       tool handlers: markup, notes, text boxes, pen, eraser, moving
@@ -156,7 +160,7 @@ PDF page space is in points with the origin at the **bottom left** of the page. 
 - A reload passes the reader's state on (`ReaderViewController.state`), so it doesn't depend on "Reopen files where you left off". It doesn't happen while there are unsaved changes or text is being typed.
 - A text box or note being typed must be committed before saving or closing (`WaddleDocument.commitEditing`). Undo registration marks the document edited only when the event ends, so `commitEditing` marks it itself. `NoteEditor` can't leave this to `popoverDidClose`, which arrives only after the closing animation.
 - Saving an encrypted PDF passes no password options, because PDFKit then writes the file's own encryption again: both passwords, the restrictions and the cipher (checked on macOS 27.2 with 40 and 128-bit RC4 and AES-128, whichever password opened it). With the password options it would write 128-bit RC4 and forget the other password.
-- PDFKit can't do that for an AES-256 file that needed a password: opened with the user password it is written **unencrypted**, opened with the owner password the user password stops working. `savingKeepsProtection` therefore writes the PDF to memory once and compares. If something is lost, the user is warned, and saving keeps only the password that was typed, with the rights it gave.
+- PDFKit can't do that for an AES-256 file that needed a password: opened with the user password it is written **unencrypted**, opened with the owner password the user password stops working. `WaddleDocument` therefore parses the original Standard V=5 (R=5/6, `/AESV3`) `/Encrypt` dictionary on load (`PDFAES256Crypto`) and re-encrypts PDFKit's saved output with the unwrapped file key (`PDFClassicReencryptor`), preserving 256-bit encryption, both passwords and all permissions without warning. `savingKeepsProtection` verifies the written result and falls back to the warning + 128-bit `replacementProtection` path only for unsupported exotic V=5 variants.
 - PDFKit rewrites the whole file on save, which invalidates digital signatures, so `WaddleDocument` warns first. Both warnings are in `save(to:ofType:for:completionHandler:)`, which every save goes through: Save, Save As (after its panel) and the Save button of a close, quit or update prompt.
 
 ### PDFKit quirks the code works around
