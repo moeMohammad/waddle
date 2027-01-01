@@ -710,28 +710,33 @@ const PageText& Document::pictureLocked(fz_context* ctx, int page)
 }
 
 // A scanned page has no text, or only a stamp somewhere. There the lines in its picture count.
-const PageText& Document::textAtLocked(fz_context* ctx, int page, QPointF pt)
+const PageText& Document::textAtLocked(fz_context* ctx, int page, std::optional<QPointF> pt)
 {
     constexpr double kNear = 8;
     const PageText& layout = layoutLocked(ctx, page);
-    const double away = layout.distanceTo(pt);
+    if (!pt) {   // the whole page
+        if (layout.lineCount() > 3) return layout;
+        const PageText& picture = pictureLocked(ctx, page);
+        return layout.isEmpty() || picture.lineCount() > 10 ? picture : layout;
+    }
+    const double away = layout.distanceTo(*pt);
     if (away <= kNear) return layout;
     const PageText& picture = pictureLocked(ctx, page);
-    return layout.isEmpty() || picture.distanceTo(pt) < std::min(away, 2 * kNear) ? picture : layout;
+    return layout.isEmpty() || picture.distanceTo(*pt) < std::min(away, 2 * kNear) ? picture : layout;
 }
 
-QVector<QuadF> Document::highlightSelection(int page, QPointF a, QPointF b)
+QVector<QuadF> Document::highlightSelection(int page, std::optional<QPointF> a, std::optional<QPointF> b)
 {
     fz_context* ctx = MuContext::get();
     std::lock_guard lk(m_mutex);
-    return textAtLocked(ctx, page, a).quads(a, b);
+    return textAtLocked(ctx, page, a ? a : b).quads(a, b);
 }
 
-QString Document::copySelection(int page, QPointF a, QPointF b)
+QString Document::copySelection(int page, std::optional<QPointF> a, std::optional<QPointF> b)
 {
     fz_context* ctx = MuContext::get();
     std::lock_guard lk(m_mutex);
-    return textAtLocked(ctx, page, a).text(a, b);
+    return textAtLocked(ctx, page, a ? a : b).text(a, b);
 }
 
 QString Document::pageText(int page, QVector<QuadF>* quads)
@@ -961,7 +966,7 @@ void Document::step(void (*fn)(fz_context*, pdf_document*), const char* name)
     emit undoStateChanged();
 }
 
-bool Document::edit(int pageNo, const char* opName, const std::function<void(fz_context*, pdf_page*)>& fn)
+bool Document::edit(const QVector<int>& pages, const char* opName, const std::function<void(fz_context*, pdf_page*, int)>& fn)
 {
     if (!m_pdf) return false;
     fz_context* ctx = MuContext::get();
@@ -974,8 +979,12 @@ bool Document::edit(int pageNo, const char* opName, const std::function<void(fz_
         {
             pdf_begin_operation(ctx, m_pdf, opName);   // one undo step
             began = 1;
-            fp = fz_load_page(ctx, m_doc, pageNo);
-            fn(ctx, pdf_page_from_fz_page(ctx, fp));
+            for (int i = 0; i < pages.size(); ++i) {
+                fp = fz_load_page(ctx, m_doc, pages[i]);
+                fn(ctx, pdf_page_from_fz_page(ctx, fp), i);
+                fz_drop_page(ctx, fp);
+                fp = nullptr;
+            }
             pdf_end_operation(ctx, m_pdf);
             began = 0;
         }
@@ -991,16 +1000,19 @@ bool Document::edit(int pageNo, const char* opName, const std::function<void(fz_
         }
         // Every edit is one of annotations. The page under them stays as it is, and reading it
         // again would hold up the next stroke of the pen.
-        m_annotLists.remove(pageNo);
-        if (ok && m_hiddenPage == pageNo) m_hiddenPage = m_hiddenAnnot = -1;
+        for (int page : pages) {
+            m_annotLists.remove(page);
+            if (ok && m_hiddenPage == page) m_hiddenPage = m_hiddenAnnot = -1;
+        }
     }
     if (!ok) {
         qWarning("%s failed: %s", opName, qUtf8Printable(m_lastError));
         return false;
     }
-    if (pageNo >= 0 && pageNo < m_versions.size()) ++m_versions[pageNo];
+    for (int page : pages)
+        if (page >= 0 && page < m_versions.size()) ++m_versions[page];
     setModified(true);
-    emit pageChanged(pageNo);
+    for (int page : pages) emit pageChanged(page);
     emit undoStateChanged();
     return true;
 }
@@ -1012,10 +1024,15 @@ void Document::setModified(bool m)
     emit modifiedChanged(m);
 }
 
-bool Document::addMarkup(int page, MarkupKind kind, const QVector<QuadF>& quads, const QColor& color, bool replaceLast)
+bool Document::addMarkup(const QVector<PageQuads>& parts, MarkupKind kind, const QColor& color, bool replaceLast)
 {
-    std::vector<fz_quad> q;
-    for (const QuadF& x : quads) q.push_back(toFz(x));
+    QVector<int> pages;
+    std::vector<std::vector<fz_quad>> quads;
+    for (const PageQuads& part : parts) {
+        pages.append(part.page);
+        quads.emplace_back();
+        for (const QuadF& q : part.quads) quads.back().push_back(toFz(q));
+    }
     float rgb[3];
     colorToFloats(color, rgb);
     const enum pdf_annot_type type = kind == MarkupKind::Highlight ? PDF_ANNOT_HIGHLIGHT
@@ -1023,7 +1040,8 @@ bool Document::addMarkup(int page, MarkupKind kind, const QVector<QuadF>& quads,
                                                                    : PDF_ANNOT_STRIKE_OUT;
     const char* name = kind == MarkupKind::Highlight ? "Highlight"
                      : kind == MarkupKind::Underline ? "Underline" : "Strike-out";
-    return edit(page, name, [&](fz_context* ctx, pdf_page* pp) {
+    return edit(pages, name, [&](fz_context* ctx, pdf_page* pp, int i) {
+        const std::vector<fz_quad>& q = quads[size_t(i)];
         if (replaceLast) {
             pdf_annot* last = pdf_first_annot(ctx, pp);
             while (last && pdf_next_annot(ctx, last)) last = pdf_next_annot(ctx, last);

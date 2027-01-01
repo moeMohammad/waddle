@@ -8,6 +8,8 @@
 #include <QString>
 #include <QVector>
 
+#include <optional>
+
 class QImage;
 
 // A quadrilateral in PDF page space (points), as MuPDF reports text runs.
@@ -29,11 +31,14 @@ public:
     PageText(const QImage& gray, double scale, QPointF origin, const PageText& known);
 
     bool isEmpty() const { return m_lines.isEmpty(); }
+    int lineCount() const { return int(m_lines.size()); }
     double distanceTo(QPointF pt) const;   // from the nearest line
 
-    // What lies between two points: one quad per line.
-    QVector<QuadF> quads(QPointF a, QPointF b) const { return quadsOf(between(a, b)); }
-    QString text(QPointF a, QPointF b) const { return textOf(between(a, b)); }
+    // What lies between two points: one quad per line. Without the first point it's all from the
+    // start of the page, and without the second one all to its end.
+    using Point = std::optional<QPointF>;
+    QVector<QuadF> quads(Point a, Point b) const { return quadsOf(between(a, b)); }
+    QString text(Point a, Point b) const { return textOf(between(a, b)); }
     void snap(QPointF& a, QPointF& b, bool toLines) const;   // to whole words or lines
 
     QVector<QuadF> allQuads() const { return quadsOf(all()); }
@@ -75,7 +80,10 @@ private:
     void sortLines();
     void findColumns();
     int nearestLine(QPointF pt, const Line* start = nullptr) const;   // start: where the drag began
+    QVector<Part> between(Point a, Point b) const;
     QVector<Part> between(QPointF a, QPointF b) const;
+    QVector<Part> upTo(QPointF pt) const;
+    QVector<Part> onFrom(QPointF pt) const;
     QVector<Part> all() const;
     QVector<QuadF> quadsOf(const QVector<Part>& parts) const;
     QString textOf(const QVector<Part>& parts) const;

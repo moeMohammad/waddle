@@ -20,8 +20,14 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 
 #include <sys/stat.h>
+
+struct PageQuads {
+    int page;
+    QVector<QuadF> quads;
+};
 
 struct LinkInfo {
     QRectF rect;   // page space
@@ -90,9 +96,10 @@ public:
     fz_display_list* displayList(int page);
     fz_display_list* annotationList(int page);
 
-    // Text
-    QVector<QuadF> highlightSelection(int page, QPointF a, QPointF b);
-    QString copySelection(int page, QPointF a, QPointF b);
+    // Text. A selection across pages goes on from a point without the second one, and up to a
+    // point without the first one.
+    QVector<QuadF> highlightSelection(int page, std::optional<QPointF> a, std::optional<QPointF> b);
+    QString copySelection(int page, std::optional<QPointF> a, std::optional<QPointF> b);
     QString pageText(int page, QVector<QuadF>* quads);   // all of it, in reading order; one quad per line
     void snapSelection(int page, QPointF& a, QPointF& b, int mode);   // FZ_SELECT_*
     QVector<QVector<QuadF>> search(int page, const QString& needle, SearchOptions options = {});
@@ -116,7 +123,12 @@ public:
     void redo();
 
     // replaceLast: instead of the annotation that was added to the page last
-    bool addMarkup(int page, MarkupKind kind, const QVector<QuadF>& quads, const QColor& color, bool replaceLast = false);
+    bool addMarkup(int page, MarkupKind kind, const QVector<QuadF>& quads, const QColor& color, bool replaceLast = false)
+    {
+        return addMarkup({{page, quads}}, kind, color, replaceLast);
+    }
+    // One annotation per page, all in one undo step.
+    bool addMarkup(const QVector<PageQuads>& parts, MarkupKind kind, const QColor& color, bool replaceLast = false);
     bool addNote(int page, QPointF pos, const QString& text, const QColor& color);
     bool addFreeText(int page, const QRectF& rect, const RichText& text, const TextStyle& style);
     // One undo step. Writes only what is different, so the rest of a box from another program stays.
@@ -171,10 +183,15 @@ private:
     fz_stext_page* textPageLocked(fz_context* ctx, int page);
     const PageText& layoutLocked(fz_context* ctx, int page);
     const PageText& pictureLocked(fz_context* ctx, int page);
-    const PageText& textAtLocked(fz_context* ctx, int page, QPointF pt);   // one of the two
+    const PageText& textAtLocked(fz_context* ctx, int page, std::optional<QPointF> pt);   // one of the two
     QVector<LinkInfo> linksLocked(fz_context* ctx, int page);
     QVector<QVector<QuadF>> searchExact(int page, const QString& needle, SearchOptions options);
-    bool edit(int page, const char* opName, const std::function<void(fz_context*, pdf_page*)>& fn);
+    bool edit(int page, const char* opName, const std::function<void(fz_context*, pdf_page*)>& fn)
+    {
+        return edit(QVector<int>{page}, opName, [&fn](fz_context* ctx, pdf_page* p, int) { fn(ctx, p); });
+    }
+    // One undo step. `fn` also gets the position in `pages`.
+    bool edit(const QVector<int>& pages, const char* opName, const std::function<void(fz_context*, pdf_page*, int)>& fn);
     bool canStep(int (*can)(fz_context*, pdf_document*));
     void step(void (*fn)(fz_context*, pdf_document*), const char* name);   // undo or redo
     void setModified(bool m);

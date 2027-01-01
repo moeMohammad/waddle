@@ -246,6 +246,7 @@ private slots:
     void tripleClickMarksTheLineOnce();
     void selectionFollowsThePage_data();
     void selectionFollowsThePage();
+    void selectionAcrossPages();
     void selectionInScans();
     void highlightShowsWhileDragging();
     void clickedMarkupCanBeRemoved();
@@ -2818,7 +2819,7 @@ void WaddleTests::markupStaysOnScreen()
             view.setTool(tool);
             waitForRenders(view);
             const QImage before = view.viewport()->grab().toImage();
-            QVERIFY(view.annotations()->addMarkup(tool, 0, doc->highlightSelection(0, QPointF(60, 80), QPointF(300, 105))));
+            QVERIFY(view.annotations()->addMarkup(tool, {{0, doc->highlightSelection(0, QPointF(60, 80), QPointF(300, 105))}}));
             const QImage first = view.viewport()->grab().toImage();
             QVERIFY(first != before);
             waitForRenders(view);
@@ -2976,6 +2977,86 @@ void WaddleTests::selectionFollowsThePage()
     // The export and the sidebar find the same text again.
     QVERIFY(doc->addMarkup(0, MarkupKind::Highlight, quads, Qt::yellow));
     QCOMPARE(doc->annotations(0, true)[0].quoted, text);
+}
+
+void WaddleTests::selectionAcrossPages()
+{
+    auto doc = openDoc(makePdf(QStringLiteral("pages.pdf"), 3));
+    DocumentView view(doc);
+    view.resize(900, 900);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    view.setZoom(0.25);   // all of them are in view
+    QVERIFY(view.pageAt(view.pageToView(2, QPointF(300, 800))) == 2);
+    const auto drag = [&](int page, QPointF from, int toPage, QPointF to) {
+        const QPointF a = view.pageToView(page, from), b = view.pageToView(toPage, to);
+        sendMouse(view, QEvent::MouseButtonPress, a, Qt::LeftButton, Qt::LeftButton);
+        for (int i = 1; i <= 4; ++i) sendMouse(view, QEvent::MouseMove, a + (b - a) * i / 4, Qt::NoButton, Qt::LeftButton);
+        sendMouse(view, QEvent::MouseButtonRelease, b, Qt::LeftButton, Qt::NoButton);
+    };
+    const auto copied = [&] {
+        QGuiApplication::clipboard()->clear();
+        view.copySelection();
+        return QGuiApplication::clipboard()->text().split(u'\n');
+    };
+    const auto line = [](int i) { return QStringLiteral("Line %1: The quick brown fox jumps over the lazy duck.").arg(i); };
+    const auto y = [](int i) { return 156 + 18 * (i - 1); };   // of that line, with the page's margin
+
+    // From line 29 on the first page to line 2 on the last one, both ways.
+    QStringList wanted{line(29), line(30), QStringLiteral("Hello Waddle page 2")};
+    for (int i = 1; i <= 30; ++i) wanted += line(i);
+    wanted += {QStringLiteral("Hello Waddle page 3"), line(1), line(2)};
+    view.setTool(ToolMode::Select);
+    drag(0, QPointF(50, y(29)), 2, QPointF(500, y(2)));
+    QCOMPARE(copied(), wanted);
+    drag(2, QPointF(500, y(2)), 0, QPointF(50, y(29)));
+    QCOMPARE(copied(), wanted);
+    // Up to the next page's margin there is nothing of it, and nothing of this page from its lower margin.
+    drag(0, QPointF(50, y(30)), 1, QPointF(300, 20));
+    QCOMPARE(copied(), QStringList(line(30)));
+    drag(0, QPointF(300, 830), 1, QPointF(500, 100));
+    QCOMPARE(copied(), QStringList(QStringLiteral("Hello Waddle page 2")));
+    // Back on the first page it is as if the drag had never left it.
+    const QPointF from = view.pageToView(0, QPointF(50, y(3))), there = view.pageToView(1, QPointF(300, y(5)));
+    const QPointF back = view.pageToView(0, QPointF(500, y(4)));
+    sendMouse(view, QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+    for (QPointF pos : {there, back}) sendMouse(view, QEvent::MouseMove, pos, Qt::NoButton, Qt::LeftButton);
+    sendMouse(view, QEvent::MouseButtonRelease, back, Qt::LeftButton, Qt::NoButton);
+    QCOMPARE(copied(), QStringList({line(3), line(4)}));
+
+    // Each page gets a mark of its own, and they are one step to undo.
+    view.setTool(ToolMode::Highlight);
+    const QPointF start = view.pageToView(0, QPointF(50, y(29))), end = view.pageToView(2, QPointF(500, y(2)));
+    waitForRenders(view);
+    const QImage before = view.viewport()->grab().toImage();
+    sendMouse(view, QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
+    sendMouse(view, QEvent::MouseMove, end, Qt::NoButton, Qt::LeftButton);
+    const QImage dragging = view.viewport()->grab().toImage();
+    QVERIFY(differentPixels(before, dragging) > 5000);
+    sendMouse(view, QEvent::MouseButtonRelease, end, Qt::LeftButton, Qt::NoButton);
+    QStringList quoted;
+    for (int page = 0; page < 3; ++page) {
+        const auto annots = doc->annotations(page, true);
+        QCOMPARE(annots.size(), 1);
+        quoted += annots[0].quoted.split(u'\n');
+    }
+    QCOMPARE(quoted, wanted);
+    waitForRenders(view);
+    QVERIFY(differentPixels(dragging, view.viewport()->grab().toImage()) < 500);
+    doc->undo();
+    for (int page = 0; page < 3; ++page) QVERIFY(doc->annotations(page).isEmpty());
+    QVERIFY(!doc->canUndo());
+    doc->redo();
+    for (int page = 0; page < 3; ++page) QCOMPARE(doc->annotations(page).size(), 1);
+    doc->save();
+    QVERIFY(!isDamaged(doc->path()));
+    for (int page = 0; page < 3; ++page) QCOMPARE(doc->annotations(page).size(), 1);
+
+    // If one page can't be marked, none is.
+    const QVector<QuadF> quads = doc->highlightSelection(0, QPointF(50, y(1)), QPointF(500, y(1)));
+    QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("^Highlight failed")));
+    QVERIFY(!doc->addMarkup({{0, quads}, {99, quads}}, MarkupKind::Highlight, Qt::yellow));
+    QCOMPARE(doc->annotations(0).size(), 1);
 }
 
 // A page that is only a picture, and not quite straight.

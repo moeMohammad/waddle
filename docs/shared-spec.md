@@ -33,6 +33,7 @@ Waddle is one product built as separate native apps that share no code. This fil
 | Search with all matches highlighted, match case, whole words | Yes | Yes | Yes |
 | Highlight, underline, strike-out | Yes | Yes | Yes |
 | Select and mark what is dragged over, whatever order the file stores it in (see [Marking text](#marking-text)) | Yes | PDFKit decides | Yes |
+| Select and mark text across pages | Yes | PDFKit decides | No, one page at a time |
 | Mark text on scanned pages | Yes | No | Yes |
 | Highlight, underline or strike out selected text from its context menu | Yes | No | Yes |
 | Click a highlight to remove it or change its colour | Yes | No, with Delete or the context menu | Yes |
@@ -143,6 +144,7 @@ How highlighting, underlining and striking out work, where the feature table say
 - While the user drags, the text already looks as it will when the button is released, in the tool's colour.
 - The page decides what is between the two ends of a drag, not the order of the text in the file. In one line, that is the text between them. In one column, it's the lines between them, without the next column. From one column or table cell to another, it's what the file has between them, but never a lower line before the one above it.
 - Beside the text, the line at the height of the pointer counts. A drag goes on to another column only once it reaches it.
+- A drag can go on to other pages. It then takes the rest of the first page, all of the pages between, and the last page down to the pointer. In the margin above or below the text of a page there is nothing of it yet. Each page gets its own annotation, and all of them are one undo step.
 - There is one quad per line in `/QuadPoints`, about as high as the font size, whatever height the font states.
 - On a page without text, or away from it, the lines of writing in the page's picture are marked instead. Nothing is recognised as text, so there is nothing to copy or quote.
 - With the select tool, the context menu of selected text has **Highlight**, **Underline** and **Strike Out** after Copy. They use the colours of those tools, are one undo step each, and end the selection. Formats that can't be annotated don't have them.

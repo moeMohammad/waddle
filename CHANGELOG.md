@@ -17,6 +17,7 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 - Windows: the window comes back where it was, with its size.
 - Windows: the status bar shows how far a print is, with a button to cancel it.
 - Windows: the mouse cursor hides during a presentation while the mouse isn't moving.
+- Linux: select, copy, highlight, underline and strike out text across pages in one drag.
 - Linux, Windows: scanned pages can be highlighted, underlined and struck out. Waddle finds the lines in the picture. Their text still can't be copied or searched.
 
 ### Changed

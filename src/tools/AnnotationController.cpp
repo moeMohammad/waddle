@@ -67,14 +67,15 @@ void reportFailure(QWidget* parent, Document* doc)
 
 // ---------------------------------------------------------------- markup & notes
 
-bool AnnotationController::addMarkup(ToolMode tool, int page, const QVector<QuadF>& quads, bool replaceLast)
+bool AnnotationController::addMarkup(ToolMode tool, const QVector<PageQuads>& parts, bool replaceLast)
 {
-    if (quads.isEmpty() || !m_doc->isPdf()) return false;
-    if (!m_doc->addMarkup(page, markupKind(tool), quads, ToolOptions::instance().color(tool), replaceLast)) {
+    if (parts.isEmpty() || !m_doc->isPdf()) return false;
+    if (!m_doc->addMarkup(parts, markupKind(tool), ToolOptions::instance().color(tool), replaceLast)) {
         reportFailure(m_view, m_doc.get());
         return false;
     }
-    for (const QuadF& q : quads) m_recent.append(markupLook(tool, page, q));
+    for (const PageQuads& part : parts)
+        for (const QuadF& q : part.quads) m_recent.append(markupLook(tool, part.page, q));
     return true;
 }
 

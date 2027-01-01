@@ -12,6 +12,7 @@
 
 namespace {
 constexpr int kMaxSorted = 3000;   // comparing every line with every other one takes too long above this
+constexpr double kFar = 1e9;       // past the end of any line
 
 double overlap(double a0, double a1, double b0, double b1) { return std::min(a1, b1) - std::max(a0, b0); }
 
@@ -347,6 +348,45 @@ double PageText::distanceTo(QPointF pt) const
                       std::max({0.0, line.top - p.y(), p.y() - line.bottom}));
 }
 
+QVector<PageText::Part> PageText::between(Point a, Point b) const
+{
+    return a && b ? between(*a, *b) : a ? onFrom(*a) : b ? upTo(*b) : all();
+}
+
+QVector<PageText::Part> PageText::onFrom(QPointF pt) const
+{
+    const int first = nearestLine(pt);
+    if (first < 0) return {};
+    const Line& line = m_lines[first];
+    const QPointF p = toFrame(pt, line.frame);
+    QVector<Part> parts;
+    parts.append(line.rtl ? Part{first, -kFar, p.x()} : Part{first, p.x(), kFar});
+    bool below = p.y() > line.bottom;   // all of the text: then there is none after it
+    for (int i = 0; i < m_lines.size(); ++i) {
+        if (m_lines[i].frame != line.frame) continue;
+        below = below && p.y() > m_lines[i].bottom;
+        if (i > first) parts.append({i, -kFar, kFar});
+    }
+    return below ? QVector<Part>() : parts;
+}
+
+QVector<PageText::Part> PageText::upTo(QPointF pt) const
+{
+    const int last = nearestLine(pt);
+    if (last < 0) return {};
+    const Line& line = m_lines[last];
+    const QPointF p = toFrame(pt, line.frame);
+    QVector<Part> parts;
+    bool above = p.y() < line.top;
+    for (int i = 0; i < m_lines.size(); ++i) {
+        if (m_lines[i].frame != line.frame) continue;
+        above = above && p.y() < m_lines[i].top;
+        if (i < last) parts.append({i, -kFar, kFar});
+    }
+    parts.append(line.rtl ? Part{last, p.x(), kFar} : Part{last, -kFar, p.x()});
+    return above ? QVector<Part>() : parts;
+}
+
 QVector<PageText::Part> PageText::between(QPointF a, QPointF b) const
 {
     int first = nearestLine(a);
@@ -378,7 +418,6 @@ QVector<PageText::Part> PageText::between(QPointF a, QPointF b) const
         if (onLast && !follows(line, *y)) return false;
         return onFirst || onLast || (!row && line.mid() > x->mid() && line.mid() < y->mid());
     };
-    constexpr double kFar = 1e9;
     QVector<Part> parts;
     parts.append(x->rtl ? Part{first, -kFar, start} : Part{first, start, kFar});
     for (int i = 0; i < m_lines.size(); ++i)

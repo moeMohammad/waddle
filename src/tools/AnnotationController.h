@@ -23,7 +23,7 @@ public:
     AnnotationController(std::shared_ptr<Document> doc, DocumentView* view);
 
     // Text markup
-    bool addMarkup(ToolMode tool, int page, const QVector<QuadF>& quads, bool replaceLast = false);   // true if added
+    bool addMarkup(ToolMode tool, const QVector<PageQuads>& parts, bool replaceLast = false);   // true if added
     // What addMarkup() would give, while the user is still selecting the text.
     void paintMarkup(QPainter& p, ToolMode tool, int page, const QVector<QuadF>& quads) const;
     bool isMarkup(int page, int index) const;

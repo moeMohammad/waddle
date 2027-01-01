@@ -680,14 +680,14 @@ void DocumentView::paintPage(QPainter& p, int page, const QRect& clip)
         p.setBrush(current ? QColor(255, 140, 0, 140) : QColor(255, 230, 0, 110));
         for (const QuadF& q : m_search->matches()[idx].quads) p.drawPolygon(t.map(q.polygon()));
     }
-    if (m_selection->page() == page && m_selection->hasSelection()) {
+    if (const QVector<QuadF> selected = m_selection->quadsOn(page); !selected.isEmpty()) {
         if (toolMarksText(m_tool)) {   // as it will be when the button is released
-            m_annots->paintMarkup(p, m_tool, page, m_selection->quads());
+            m_annots->paintMarkup(p, m_tool, page, selected);
         } else {
             QColor c = palette().color(QPalette::Highlight);
             c.setAlpha(90);
             p.setBrush(c);
-            for (const QuadF& q : m_selection->quads()) p.drawPolygon(t.map(q.polygon()));
+            for (const QuadF& q : selected) p.drawPolygon(t.map(q.polygon()));
         }
     }
     p.restore();
@@ -1025,7 +1025,11 @@ void DocumentView::mouseMoveEvent(QMouseEvent* e)
         break;
     }
     case Press::SelectText:
-        if (m_dragging) m_selection->update(viewToPageOn(m_selection->page(), pos));
+        if (m_dragging) {
+            int page;
+            const QPointF pt = viewToPage(pos, &page);
+            m_selection->update(page, pt);
+        }
         break;
     case Press::MoveAnnot:
         m_annots->updateMove(viewToPageOn(m_annots->selectedPage(), pos));
@@ -1080,14 +1084,14 @@ void DocumentView::mouseReleaseEvent(QMouseEvent* e)
                 m_annots->openMarkup(m_pressPage, m_pressAnnot, viewToPageOn(m_pressPage, pos));
             }
         } else if (toolMarksText(m_tool)) {
-            m_annots->addMarkup(m_tool, m_selection->page(), m_selection->quads());
+            m_annots->addMarkup(m_tool, m_selection->parts());
             m_selection->clear();
         }
         break;
     case Press::WordSelected:
         if (toolMarksText(m_tool)) {
             const int page = m_selection->page();
-            const bool marked = m_annots->addMarkup(m_tool, page, m_selection->quads(), m_replaceMarkedWord);
+            const bool marked = m_annots->addMarkup(m_tool, m_selection->parts(), m_replaceMarkedWord);
             m_markedPage = marked ? page : -1;
             m_markedVersion = m_doc->pageVersion(page);
             m_selection->clear();
@@ -1299,7 +1303,7 @@ void DocumentView::markSelection(ToolMode tool)
 {
     if (!m_selection->hasSelection()) return;
     m_annots->clearSelection();
-    if (m_annots->addMarkup(tool, m_selection->page(), m_selection->quads())) m_selection->clear();
+    if (m_annots->addMarkup(tool, m_selection->parts())) m_selection->clear();
 }
 
 void DocumentView::copySelection()
