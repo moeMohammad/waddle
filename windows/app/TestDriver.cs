@@ -45,6 +45,8 @@ namespace Waddle;
 ///   click PAGE X Y
 ///   move PAGE X Y
 ///   glide PAGE DIPS      starts a smooth scroll
+///   scroll-y PAGE        replies with how far down the view is, in DIPs
+///   preferences PAGE     opens the preferences
 ///   frames PAGE          replies with the longest frame while gliding, in milliseconds
 ///   present PAGE         steps a presentation to that page
 ///   print PAGE           opens the print dialog
@@ -95,7 +97,7 @@ internal static class TestDriver
     }
 
     private static string Name(FrameworkElement control) =>
-        AutomationProperties.GetName(control) is { Length: > 0 } name ? name : (control as MenuFlyoutItem)?.Text ?? "";
+        AutomationProperties.GetName(control) is { Length: > 0 } name ? name : (control as MenuFlyoutItem)?.Text ?? (control as ButtonBase)?.Content as string ?? "";
 
     private static Control Named(XamlRoot root, string name) =>
         Controls(root).FirstOrDefault(control => Name(control) == name) ?? throw new InvalidOperationException("no " + name);
@@ -231,6 +233,11 @@ internal static class TestDriver
             view.Release(to);
             break;
         }
+        case "scroll-y":
+            return FormattableString.Invariant($"{view.TestScrollY:F1}");
+        case "preferences":
+            window.TestPreferences();
+            break;
         case "glide":
             view.TestGlide(Number(2));
             break;

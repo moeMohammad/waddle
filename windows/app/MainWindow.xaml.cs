@@ -87,6 +87,7 @@ public sealed partial class MainWindow : Window
 #if DEBUG
     internal DocumentView? ActiveView => CurrentView;
     internal void TestPrint() => _ = PrintAsync();
+    internal void TestPreferences() => _ = ShowPreferencesAsync();
     internal void TestTool(ToolMode tool) => SetTool(tool);
     internal string TestStatus => $"{MessageText.Text} | {(PrintPanel.Visibility == Visibility.Visible ? PrintText.Text : "")} | " + string.Join(' ',
         VisualTreeHelper.GetOpenPopupsForXamlRoot(Root.XamlRoot).Select(popup => popup.Child).OfType<ContentDialog>()
@@ -587,6 +588,12 @@ public sealed partial class MainWindow : Window
         var restore = new CheckBox { Content = "Reopen the previous tabs when Waddle starts without files", IsChecked = settings.RestoreSession };
         var newWindow = new CheckBox { Content = "Open files from Explorer in a new window instead of a tab", IsChecked = settings.OpenInNewWindow };
         var updates = new CheckBox { Content = "Check for updates automatically", IsChecked = settings.CheckForUpdates };
+        var wheel = new NumberBox {
+            Header = "Mouse wheel speed (%)", Value = settings.WheelSpeedPercent,
+            Minimum = AppSettings.MinWheelSpeed, Maximum = AppSettings.MaxWheelSpeed, SmallChange = 25, LargeChange = 50,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
+        };
+        Describe(wheel, "Mouse wheel speed", $"How far the pages move per notch of the mouse wheel. The default is {AppSettings.DefaultWheelSpeed}%.");
         var screens = new ComboBox { Header = "Presentation display", HorizontalAlignment = HorizontalAlignment.Stretch };
         screens.Items.Add("The window's display");
         var displays = DisplayArea.FindAll();
@@ -602,12 +609,14 @@ public sealed partial class MainWindow : Window
         panel.Children.Add(restore);
         panel.Children.Add(newWindow);
         panel.Children.Add(updates);
+        panel.Children.Add(wheel);
         panel.Children.Add(screens);
         if (!await Dialogs.ShowForm(Root.XamlRoot, "Preferences", panel)) return;
 
         settings.RestoreSession = restore.IsChecked == true;
         settings.OpenInNewWindow = newWindow.IsChecked == true;
         settings.CheckForUpdates = updates.IsChecked == true;
+        if (!double.IsNaN(wheel.Value)) settings.WheelSpeedPercent = (int)Math.Round(wheel.Value);
         settings.PresentationScreen = screens.SelectedIndex > 0 ? DisplayKey(displays[screens.SelectedIndex - 1]) : "";
         App.SaveSettings();
     }

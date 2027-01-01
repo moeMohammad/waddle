@@ -33,6 +33,7 @@ Differences between the apps are listed in [docs/shared-spec.md](docs/shared-spe
 - A hand (pan) tool.
 - Restoring the open tabs on launch. Check first what macOS already restores by itself.
 - A setting for the scroll speed of the mouse wheel, as on Linux (25 to 300%).
+- EPUB, XPS, CBZ and FB2 files. PDFKit only opens PDFs, so this needs another engine beside it. Ask the user first: PDFKit and no third-party packages are fixed decisions in [docs/macos.md](docs/macos.md#fixed-decisions).
 
 ## Linux
 
@@ -48,4 +49,4 @@ Differences between the apps are listed in [docs/shared-spec.md](docs/shared-spe
 
 ## Windows
 
-- A setting for the scroll speed of the mouse wheel, as on Linux (25 to 300%, `Settings::wheelSpeedPercent`).
+Nothing open.

@@ -14,7 +14,7 @@ namespace Waddle;
 public sealed partial class DocumentView
 {
     private const double WheelNotch = 120;
-    private const double WheelStep = 100;     // DIPs per wheel notch
+    private const double WheelStep = 100;     // DIPs per wheel notch at the usual speed
     private const double WheelZoomFactor = 1.1;
     private const int MultiClickMs = 450;
     private const double MultiClickDistance = 5;
@@ -155,14 +155,25 @@ public sealed partial class DocumentView
         if (IsZoomModifierDown(e.KeyModifiers)) {
             if (!point.Properties.IsHorizontalMouseWheel)
                 SetZoom(_zoom * Math.Pow(WheelZoomFactor, notches), point.Position);
-        } else if (point.Properties.IsHorizontalMouseWheel)
-            GlideBy(notches * WheelStep, 0);
-        else if (e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift))
-            GlideBy(-notches * WheelStep, 0);
-        else
-            GlideBy(0, -notches * WheelStep);
+        } else {
+            // The pages follow the fingers on a touchpad, whatever the speed of the wheel.
+            ScrollByWheel(notches, e.Pointer.PointerDeviceType == PointerDeviceType.Touchpad ? 1 : App.Settings.WheelSpeedPercent / 100.0,
+                          point.Properties.IsHorizontalMouseWheel, e.KeyModifiers.HasFlag(VirtualKeyModifiers.Shift));
+        }
         e.Handled = true;
     }
+
+    private void ScrollByWheel(double notches, double speed, bool horizontal, bool shift)
+    {
+        var distance = notches * WheelStep * speed;
+        if (horizontal) GlideBy(distance, 0);
+        else if (shift) GlideBy(-distance, 0);
+        else GlideBy(0, -distance);
+    }
+
+#if DEBUG
+    internal double TestScrollY => _scrollY;
+#endif
 
     private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
     {

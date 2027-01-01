@@ -12,6 +12,7 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 - Linux, Windows: click a highlight, underline or strike-out to remove it or change its color, with the tool that made it or in Select mode.
 - Linux, Windows: select text in Select mode and right-click to highlight, underline or strike it out.
 - Windows: the colour button offers black, red, blue, green, yellow and orange in one click. **More colours…** opens the full picker.
+- Windows: set how far the mouse wheel scrolls with **Mouse wheel speed** in **Edit → Preferences**, from 25% to 300%.
 - Windows: drag the edge of the sidebar to resize it. A double click gives it its usual width.
 - Windows: the window comes back where it was, with its size.
 - Windows: the status bar shows how far a print is, with a button to cancel it.

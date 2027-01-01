@@ -63,7 +63,12 @@ public sealed class AppSettings
     public const double MinSidebarWidth = 200;
     public const double MaxSidebarWidth = 600;
 
+    public const int DefaultWheelSpeed = 100;
+    public const int MinWheelSpeed = 25;
+    public const int MaxWheelSpeed = 300;
+
     private bool _couldntRead;
+    private int _wheelSpeedPercent = DefaultWheelSpeed;
 
     public bool RestoreSession { get; set; } = true;
     public bool OpenInNewWindow { get; set; }
@@ -81,6 +86,12 @@ public sealed class AppSettings
     public WindowPlacement? Window { get; set; }
     /// <summary>In DIPs, for every tab.</summary>
     public double SidebarWidth { get; set; } = DefaultSidebarWidth;
+    /// <summary>How far the pages move per notch of the mouse wheel.</summary>
+    public int WheelSpeedPercent
+    {
+        get => _wheelSpeedPercent;
+        set => _wheelSpeedPercent = Math.Clamp(value, MinWheelSpeed, MaxWheelSpeed);
+    }
     public ToolDefaults Tools { get; set; } = new();
     public List<string> RecentFiles { get; set; } = [];
     public List<SessionEntry> Session { get; set; } = [];

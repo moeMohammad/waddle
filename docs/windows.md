@@ -173,6 +173,7 @@ The rules are in `core/src/MuContext.h`: never `return` out of `fz_try`, don't k
 
 ### Scrolling
 - `GlideBy` is for wheel and key scrolling: it eases towards a target, frame by frame, on `CompositionTarget.Rendering`. `ScrollTo` jumps, and cancels any glide. Scrollbars, panning and page jumps use it.
+- The **Mouse wheel speed** preference scales a notch of the wheel (`ScrollByWheel`), but not a touchpad, where the pages follow the fingers.
 - `SetScroll` runs every frame while gliding, so it only sets the bars' values. Setting a bar's range or visibility would trigger a layout pass each time.
 - Anything that runs on a page change runs during scrolling, so it must not wait for the document lock. `DocumentTab.CanUndo` and `CanRedo` are cached for that reason.
 - `PagesAhead` renders beyond the visible pages, so a glide reaches sharp pages. It waits until the visible pages are sharp, so zooming and resizing don't render neighbours at sizes that are only passed through. It also stops at what fits in `BitmapCache` beside the visible pages, or the images would push each other out and rendering would never end.

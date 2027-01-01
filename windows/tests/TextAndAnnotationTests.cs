@@ -875,6 +875,7 @@ public class SettingsTests : IDisposable
             CheckForUpdates = false, LastUpdateCheck = 12345, SkippedVersion = "0.3.0",
         };
         settings.Tools.PenWidth = 4;
+        settings.WheelSpeedPercent = 175;
         settings.Window = new WindowPlacement(-10, 20, 1000, 700, Maximized: true);
         settings.SidebarWidth = 320;
         settings.Tools.TextStyle = new TextStyle(TextStyle.Courier, 30, "#112233");
@@ -895,6 +896,7 @@ public class SettingsTests : IDisposable
         Assert.Equal(12345, loaded.LastUpdateCheck);
         Assert.Equal("0.3.0", loaded.SkippedVersion);
         Assert.Equal(4, loaded.Tools.PenWidth);
+        Assert.Equal(175, loaded.WheelSpeedPercent);
         Assert.Equal(new WindowPlacement(-10, 20, 1000, 700, Maximized: true), loaded.Window);
         Assert.Equal(320, loaded.SidebarWidth);
         Assert.Equal(new TextStyle(TextStyle.Courier, 30, "#112233"), loaded.Tools.TextStyle);
@@ -905,6 +907,17 @@ public class SettingsTests : IDisposable
         Assert.Equal(ZoomMode.Custom, loadedState.ZoomMode);
         Assert.Equal(1.5, loadedState.Zoom);
         Assert.Equal([1, 4], loadedState.Bookmarks);
+    }
+
+    [Theory]
+    [InlineData("{}", 100)]
+    [InlineData("{\"WheelSpeedPercent\":1}", 25)]
+    [InlineData("{\"WheelSpeedPercent\":9000}", 300)]
+    public void TheWheelSpeedStaysWithinItsLimits(string json, int expected)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
+        File.WriteAllText(SettingsPath, json);
+        Assert.Equal(expected, AppSettings.Load(SettingsPath).WheelSpeedPercent);
     }
 
     [Fact]
