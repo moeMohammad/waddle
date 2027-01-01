@@ -39,6 +39,7 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 - Windows: after printing, Waddle says again whether it worked and which pages failed, and you can print another time without restarting it.
 - Linux, Windows: searching or selecting text no longer crashes in some PDFs that store replacement text for what they draw, as LaTeX can.
 - Windows: search matches, selections and frames sit exactly on the page at every zoom, instead of up to half a pixel beside it.
+- Linux: the outline stays as you opened it when a file changes on disk.
 - Linux, Windows: the sidebar and the Markdown export show the text that is really under a highlight.
 
 ## [0.2.3] - 2026-12-26

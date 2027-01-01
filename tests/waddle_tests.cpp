@@ -203,6 +203,7 @@ private slots:
     void fileWatchSurvivesSlowRebuild();
     void failedReloadKeepsTheDocument();
     void reloadKeepsThePlace();
+    void reloadKeepsTheOutlineOpen();
     void reloadRepeatsTheSearch();
     void reloadWaitsForTheUser();
     void changeRightAfterSaveIsReloaded();
@@ -1386,6 +1387,76 @@ void WaddleTests::reloadKeepsThePlace()
     write(2);
     QTRY_COMPARE(tab->document()->pageCount(), 2);
     QCOMPARE(tab->view()->currentPage(), 1);   // page 3 is gone: the last one
+}
+
+void WaddleTests::reloadKeepsTheOutlineOpen()
+{
+    // Chapters with two sections of the same name, which have one entry each.
+    const auto write = [&](const QStringList& chapters) {
+        const int n = int(chapters.size());
+        QStringList objects{QStringLiteral("<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R >>"),
+                            QStringLiteral("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+                            QStringLiteral("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>"),
+                            QStringLiteral("<< /First 5 0 R /Last %1 0 R /Count %2 >>").arg(5 * n).arg(n)};
+        for (int i = 0; i < n; ++i) {
+            const int at = 5 + 5 * i;   // the chapter, its sections, and what is in them
+            const auto entry = [&](const QString& title, int parent, int next, int first, int last) {
+                QString o = QStringLiteral("<< /Title (%1) /Parent %2 0 R /Dest [3 0 R /Fit]").arg(title).arg(parent);
+                if (next) o += QStringLiteral(" /Next %1 0 R").arg(next);
+                if (first) o += QStringLiteral(" /First %1 0 R /Last %2 0 R /Count -1").arg(first).arg(last);
+                return o + QStringLiteral(" >>");
+            };
+            objects << entry(chapters[i], 4, i + 1 < n ? at + 5 : 0, at + 1, at + 2)
+                    << entry(QStringLiteral("Section"), at, at + 2, at + 3, at + 3)
+                    << entry(QStringLiteral("Section"), at, 0, at + 4, at + 4)
+                    << entry(QStringLiteral("Detail"), at + 1, 0, 0, 0) << entry(QStringLiteral("Detail"), at + 2, 0, 0, 0);
+        }
+        return writeRawPdf(QStringLiteral("outline.pdf"), objects);
+    };
+    QStringList chapters;
+    for (int i = 0; i < 40; ++i) chapters << QStringLiteral("Chapter %1").arg(i);
+    std::unique_ptr<DocumentTab> tab(DocumentTab::open(write(chapters), nullptr));
+    tab->resize(1000, 400);
+    tab->show();
+    QVERIFY(QTest::qWaitForWindowExposed(tab.get()));
+    auto* tree = tab->findChild<QTreeView*>();
+    const auto entry = [&](const QString& chapter, int section) {
+        for (int row = 0; row < tree->model()->rowCount(); ++row) {
+            const QModelIndex i = tree->model()->index(row, 0);
+            if (i.data().toString() == chapter) return section < 0 ? i : tree->model()->index(section, 0, i);
+        }
+        return QModelIndex();
+    };
+    QCOMPARE(tree->model()->rowCount(), 40);
+    QVERIFY(!tree->isExpanded(entry(QStringLiteral("Chapter 3"), -1)));
+    tree->expand(entry(QStringLiteral("Chapter 3"), -1));
+    tree->expand(entry(QStringLiteral("Chapter 3"), 1));
+    tree->setCurrentIndex(entry(QStringLiteral("Chapter 3"), 1));
+    tree->verticalScrollBar()->setValue(7);
+
+    chapters.insert(20, QStringLiteral("New"));
+    write(chapters);
+    tab->document()->reload();
+    QCOMPARE(tree->model()->rowCount(), 41);
+    QVERIFY(tree->isExpanded(entry(QStringLiteral("Chapter 3"), -1)));
+    QVERIFY(!tree->isExpanded(entry(QStringLiteral("Chapter 3"), 0)));
+    QVERIFY(tree->isExpanded(entry(QStringLiteral("Chapter 3"), 1)));
+    QVERIFY(!tree->isExpanded(entry(QStringLiteral("Chapter 4"), -1)));
+    QVERIFY(!tree->isExpanded(entry(QStringLiteral("New"), -1)));
+    QCOMPARE(tree->currentIndex(), entry(QStringLiteral("Chapter 3"), 1));
+    QCOMPARE(tree->verticalScrollBar()->value(), 7);
+
+    // The chapters of a short outline start open. One that was closed stays closed.
+    tab.reset(DocumentTab::open(write(chapters.mid(0, 4)), nullptr));
+    tree = tab->findChild<QTreeView*>();
+    QVERIFY(tree->isExpanded(entry(QStringLiteral("Chapter 1"), -1)));
+    QVERIFY(!tree->isExpanded(entry(QStringLiteral("Chapter 1"), 0)));
+    tree->collapse(entry(QStringLiteral("Chapter 1"), -1));
+    write(chapters.mid(0, 6));
+    tab->document()->reload();
+    QVERIFY(!tree->isExpanded(entry(QStringLiteral("Chapter 1"), -1)));
+    QVERIFY(tree->isExpanded(entry(QStringLiteral("Chapter 2"), -1)));
+    QVERIFY(tree->isExpanded(entry(QStringLiteral("Chapter 5"), -1)));
 }
 
 void WaddleTests::reloadRepeatsTheSearch()

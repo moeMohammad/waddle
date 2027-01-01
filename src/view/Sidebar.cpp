@@ -8,7 +8,9 @@
 
 #include <QListView>
 #include <QListWidget>
+#include <QHash>
 #include <QMenu>
+#include <QScrollBar>
 #include <QStandardItemModel>
 #include <QStyledItemDelegate>
 #include <QTreeView>
@@ -28,6 +30,20 @@ void addOutline(QStandardItem* parent, const QVector<OutlineItem>& items)
         it->setData(o.pos, PosRole);
         addOutline(it, o.children);
         parent->appendRow(it);
+    }
+}
+
+// Calls `f` with every entry, and a key that stays the same when the outline is read again.
+template <typename F>
+void eachOutlineEntry(const QAbstractItemModel* model, const F& f, const QModelIndex& parent = {}, const QString& path = {})
+{
+    QHash<QString, int> seen;   // sections can have the same title
+    for (int row = 0; row < model->rowCount(parent); ++row) {
+        const QModelIndex i = model->index(row, 0, parent);
+        const QString title = i.data().toString();
+        const QString key = QStringLiteral("%1%2\n%3\n").arg(path, title, QString::number(seen[title]++));
+        f(i, key);
+        eachOutlineEntry(model, f, i, key);
     }
 }
 
@@ -244,6 +260,15 @@ void Sidebar::reloadBookmarks()
 
 bool Sidebar::reloadOutline()
 {
+    // After a reload the user finds it as it was.
+    QHash<QString, bool> expanded;
+    QString current;
+    const int scrolled = m_outline->verticalScrollBar()->value();
+    eachOutlineEntry(m_outlineModel, [&](const QModelIndex& i, const QString& key) {
+        if (m_outlineModel->hasChildren(i)) expanded.insert(key, m_outline->isExpanded(i));
+        if (i == m_outline->currentIndex()) current = key;
+    });
+
     m_outlineModel->clear();
     const QVector<OutlineItem> items = m_doc->outline();
     addOutline(m_outlineModel->invisibleRootItem(), items);
@@ -252,9 +277,14 @@ bool Sidebar::reloadOutline()
         it->setEnabled(false);
         it->setData(-1, PageRole);
         m_outlineModel->appendRow(it);
-    } else if (items.size() < 12) {
-        m_outline->expandToDepth(0);
     }
+    const bool isShort = items.size() < 12;
+    eachOutlineEntry(m_outlineModel, [&](const QModelIndex& i, const QString& key) {
+        if (expanded.value(key, isShort && !i.parent().isValid())) m_outline->expand(i);
+        if (key == current) m_outline->setCurrentIndex(i);
+    });
+    m_outline->doItemsLayout();   // or there is nothing to scroll yet
+    m_outline->verticalScrollBar()->setValue(scrolled);
     return !items.isEmpty();
 }
 

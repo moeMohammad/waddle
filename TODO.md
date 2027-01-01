@@ -36,7 +36,6 @@ Differences between the apps are listed in [docs/shared-spec.md](docs/shared-spe
 
 ## Linux
 
-- A reload collapses outline entries that were expanded.
 - In a window narrower than about 920 px, the last text box controls still end up in the toolbar's » menu.
 - Text boxes without formatting: the editor also breaks lines after hyphens, while MuPDF breaks only at spaces.
 - Marking text: a selection still ends at the page's edge, and scans turned by 90° inside the page aren't recognised.

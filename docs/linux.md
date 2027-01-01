@@ -198,7 +198,7 @@ When the watcher reports a change, `DocumentTab::onFileChanged` goes through the
 2. If the file is gone, poll until it's back.
 3. If `Document::changedOnDisk()` says it's the file that is open (our own save), stop.
 4. With unsaved annotations, only say that the file changed.
-5. `Document::reload()`. The rest follows its signals: `pageSizesChanged` (the view keeps its place, the sidebar lists again), then `reloaded` (images are rendered again, the search is repeated without moving the view, the outline is read again).
+5. `Document::reload()`. The rest follows its signals: `pageSizesChanged` (the view keeps its place, the sidebar lists again), then `reloaded` (images are rendered again, the search is repeated without moving the view, the outline is read again, with the same entries expanded).
 
 ### Updates
 Behaviour shared with the other apps is in [shared-spec.md](shared-spec.md#updates). On Linux:
