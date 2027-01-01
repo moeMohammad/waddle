@@ -245,6 +245,7 @@ public sealed partial class DocumentView : UserControl, IDisposable
     public void DocumentReloaded(PageBounds[] pages)
     {
         ClearSelections();
+        ForgetMarks(_ => true);   // they were in the old file
         UpdatePageSizes(pages);
     }
 

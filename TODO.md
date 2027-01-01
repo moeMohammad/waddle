@@ -41,5 +41,4 @@ Differences between the apps are listed in [docs/shared-spec.md](docs/shared-spe
 
 ## Windows
 
-- Check on a Windows PC: dropping a mail attachment or a zip entry on the window.
 - The MuPDF crash on some `/ActualText` (see the entry under Linux) is worked around, with small PDFs as tests. Still to do: open the real `shaper-demo.pdf` from TeX Live's luaotfload, and report the crash to MuPDF.

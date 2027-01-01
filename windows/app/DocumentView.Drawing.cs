@@ -137,8 +137,10 @@ public sealed partial class DocumentView
         session.DrawImage(image, size, image.Bounds, 1, CanvasImageInterpolation.NearestNeighbor);
     }
 
-    private void ForgetMarks(int page, long version) => _recentMarks.RemoveAll(mark => {
-        if (mark.Page != page || mark.Version > version) return false;
+    private void ForgetMarks(int page, long version) => ForgetMarks(mark => mark.Page == page && mark.Version <= version);
+
+    private void ForgetMarks(Func<Mark, bool> which) => _recentMarks.RemoveAll(mark => {
+        if (!which(mark)) return false;
         mark.Picture?.Dispose();
         return true;
     });
