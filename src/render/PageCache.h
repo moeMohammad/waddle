@@ -20,6 +20,7 @@ public:
     QImage get(const QString& key);
     void insert(const QString& key, const QImage& img);
     bool contains(const QString& key);
+    void remove(const QString& key);
 
     // Placeholder images keyed by RenderQueue::pageKey()
     QImage fallback(const QString& pageKey);

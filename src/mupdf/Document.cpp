@@ -169,19 +169,16 @@ void forgetEmbeddedFonts(fz_context* ctx, pdf_document* pdf)
     pdf->resources.fonts = pdf->resources.colorspaces = nullptr;
 }
 
-// Like fz_new_display_list_from_page, without one annotation.
-fz_display_list* listWithoutAnnot(fz_context* ctx, fz_page* page, int hidden)
+// What `run` draws of the page.
+template <typename F>
+fz_display_list* recordList(fz_context* ctx, fz_page* page, F run)
 {
     fz_display_list* volatile list = fz_new_display_list(ctx, fz_bound_page(ctx, page));
     fz_device* volatile dev = nullptr;
     fz_try(ctx)
     {
         dev = fz_new_list_device(ctx, list);
-        fz_run_page_contents(ctx, page, dev, fz_identity, nullptr);
-        int i = 0;
-        for (pdf_annot* a = pdf_first_annot(ctx, pdf_page_from_fz_page(ctx, page)); a; a = pdf_next_annot(ctx, a), ++i)
-            if (i != hidden) pdf_run_annot(ctx, a, dev, fz_identity, nullptr);
-        fz_run_page_widgets(ctx, page, dev, fz_identity, nullptr);
+        run(dev);
         fz_close_device(ctx, dev);
     }
     fz_always(ctx) { fz_drop_device(ctx, dev); }
@@ -382,6 +379,7 @@ void Document::closeLocked(fz_context* ctx)
 void Document::dropCachesLocked()
 {
     m_lists.clear();
+    m_annotLists.clear();
     m_texts.clear();
     m_links.clear();
 }
@@ -521,20 +519,42 @@ quint64 Document::pageVersion(int page) const
 
 fz_display_list* Document::displayList(int page)
 {
+    return cachedList(m_lists, page, [](fz_context* ctx, fz_page* p, fz_device* dev) {
+        fz_run_page_contents(ctx, p, dev, fz_identity, nullptr);
+    });
+}
+
+fz_display_list* Document::annotationList(int page)
+{
+    return cachedList(m_annotLists, page, [this, page](fz_context* ctx, fz_page* p, fz_device* dev) {
+        if (page == m_hiddenPage) {
+            int i = 0;
+            for (pdf_annot* a = pdf_first_annot(ctx, pdf_page_from_fz_page(ctx, p)); a; a = pdf_next_annot(ctx, a), ++i)
+                if (i != m_hiddenAnnot) pdf_run_annot(ctx, a, dev, fz_identity, nullptr);
+        } else {
+            fz_run_page_annots(ctx, p, dev, fz_identity, nullptr);
+        }
+        fz_run_page_widgets(ctx, p, dev, fz_identity, nullptr);
+    });
+}
+
+fz_display_list* Document::cachedList(QCache<int, CachedList>& cache, int page,
+                                      const std::function<void(fz_context*, fz_page*, fz_device*)>& run)
+{
     fz_context* ctx = MuContext::get();
     std::lock_guard lk(m_mutex);
-    if (const CachedList* cached = m_lists.object(page)) return fz_keep_display_list(ctx, cached->list);
+    if (const CachedList* cached = cache.object(page)) return fz_keep_display_list(ctx, cached->list);
     fz_page* volatile p = nullptr;
     fz_display_list* volatile list = nullptr;
     fz_try(ctx)
     {
         p = fz_load_page(ctx, m_doc, page);
-        list = page == m_hiddenPage ? listWithoutAnnot(ctx, p, m_hiddenAnnot) : fz_new_display_list_from_page(ctx, p);
+        list = recordList(ctx, p, [&](fz_device* dev) { run(ctx, p, dev); });
     }
     fz_always(ctx) { fz_drop_page(ctx, p); }
     fz_catch(ctx) { qWarning("Cannot load page %d: %s", page + 1, fz_caught_message(ctx)); }
     if (!list) return nullptr;
-    m_lists.insert(page, new CachedList{list});
+    cache.insert(page, new CachedList{list});
     return fz_keep_display_list(ctx, list);
 }
 
@@ -826,7 +846,7 @@ void Document::step(void (*fn)(fz_context*, pdf_document*), const char* name)
         fz_try(ctx) { fn(ctx, m_pdf); }
         fz_catch(ctx) { qWarning("%s failed: %s", name, fz_caught_message(ctx)); }
         forgetEmbeddedFonts(ctx, m_pdf);
-        dropCachesLocked();   // we don't know which page changed
+        m_annotLists.clear();   // we don't know which page changed, but only annotations ever do
         m_hiddenPage = m_hiddenAnnot = -1;
     }
     for (auto& v : m_versions) ++v;
@@ -863,10 +883,9 @@ bool Document::edit(int pageNo, const char* opName, const std::function<void(fz_
             }
             ok = false;
         }
-        // The page's display list, text and links are stale now.
-        m_lists.remove(pageNo);
-        m_texts.remove(pageNo);
-        m_links.remove(pageNo);
+        // Every edit is one of annotations. The page under them stays as it is, and reading it
+        // again would hold up the next stroke of the pen.
+        m_annotLists.remove(pageNo);
         if (ok && m_hiddenPage == pageNo) m_hiddenPage = m_hiddenAnnot = -1;
     }
     if (!ok) {
@@ -965,7 +984,7 @@ void Document::hideAnnot(int page, int index)
         changed[1] = page == m_hiddenPage ? -1 : page;
         m_hiddenPage = page;
         m_hiddenAnnot = index;
-        for (int p : changed) m_lists.remove(p);
+        for (int p : changed) m_annotLists.remove(p);
     }
     for (int p : changed) {
         if (p < 0 || p >= m_versions.size()) continue;

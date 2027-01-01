@@ -40,6 +40,9 @@ public:
     static QString key(const Request& r);
     static QString key(const Document* doc, int page, double scale, int rotation, bool dark,
                        quint64 version, const QRect& tile = {});
+    // The newest cached image: of r.version, or of one of the last versions before it, to show
+    // until that is rendered. *version is 0 if there is none.
+    static QImage newest(Request r, quint64* version);
     static QString pageKey(const Document* doc, int page, int rotation, bool dark);
     static QSize pagePixelSize(const QRectF& boundsPt, double scale, int rotation);
 
@@ -54,6 +57,7 @@ public:
 
 private:
     RenderQueue();
+    static void store(const Request& r, const QImage& img);
     void finished(const QString& inflightKey, QPointer<QObject> receiver, std::function<void()> onDone);
 
     QThreadPool m_pool;

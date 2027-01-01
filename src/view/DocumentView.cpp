@@ -593,7 +593,7 @@ void DocumentView::paintEvent(QPaintEvent* e)
     int first, last;
     visibleRange(&first, &last);
     for (int page = first; page <= last; ++page) paintPage(p, page, e->rect());
-    m_annots->paintLive(p);
+    m_annots->paintLive(p, e->rect());
     requestPages(first, last);
 }
 
@@ -604,7 +604,6 @@ void DocumentView::paintPage(QPainter& p, int page, const QRect& clip)
     const qreal dpr = viewport()->devicePixelRatioF();
     const double phys = logicalScale() * dpr;
     const QRectF b = m_doc->pageBounds(page);
-    const quint64 version = m_doc->pageVersion(page);
 
     // Shadow: only the strips the page doesn't cover, so scrolling doesn't
     // blend a whole page's worth of pixels every frame.
@@ -612,16 +611,26 @@ void DocumentView::paintPage(QPainter& p, int page, const QRect& clip)
     p.fillRect(QRectF(r.right(), r.top() + 2, 1, r.height()), shadow);
     p.fillRect(QRectF(r.left() + 1, r.bottom(), r.width() - 1, 2), shadow);
 
-    PageCache& cache = PageCache::instance();
     const QSize px = RenderQueue::pagePixelSize(b, phys, m_rotation);
     const bool tiled = px.width() > kTileThreshold || px.height() > kTileThreshold;
+    // After an edit, the image from before it stays until the new one is there, without the last
+    // strokes of the pen: m_annots draws those itself.
+    RenderQueue::Request wanted;
+    wanted.doc = m_doc;
+    wanted.page = page;
+    wanted.scale = phys;
+    wanted.rotation = m_rotation;
+    wanted.dark = m_dark;
+    wanted.version = m_doc->pageVersion(page);
+    quint64 shown = 0;
     QImage img;
-    if (!tiled) img = cache.get(RenderQueue::key(m_doc.get(), page, phys, m_rotation, m_dark, version));
+    if (!tiled) img = RenderQueue::newest(wanted, &shown);
+    if (img.size() != px) shown = 0;   // reloaded with another size
     // The sharp image is opaque and covers the page: no need to paint under it.
     if (img.size() != px) p.fillRect(r, m_dark ? QColor(24, 24, 24) : Qt::white);
 
     auto drawFallback = [&] {
-        const QImage fb = cache.fallback(RenderQueue::pageKey(m_doc.get(), page, m_rotation, m_dark));
+        const QImage fb = PageCache::instance().fallback(RenderQueue::pageKey(m_doc.get(), page, m_rotation, m_dark));
         if (fb.isNull()) return;
         p.save();
         p.setRenderHint(QPainter::SmoothPixmapTransform);
@@ -634,20 +643,30 @@ void DocumentView::paintPage(QPainter& p, int page, const QRect& clip)
     auto drawSharp = [&](QPointF origin, const QImage& image) {
         p.drawImage(QRectF(origin, QSizeF(image.size()) / dpr), image, QRectF(image.rect()));
     };
+    const auto drawRecent = [&](const QRectF& area, quint64 version) {
+        p.save();
+        p.setClipRect(area);
+        m_annots->paintRecent(p, page, version);
+        p.restore();
+    };
     if (!tiled) {
-        if (!img.isNull()) {
-            drawSharp(r.topLeft(), img);
-        } else {
-            drawFallback();
-        }
+        if (shown) drawSharp(r.topLeft(), img);
+        else drawFallback();
+        drawRecent(r, shown);
     } else {
         drawFallback();
+        shown = wanted.version;   // the oldest of them
         for (const QRect& tile : visibleTiles(page)) {
-            QImage img = cache.get(RenderQueue::key(m_doc.get(), page, phys, m_rotation, m_dark, version, tile));
-            if (img.isNull()) continue;
-            drawSharp(r.topLeft() + QPointF(tile.topLeft()) / dpr, img);
+            wanted.tile = tile;
+            quint64 version = 0;
+            const QImage img = RenderQueue::newest(wanted, &version);
+            const QRectF area(r.topLeft() + QPointF(tile.topLeft()) / dpr, QSizeF(tile.size()) / dpr);
+            if (version) drawSharp(area.topLeft(), img);
+            drawRecent(area & r, version);
+            shown = std::min(shown, version);
         }
     }
+    m_annots->forgetRecent(page, shown);
 
     // Overlays
     p.save();

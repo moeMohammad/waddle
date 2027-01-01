@@ -1,5 +1,6 @@
 #include "AnnotationController.h"
 
+#include "StrokeSmoother.h"
 #include "TextBoxEditor.h"
 #include "view/DocumentView.h"
 
@@ -11,13 +12,13 @@
 #include <QKeyEvent>
 #include <QMessageBox>
 #include <QPainter>
-#include <QPainterPath>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QVBoxLayout>
 
 #include <cmath>
+#include <utility>
 
 AnnotationController::AnnotationController(std::shared_ptr<Document> doc, DocumentView* view)
     : QObject(view), m_doc(std::move(doc)), m_view(view)
@@ -28,6 +29,27 @@ AnnotationController::AnnotationController(std::shared_ptr<Document> doc, Docume
 }
 
 namespace {
+// As pdf-appearance.c in MuPDF draws them.
+QPainterPath markupPath(MarkupKind kind, const QuadF& q)
+{
+    if (kind != MarkupKind::Highlight) {
+        const double up = kind == MarkupKind::Underline ? 1 / 7.0 : 3 / 7.0;
+        QPainterPath line(q.ll + (q.ul - q.ll) * up);
+        line.lineTo(q.lr + (q.ur - q.lr) * up);
+        return line;
+    }
+    const QLineF base(q.ll, q.lr);
+    const QPointF along = base.length() > 0 ? (q.lr - q.ll) / base.length() : QPointF(1, 0);
+    const QPointF out = along * (QLineF(q.ll, q.ul).length() / 4.2425);
+    const QPointF left = (q.ul - q.ll) / 4.2425, right = (q.ur - q.lr) / 4.2425;
+    QPainterPath path(q.ll);   // with round ends
+    path.cubicTo(q.ll - out + left, q.ul - out - left, q.ul);
+    path.lineTo(q.ur);
+    path.cubicTo(q.ur + out - right, q.lr + out + right, q.lr);
+    path.closeSubpath();
+    return path;
+}
+
 void reportFailure(QWidget* parent, Document* doc)
 {
     QMessageBox::warning(parent, QObject::tr("Annotation failed"),
@@ -43,9 +65,17 @@ bool AnnotationController::addMarkup(ToolMode tool, int page, const QVector<Quad
     const MarkupKind kind = tool == ToolMode::Highlight ? MarkupKind::Highlight
                           : tool == ToolMode::Underline ? MarkupKind::Underline
                                                         : MarkupKind::StrikeOut;
-    if (m_doc->addMarkup(page, kind, quads, ToolOptions::instance().color(tool), replaceLast)) return true;
-    reportFailure(m_view, m_doc.get());
-    return false;
+    const QColor color = ToolOptions::instance().color(tool);
+    if (!m_doc->addMarkup(page, kind, quads, color, replaceLast)) {
+        reportFailure(m_view, m_doc.get());
+        return false;
+    }
+    for (const QuadF& q : quads) {
+        const double height = QLineF(q.ll, q.ul).length();
+        m_recent.append({page, m_doc->pageVersion(page), markupPath(kind, q), color,
+                         kind == MarkupKind::Highlight ? 0 : height / 16, Qt::FlatCap});
+    }
+    return true;
 }
 
 void AnnotationController::createNote(int page, QPointF pt)
@@ -254,7 +284,7 @@ void AnnotationController::positionEditor()
 {
     if (!m_editor) return;
     const double scale = m_view->logicalScale();
-    m_editor->setLook(m_boxStyle, scale, m_view->darkMode() ? onDarkPage(m_boxStyle.color) : m_boxStyle.color);
+    m_editor->setLook(m_boxStyle, scale, shownColor(m_boxStyle.color));
 
     // Upright and at its real size even on a rotated page, where the box itself is sideways.
     QRectF r(QPointF(), m_boxRect.size() * scale);
@@ -505,8 +535,9 @@ void AnnotationController::beginStroke(int page, QPointF pt, double pressure)
     if (!m_doc->isPdf()) return;
     m_strokePage = page;
     m_stroke = {pt};
+    m_line.clear();
     m_pressureSum = pressure;
-    emit changed();
+    updateLine();
 }
 
 void AnnotationController::extendStroke(QPointF pt, double pressure)
@@ -515,10 +546,10 @@ void AnnotationController::extendStroke(QPointF pt, double pressure)
     const QRectF b = m_doc->pageBounds(m_strokePage);
     pt.setX(std::clamp(pt.x(), b.left(), b.right()));
     pt.setY(std::clamp(pt.y(), b.top(), b.bottom()));
-    if (QLineF(pt, m_stroke.last()).length() < 0.5) return;   // drop near-duplicate points
+    if (QLineF(pt, m_stroke.last()).length() * m_view->logicalScale() < 0.5) return;   // drop near-duplicate points
     m_stroke.append(pt);
     m_pressureSum += pressure;
-    emit changed();
+    updateLine();
 }
 
 // PDF ink has one width per annotation: use the average pressure.
@@ -528,23 +559,49 @@ double AnnotationController::strokeWidth() const
     return ToolOptions::instance().penWidth * std::clamp(avg * 2, 0.3, 2.0);
 }
 
+// Repaints only where the line is different now. The whole view would take
+// too long for a fast pen on a big screen.
+void AnnotationController::updateLine()
+{
+    const QVector<QPointF> before = std::exchange(m_line, smoothStroke(m_stroke, 1 / m_view->logicalScale()));
+    const double oldWidth = std::exchange(m_lineWidth, strokeWidth());
+    qsizetype same = 0;
+    if (std::abs(oldWidth - m_lineWidth) * m_view->logicalScale() < 0.05) {
+        m_lineWidth = oldWidth;
+        const auto isSame = [](QPointF a, QPointF b) { return (a - b).manhattanLength() < 1e-6; };
+        while (same < before.size() && same < m_line.size() && isSame(before[same], m_line[same])) ++same;
+    }
+    QPolygonF changed;
+    for (const auto* line : {&before, &std::as_const(m_line)})
+        changed += QPolygonF(line->mid(std::max<qsizetype>(same - 1, 0)));
+    m_view->viewport()->update(viewBounds(changed.boundingRect(), std::max(oldWidth, m_lineWidth)));
+}
+
+// Where a line within `points` of the stroke's page can leave ink.
+QRect AnnotationController::viewBounds(const QRectF& points, double width) const
+{
+    const double margin = std::max(1.0, width * m_view->logicalScale()) / 2 + 2;
+    return m_view->pageRectToView(m_strokePage, points).adjusted(-margin, -margin, margin, margin).toAlignedRect();
+}
+
 void AnnotationController::endStroke()
 {
     if (m_strokePage < 0) return;
     const int page = m_strokePage;
     const double width = strokeWidth();
-    QVector<QPointF> pts = m_stroke;
+    const QColor color = ToolOptions::instance().color(ToolMode::Pen);
+    QVector<QPointF> pts = simplifiedStroke(m_line, std::min(0.05 / m_view->logicalScale(), 0.02));
+    if (pts.size() == 1) pts.append(pts.first() + QPointF(0.1, 0.1));   // a dot
     m_strokePage = -1;
     m_stroke.clear();
-    // Light smoothing: 3-point moving average, endpoints kept.
-    if (pts.size() > 3) {
-        QVector<QPointF> s = pts;
-        for (int i = 1; i + 1 < pts.size(); ++i) s[i] = (pts[i - 1] + pts[i] * 2 + pts[i + 1]) / 4;
-        pts = s;
-    }
-    if (pts.size() == 1) pts.append(pts.first() + QPointF(0.1, 0.1));   // a dot
-    if (!m_doc->addInk(page, {pts}, float(width), ToolOptions::instance().color(ToolMode::Pen)))
+    m_line.clear();
+    if (m_doc->addInk(page, {pts}, float(width), color)) {
+        QPainterPath path;
+        path.addPolygon(QPolygonF(pts));
+        m_recent.append({page, m_doc->pageVersion(page), path, color, width});
+    } else {
         reportFailure(m_view, m_doc.get());
+    }
     emit changed();
 }
 
@@ -553,6 +610,7 @@ void AnnotationController::cancelStroke()
     if (m_strokePage < 0) return;
     m_strokePage = -1;
     m_stroke.clear();
+    m_line.clear();
     emit changed();
 }
 
@@ -713,19 +771,60 @@ void AnnotationController::paintBoxFrame(QPainter& p)
     p.restore();
 }
 
-void AnnotationController::paintLive(QPainter& p)
+void AnnotationController::paintLive(QPainter& p, const QRectF& clip)
 {
     paintBoxFrame(p);
     if (m_strokePage < 0) return;
+    // Only the pieces that are being repainted: a long line takes too long to draw on every move.
     const QTransform t = m_view->pageTransform(m_strokePage);
-    QPainterPath path(t.map(m_stroke.first()));
-    for (int i = 1; i < m_stroke.size(); ++i) path.lineTo(t.map(m_stroke[i]));
-    const double w = strokeWidth() * m_view->logicalScale();
+    const double w = std::max(1.0, m_lineWidth * m_view->logicalScale());
+    const QRectF near = clip.adjusted(-w, -w, w, w);
+    QPainterPath path;
+    if (m_line.size() == 1) {
+        path.moveTo(t.map(m_line.first()));
+        path.lineTo(t.map(m_line.first() + QPointF(0.1, 0.1)));
+    }
+    bool open = false;
+    for (int i = 1; i < m_line.size(); ++i) {
+        const QPointF a = t.map(m_line[i - 1]), b = t.map(m_line[i]);
+        const bool visible = std::max(a.x(), b.x()) >= near.left() && std::min(a.x(), b.x()) <= near.right() &&
+                             std::max(a.y(), b.y()) >= near.top() && std::min(a.y(), b.y()) <= near.bottom();
+        if (visible && !open) path.moveTo(a);
+        if (visible) path.lineTo(b);
+        open = visible;
+    }
     p.save();
     p.setRenderHint(QPainter::Antialiasing);
-    p.setPen(QPen(ToolOptions::instance().color(ToolMode::Pen), std::max(1.0, w), Qt::SolidLine, Qt::RoundCap,
-                  Qt::RoundJoin));
-    p.setBrush(Qt::NoBrush);
-    p.drawPath(path);
+    p.strokePath(path, QPen(shownColor(ToolOptions::instance().color(ToolMode::Pen)), w, Qt::SolidLine, Qt::RoundCap,
+                            Qt::RoundJoin));
     p.restore();
+}
+
+QColor AnnotationController::shownColor(const QColor& c) const
+{
+    return m_view->darkMode() ? onDarkPage(c) : c;
+}
+
+void AnnotationController::paintRecent(QPainter& p, int page, quint64 version) const
+{
+    const QTransform t = m_view->pageTransform(page);
+    for (const Recent& r : m_recent) {
+        if (r.page != page || r.version <= version) continue;
+        p.save();
+        p.setRenderHint(QPainter::Antialiasing);
+        if (r.width > 0) {
+            const double w = r.width * m_view->logicalScale();
+            p.strokePath(t.map(r.path), QPen(shownColor(r.color), w, Qt::SolidLine, r.cap, Qt::RoundJoin));
+        } else {
+            // A dark page is inverted after the highlight is multiplied with it.
+            p.setCompositionMode(m_view->darkMode() ? QPainter::CompositionMode_Screen : QPainter::CompositionMode_Multiply);
+            p.fillPath(t.map(r.path), shownColor(r.color));
+        }
+        p.restore();
+    }
+}
+
+void AnnotationController::forgetRecent(int page, quint64 version)
+{
+    m_recent.removeIf([=](const Recent& r) { return r.page == page && r.version <= version; });
 }

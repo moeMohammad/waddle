@@ -17,6 +17,11 @@ Differences between the apps are listed in [docs/shared-spec.md](docs/shared-spe
   - Bold, italic, underline, bulleted and numbered lists, with toolbar buttons that only show while a box is open or selected, and `⌘B`, `⌘I`, `⌘U`. They go in `/RC` and `/DS` as the spec says (`RichText` on Linux reads and writes them). Until then, check that changing a formatted box from Linux doesn't leave an old `/RC` behind, and that one that is only moved keeps it.
   - One undo step for everything changed while the box was open.
   - Keeping the box open during a zoom, when another window comes to the front, and letting a click beside it only finish it.
+- Smooth drawing as on Linux (see [Pen](docs/shared-spec.md#pen)):
+  - The same smoothing (`StrokeSmoother` on Linux) in place of `AnnotationFactory.smooth`, which averages three points, so it does little for a slow mouse and leaves corners in fast strokes.
+  - The smoothed line while drawing. `OverlayView` shows the raw points, so the line changes shape when the pen is lifted.
+  - Redrawing only around the pen: `OverlayView` redraws all of itself for every point.
+  - Check whether the page or its thumbnail flickers when a stroke or markup is added. If PDFKit redraws late, keep the finished stroke in the overlay until it has.
 
 ## Linux
 
@@ -24,7 +29,7 @@ Differences between the apps are listed in [docs/shared-spec.md](docs/shared-spe
 - Text boxes, check by hand: typing with an input method, and the color dialog and font list on Wayland while a box is open.
 - In a window narrower than about 920 px, the last text box controls still end up in the toolbar's » menu.
 - Text boxes without formatting: the editor also breaks lines after hyphens, while MuPDF breaks only at spaces.
-- Check by hand: smooth scrolling on Wayland, printing to a real printer, cancelling a print, Pages in the system print dialog, leaving full screen from a maximized window, and the prompt for a file changed on disk.
+- Check by hand: drawing with a real stylus, smooth scrolling on Wayland, printing to a real printer, cancelling a print, Pages in the system print dialog, leaving full screen from a maximized window, and the prompt for a file changed on disk.
 
 ## Windows
 
@@ -38,4 +43,10 @@ Differences between the apps are listed in [docs/shared-spec.md](docs/shared-spe
   - Bold, italic, underline, bulleted and numbered lists, with toolbar buttons that only show while a box is open or selected, and `Ctrl+B`, `Ctrl+I`, `Ctrl+U` while typing. They go in `/RC` and `/DS` as the spec says (`RichText` on Linux reads, writes and measures them). Until then, changing the text, color or size of a formatted box from Linux removes its formatting, because MuPDF's setters delete `/RC`. After an undo, MuPDF's font cache must be cleared (`forgetEmbeddedFonts` on Linux), or the next formatted box is garbled.
   - One undo step for everything changed while the box was open. Removing all the text deletes the box.
   - Text that looks the same while typing as on the page, in a box that grows with it. A click beside the box only finishes it.
+- Smooth drawing as on Linux (see [Pen](docs/shared-spec.md#pen)):
+  - After a stroke or markup, keep showing the last sharp image of the page and draw the new annotation on top until the new image is ready (`RenderQueue::newest` and `AnnotationController::paintRecent` on Linux). The same for page tiles and thumbnails.
+  - Keep the page's contents apart from its annotations (`Document::displayList` and `annotationList` on Linux), so that an edit or an undo doesn't read the whole page again.
+  - The same smoothing (`StrokeSmoother` on Linux) in place of `InkSmoothing.Smooth`, which only averages neighbouring points.
+  - The smoothed line while drawing. `DrawLiveStroke` shows the raw points, so the line changes shape when the pen is lifted.
+  - Redrawing less while drawing: every pen move redraws the whole canvas.
 - Polish: a resizable sidebar, remembering the window size, hiding the cursor during presentations, and a way to cancel a print.

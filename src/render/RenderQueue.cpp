@@ -10,6 +10,9 @@
 #include <cmath>
 
 namespace {
+// How many versions back an image still stands in for the current one.
+constexpr quint64 kOldVersions = 20;
+
 fz_matrix pageMatrix(const QRectF& b, double scale, int rotation, fz_irect* fullOut)
 {
     fz_matrix ctm = fz_translate(float(-b.x()), float(-b.y()));
@@ -55,6 +58,38 @@ QString RenderQueue::key(const Request& r)
     return key(r.doc.get(), r.page, r.scale, r.rotation, r.dark, r.version, r.tile);
 }
 
+QImage RenderQueue::newest(Request r, quint64* version)
+{
+    const quint64 oldest = r.version > kOldVersions ? r.version - kOldVersions : 1;
+    for (; r.version >= oldest; --r.version) {
+        const QImage img = PageCache::instance().get(key(r));
+        if (img.isNull()) continue;
+        *version = r.version;
+        return img;
+    }
+    *version = 0;
+    return {};
+}
+
+// Keeps only the newest version, or a few strokes of the pen would push every other page out of
+// the cache. Renders of the same page can finish in any order.
+void RenderQueue::store(const Request& r, const QImage& img)
+{
+    PageCache& cache = PageCache::instance();
+    Request other = r;
+    for (other.version = r.version + 1; other.version <= r.version + kOldVersions; ++other.version)
+        if (cache.contains(key(other))) return;
+    // A null image is cached too: a page that can't be rendered would
+    // otherwise be requested again on every repaint.
+    cache.insert(key(r), img);
+    for (other.version = r.version - 1; other.version > 0 && other.version + kOldVersions > r.version; --other.version)
+        cache.remove(key(other));
+    if (img.isNull() || !r.tile.isNull()) return;
+    const QString page = pageKey(r.doc.get(), r.page, r.rotation, r.dark);
+    // A thumbnail is only a placeholder until the view has something better.
+    if (r.priority != Thumbnail || cache.fallback(page).isNull()) cache.setFallback(page, img);
+}
+
 QString RenderQueue::pageKey(const Document* doc, int page, int rotation, bool dark)
 {
     return QString::asprintf("%llu:%d:%d:%d:fallback", doc->uid(), page, rotation, dark);
@@ -79,22 +114,14 @@ void RenderQueue::request(const Request& r, QObject* receiver, std::function<voi
         m_inflight.insert(inflight);
     }
     m_pool.start(
-        [this, req = r, k, inflight, target = QPointer<QObject>(receiver), onDone = std::move(onDone)]() mutable {
+        [this, req = r, inflight, target = QPointer<QObject>(receiver), onDone = std::move(onDone)]() mutable {
             if (req.generation->load() != req.requestGeneration) {
                 finished(inflight, {}, {});   // stale: the view moved on
                 return;
             }
             const QImage img =
                 render(req.doc.get(), req.page, req.boundsPt, req.scale, req.rotation, req.dark, req.tile);
-            // A null image is cached too: a page that can't be rendered would
-            // otherwise be requested again on every repaint.
-            PageCache::instance().insert(k, img);
-            if (!img.isNull() && req.tile.isNull()) {
-                const QString page = pageKey(req.doc.get(), req.page, req.rotation, req.dark);
-                // A thumbnail is only a placeholder until the view has something better.
-                if (req.priority != Thumbnail || PageCache::instance().fallback(page).isNull())
-                    PageCache::instance().setFallback(page, img);
-            }
+            store(req, img);
             req.doc.reset();   // may drop the last reference; Document deletes itself via deleteLater
             finished(inflight, target, std::move(onDone));
         },
@@ -145,6 +172,7 @@ QImage RenderQueue::render(Document* doc, int page, const QRectF& boundsPt, doub
     }
     uchar* const bits = img.bits();
 
+    fz_display_list* const annots = doc->annotationList(page);
     fz_pixmap* volatile pix = nullptr;
     fz_device* volatile dev = nullptr;
     volatile bool ok = true;
@@ -155,6 +183,7 @@ QImage RenderQueue::render(Document* doc, int page, const QRectF& boundsPt, doub
         fz_clear_pixmap_with_value(ctx, pix, 0xff);
         dev = fz_new_draw_device(ctx, fz_identity, pix);
         fz_run_display_list(ctx, list, dev, ctm, fz_rect_from_irect(area), nullptr);
+        if (annots) fz_run_display_list(ctx, annots, dev, ctm, fz_rect_from_irect(area), nullptr);
         fz_close_device(ctx, dev);
         if (dark) fz_invert_pixmap_luminance(ctx, pix);
     }
@@ -162,6 +191,7 @@ QImage RenderQueue::render(Document* doc, int page, const QRectF& boundsPt, doub
     {
         fz_drop_device(ctx, dev);
         fz_drop_display_list(ctx, list);
+        fz_drop_display_list(ctx, annots);
         fz_drop_pixmap(ctx, pix);   // only the pixmap itself: the pixels belong to `img`
     }
     fz_catch(ctx)

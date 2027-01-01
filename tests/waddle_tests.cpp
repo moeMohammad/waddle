@@ -17,6 +17,7 @@
 #include "tools/AnnotationController.h"
 #include "tools/AnnotationExport.h"
 #include "tools/SearchController.h"
+#include "tools/StrokeSmoother.h"
 #include "view/AnnotationPane.h"
 #include "view/DocumentTab.h"
 #include "view/DocumentView.h"
@@ -229,6 +230,14 @@ private slots:
     void hiddenAnnotationIsNotDrawn();
     void abandonedMoveLeavesNoOffset();
     void secondMouseButtonDuringStroke();
+    void strokeSmoothing();
+    void strokeStaysOnScreen_data();
+    void strokeStaysOnScreen();
+    void strokeRepaintsOnlyAroundThePen();
+    void markupStaysOnScreen();
+    void thumbnailKeepsItsPicture();
+    void newestImageOfAPage();
+    void editsKeepThePageContent();
     void tripleClickMarksTheLineOnce();
     void handToolFollowsLinks();
     void externalLinkSchemes();
@@ -703,13 +712,11 @@ void WaddleTests::pageCachesDropTheOldest()
         QVERIFY(missed(1));        // drops 2
         QVERIFY(missed(2));        // drops 3
         QVERIFY(!missed(4));
-        // An edit drops its own page and nothing else.
+        // An edit or undo changes annotations only, so nothing is read again.
         QVERIFY(doc->addNote(5, QPointF(50, 50), QStringLiteral("note"), Qt::yellow));
-        for (int page : {4, 6, 0, 1, 2, limit}) QVERIFY(!missed(page));
-        QVERIFY(missed(5));
-        QVERIFY(!missed(6));
-        doc->undo();               // could be any page, so everything goes
-        for (int page : {0, 5, limit}) QVERIFY(missed(page));
+        for (int page : {4, 5, 6, 0, 1, 2, limit}) QVERIFY(!missed(page));
+        doc->undo();
+        for (int page : {4, 5, 6, 0, 1, 2, limit}) QVERIFY(!missed(page));
     };
     check(48, [&](int page) { fz_drop_display_list(ctx, doc->displayList(page)); });
     check(16, [&](int page) { doc->copySelection(page, {}, {}); });
@@ -2428,6 +2435,272 @@ void WaddleTests::secondMouseButtonDuringStroke()
     const auto strokes = doc->annotations(0);
     QCOMPARE(strokes.size(), 2);
     for (const AnnotInfo& a : strokes) QVERIFY(a.rect.width() * view.logicalScale() >= 100);
+}
+
+void WaddleTests::strokeSmoothing()
+{
+    // A circle on whole pixels, as a slow mouse gives it.
+    QVector<QPointF> raw;
+    for (int i = 0; i <= 300; ++i) {
+        const QPointF p(std::round(100 + 60 * std::cos(i * 0.02)), std::round(100 + 60 * std::sin(i * 0.02)));
+        if (raw.isEmpty() || raw.last() != p) raw.append(p);
+    }
+    const auto roughness = [](const QVector<QPointF>& line) {   // how far it is from the circle at most
+        double worst = 0;
+        for (QPointF p : line.mid(10, line.size() - 20))   // the ends stay on whole pixels
+            worst = std::max(worst, std::abs(std::hypot(p.x() - 100, p.y() - 100) - 60));
+        return worst;
+    };
+    const QVector<QPointF> line = smoothStroke(raw, 1);
+    QVERIFY2(roughness(line) < 0.6 * roughness(raw), qPrintable(QString::number(roughness(line))));
+    // A circle bends the same everywhere, so what changes from point to point is wobble.
+    double wobble = 0;
+    const auto bend = [&line](int i) {
+        const double turn = QLineF(line[i - 1], line[i]).angleTo(QLineF(line[i], line[i + 1]));
+        return turn > 180 ? turn - 360 : turn;
+    };
+    for (int i = 10; i < line.size() - 11; ++i) wobble += std::abs(bend(i + 1) - bend(i)) / (line.size() - 21);
+    QVERIFY2(wobble < 0.6, qPrintable(QString::number(wobble)));
+    QCOMPARE(line.first(), raw.first());
+    QCOMPARE(line.last(), raw.last());
+
+    // A fast pen leaves points far apart. They become a curve, not a polygon.
+    QVector<QPointF> sparse;
+    for (int i = 0; i <= 12; ++i) sparse.append({100 + 60 * std::cos(i * 0.5), 100 + 60 * std::sin(i * 0.5)});
+    const QVector<QPointF> curve = smoothStroke(sparse, 1);
+    for (int i = 2; i < curve.size(); ++i) {
+        const double turn = QLineF(curve[i - 2], curve[i - 1]).angleTo(QLineF(curve[i - 1], curve[i]));
+        QVERIFY2(std::min(turn, 360 - turn) < 6, qPrintable(QString::number(turn)));
+    }
+
+    // A new point leaves all but the end of the line as it was.
+    const QVector<QPointF> shorter = smoothStroke(raw.first(raw.size() - 1), 1);
+    for (int i = 0; i < shorter.size() - 30; ++i) QVERIFY(QLineF(shorter[i], line[i]).length() < 1e-6);
+
+    // Far fewer points in the file, for the same line.
+    const QVector<QPointF> stored = simplifiedStroke(line, 0.05);
+    QVERIFY(stored.size() < line.size() / 2);
+    for (QPointF p : line) {
+        double nearest = 1e9;
+        for (int i = 1; i < stored.size(); ++i) {
+            const QPointF a = stored[i - 1], ab = stored[i] - a;
+            const double f = std::clamp(QPointF::dotProduct(p - a, ab) / QPointF::dotProduct(ab, ab), 0.0, 1.0);
+            nearest = std::min(nearest, QLineF(p, a + ab * f).length());
+        }
+        QVERIFY(nearest <= 0.0501);
+    }
+
+    // Small letters keep their size.
+    QVector<QPointF> loops;
+    for (int i = 0; i < 200; ++i) loops.append({i * 0.3 + 4 * std::cos(i * 0.25), 4 * std::sin(i * 0.25)});
+    const QVector<QPointF> small = smoothStroke(loops, 1);
+    QVERIFY(QPolygonF(small).boundingRect().height() > 0.88 * 8);
+
+    QCOMPARE(smoothStroke({{1, 2}}, 1), (QVector<QPointF>{{1, 2}}));
+    QCOMPARE(smoothStroke({{1, 2}, {1, 2}, {1, 2}}, 1), (QVector<QPointF>{{1, 2}}));
+    QCOMPARE(smoothStroke({{1, 2}, {5, 2}}, 1), (QVector<QPointF>{{1, 2}, {5, 2}}));
+}
+
+namespace {
+// Pixels that differ clearly. An edge that is antialiased differently doesn't count.
+int differentPixels(QImage a, QImage b)
+{
+    a.convertTo(QImage::Format_RGB32);
+    b.convertTo(QImage::Format_RGB32);
+    int n = 0;
+    for (int y = 0; y < a.height(); ++y) {
+        const auto* c = reinterpret_cast<const QRgb*>(a.constScanLine(y));
+        const auto* d = reinterpret_cast<const QRgb*>(b.constScanLine(y));
+        for (int x = 0; x < a.width(); ++x)
+            n += std::abs(qRed(c[x]) - qRed(d[x])) + std::abs(qGreen(c[x]) - qGreen(d[x])) + std::abs(qBlue(c[x]) - qBlue(d[x])) > 150;
+    }
+    return n;
+}
+
+void waitForRenders(const DocumentView& view)
+{
+    QImage last;
+    QTRY_VERIFY_WITH_TIMEOUT([&] {
+        const QImage now = view.viewport()->grab().toImage();
+        const bool same = now == last;
+        last = now;
+        QTest::qWait(150);
+        return same;
+    }(), 10000);
+}
+}
+
+void WaddleTests::strokeStaysOnScreen_data()
+{
+    QTest::addColumn<double>("zoom");
+    QTest::addColumn<bool>("dark");
+    QTest::newRow("page") << 1.0 << false;
+    QTest::newRow("dark page") << 1.0 << true;
+    QTest::newRow("tiles") << 6.0 << false;
+}
+
+// From the last move of the pen until the page is rendered again, nothing on screen may change.
+void WaddleTests::strokeStaysOnScreen()
+{
+    QFETCH(double, zoom);
+    QFETCH(bool, dark);
+    auto doc = openDoc(makePdf(QStringLiteral("staystroke.pdf"), 1));
+    DocumentView view(doc);
+    view.resize(900, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    view.setZoom(zoom);
+    view.setDarkMode(dark);
+    view.setTool(ToolMode::Pen);
+    waitForRenders(view);
+    const QImage empty = view.viewport()->grab().toImage();
+    for (int stroke = 0; stroke < 3; ++stroke) {   // the next one starts before the last one is rendered
+        QPointF pos(200 + 60 * stroke, 150);
+        sendMouse(view, QEvent::MouseButtonPress, pos, Qt::LeftButton, Qt::LeftButton);
+        for (int i = 0; i < 40; ++i) {
+            pos += QPointF(6 * std::cos(i * 0.4), 7);
+            sendMouse(view, QEvent::MouseMove, pos, Qt::NoButton, Qt::LeftButton);
+        }
+        const QImage drawing = view.viewport()->grab().toImage();
+        sendMouse(view, QEvent::MouseButtonRelease, pos, Qt::LeftButton, Qt::NoButton);
+        QCOMPARE(differentPixels(drawing, view.viewport()->grab().toImage()), 0);
+        if (stroke < 2) continue;
+        QVERIFY(differentPixels(drawing, empty) > 1000);
+        for (int i = 0; i < 30; ++i) {
+            QTest::qWait(5);
+            const int changed = differentPixels(drawing, view.viewport()->grab().toImage());
+            QVERIFY2(changed < 15, qPrintable(QString::number(changed)));
+        }
+    }
+    QCOMPARE(doc->annotations(0).size(), 3);
+    // The strokes that were shown meanwhile are gone: an undo takes the line away.
+    waitForRenders(view);
+    for (int i = 0; i < 3; ++i) doc->undo();
+    waitForRenders(view);
+    QCOMPARE(differentPixels(empty, view.viewport()->grab().toImage()), 0);
+}
+
+void WaddleTests::strokeRepaintsOnlyAroundThePen()
+{
+    struct Watcher : QObject {
+        QRect painted;
+        bool eventFilter(QObject*, QEvent* e) override
+        {
+            if (e->type() == QEvent::Paint) painted |= static_cast<QPaintEvent*>(e)->rect();
+            return false;
+        }
+    } watcher;
+    DocumentView view(openDoc(makePdf(QStringLiteral("penarea.pdf"), 1)));
+    view.resize(900, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    view.setTool(ToolMode::Pen);
+    waitForRenders(view);
+    sendMouse(view, QEvent::MouseButtonPress, {200, 100}, Qt::LeftButton, Qt::LeftButton);
+    for (int x = 205; x <= 500; x += 5) sendMouse(view, QEvent::MouseMove, QPointF(x, 100), Qt::NoButton, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    view.viewport()->installEventFilter(&watcher);
+    sendMouse(view, QEvent::MouseMove, {505, 104}, Qt::NoButton, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(watcher.painted.contains(QPoint(505, 104)));
+    QVERIFY2(watcher.painted.width() < 60 && watcher.painted.height() < 40, qPrintable(QDebug::toString(watcher.painted)));
+    sendMouse(view, QEvent::MouseButtonRelease, {505, 104}, Qt::LeftButton, Qt::NoButton);
+}
+
+void WaddleTests::markupStaysOnScreen()
+{
+    for (bool dark : {false, true}) {
+        for (ToolMode tool : {ToolMode::Highlight, ToolMode::Underline, ToolMode::StrikeOut}) {
+            auto doc = openDoc(makePdf(QStringLiteral("staymarkup.pdf"), 1));
+            DocumentView view(doc);
+            view.resize(900, 700);
+            view.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&view));
+            view.setDarkMode(dark);
+            view.setTool(tool);
+            waitForRenders(view);
+            const QImage before = view.viewport()->grab().toImage();
+            QVERIFY(view.annotations()->addMarkup(tool, 0, doc->highlightSelection(0, QPointF(60, 80), QPointF(300, 105))));
+            const QImage first = view.viewport()->grab().toImage();
+            QVERIFY(first != before);
+            waitForRenders(view);
+            const QImage rendered = view.viewport()->grab().toImage();
+            QVERIFY(rendered != before);
+            const int changed = differentPixels(first, rendered);
+            QVERIFY2(changed < 60, qPrintable(QStringLiteral("%1 %2 %3").arg(changed).arg(int(tool)).arg(dark)));
+        }
+    }
+}
+
+void WaddleTests::thumbnailKeepsItsPicture()
+{
+    const QString path = makePdf(QStringLiteral("staythumb.pdf"), 1);
+    MainWindow w;
+    w.show();
+    QVERIFY(w.openFile(path));
+    QListView* list = nullptr;
+    for (QListView* l : w.findChild<Sidebar*>()->findChildren<QListView*>())
+        if (!qobject_cast<QListWidget*>(l)) list = l;   // not the bookmarks or annotations
+    QVERIFY(list);
+    const auto picture = [&] {
+        return list->model()->index(0, 0).data(Qt::DecorationRole).value<QPixmap>().toImage();
+    };
+    const auto isBlank = [](const QImage& img) {
+        return countPixels(img, [](QColor c) { return c != QColor(Qt::white); }) == 0;
+    };
+    QTRY_VERIFY(!isBlank(picture()));
+    auto* doc = w.findChild<DocumentView*>()->document();
+    const QImage before = picture();
+    QVERIFY(doc->addInk(0, {{QPointF(100, 400), QPointF(500, 400)}}, 20, Qt::red));
+    QCOMPARE(picture(), before);
+    QTRY_VERIFY(countPixels(picture(), [](QColor c) { return isRed(c); }) > 0);
+    doc->undo();
+    QVERIFY(!isBlank(picture()));
+}
+
+void WaddleTests::newestImageOfAPage()
+{
+    auto doc = openDoc(makePdf(QStringLiteral("newest.pdf"), 1));
+    PageCache& cache = PageCache::instance();
+    RenderQueue::Request r;
+    r.doc = doc;
+    r.boundsPt = doc->pageBounds(0);
+    r.version = doc->pageVersion(0);
+    r.generation = std::make_shared<std::atomic<int>>(0);
+    const auto render = [&](const RenderQueue::Request& request) {
+        bool done = false;
+        RenderQueue::instance().request(request, this, [&] { done = true; });
+        return QTest::qWaitFor([&] { return done; });
+    };
+    quint64 version = 99;
+    QVERIFY(RenderQueue::newest(r, &version).isNull());
+    QCOMPARE(version, 0u);
+    QVERIFY(render(r));
+    RenderQueue::Request next = r;
+    ++next.version;
+    QVERIFY(!RenderQueue::newest(next, &version).isNull());
+    QCOMPARE(version, r.version);
+    // The new one takes the place of the old one, which can't come back.
+    QVERIFY(render(next));
+    QVERIFY(!RenderQueue::newest(next, &version).isNull());
+    QCOMPARE(version, next.version);
+    QVERIFY(!cache.contains(RenderQueue::key(r)));
+    QVERIFY(render(r));
+    QVERIFY(!cache.contains(RenderQueue::key(r)));
+}
+
+void WaddleTests::editsKeepThePageContent()
+{
+    auto doc = openDoc(makePdf(QStringLiteral("keepcontent.pdf"), 1));
+    fz_context* ctx = MuContext::get();
+    fz_display_list* content = doc->displayList(0);
+    fz_display_list* annots = doc->annotationList(0);
+    QVERIFY(doc->addInk(0, {{QPointF(100, 100), QPointF(200, 100)}}, 6, Qt::red));
+    fz_display_list* contentAfter = doc->displayList(0);
+    fz_display_list* annotsAfter = doc->annotationList(0);
+    QCOMPARE(contentAfter, content);
+    QVERIFY(annotsAfter != annots);
+    for (fz_display_list* l : {content, annots, contentAfter, annotsAfter}) fz_drop_display_list(ctx, l);
 }
 
 void WaddleTests::tripleClickMarksTheLineOnce()

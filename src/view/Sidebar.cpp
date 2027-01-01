@@ -107,10 +107,14 @@ QVariant ThumbnailModel::data(const QModelIndex& index, int role) const
             const QModelIndex i = self->index(page);
             emit self->dataChanged(i, i, {Qt::DecorationRole});
         });
-        // Placeholder of the right size so the list doesn't jump.
+        // After an edit, the picture from before it, or the thumbnail would blink.
         const QSize sz = RenderQueue::pagePixelSize(b, scale, 0);
-        img = QImage(sz.isEmpty() ? QSize(1, 1) : sz, QImage::Format_RGB32);
-        img.fill(Qt::white);
+        quint64 version = 0;
+        img = RenderQueue::newest(r, &version);
+        if (img.size() != sz) {   // a blank one of the right size, so the list doesn't jump
+            img = QImage(sz.isEmpty() ? QSize(1, 1) : sz, QImage::Format_RGB32);
+            img.fill(Qt::white);
+        }
     }
     QPixmap pm = QPixmap::fromImage(img);
     pm.setDevicePixelRatio(dpr);

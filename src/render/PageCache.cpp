@@ -44,6 +44,12 @@ void PageCache::insert(const QString& key, const QImage& img)
     store(m_images, key, img);
 }
 
+void PageCache::remove(const QString& key)
+{
+    std::lock_guard lk(m_mutex);
+    m_images.remove(key);
+}
+
 QImage PageCache::fallback(const QString& pageKey)
 {
     std::lock_guard lk(m_mutex);

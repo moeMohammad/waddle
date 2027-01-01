@@ -16,6 +16,8 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 - Linux: text looks the same while you type as it does on the page afterwards, and the box grows with it, so no text is cut off.
 - Linux: an open text box stays open when you switch to another window, and a click beside it finishes it without starting a new one.
 - Linux: in a narrow window, the toolbar hides buttons that are also in the menus while a text box is open, so that the text controls stay in view.
+- Linux: drawing is smooth. The page no longer blurs for a moment after each pen stroke, highlight, underline or strike-out, and its thumbnail no longer blinks.
+- Linux: pen lines are rounder and steadier, and a line keeps its shape when you lift the pen.
 
 ## [0.2.3] - 2026-12-26
 

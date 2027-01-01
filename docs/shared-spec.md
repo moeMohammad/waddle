@@ -34,6 +34,7 @@ Waddle is one product built as separate native apps that share no code. This fil
 | Highlight, underline, strike-out | Yes | Yes | Yes |
 | Sticky notes, text boxes | Yes | Yes | Yes |
 | Pen with stylus pressure, eraser | Yes | Yes | Yes |
+| Pen line smoothed while drawing, no page flicker after a stroke (see [Pen](#pen)) | Yes | No | No |
 | Select, move and delete annotations | Yes | Yes | Yes |
 | Change colour, line width or font size of an existing annotation | Yes | Yes | Yes |
 | Edit an existing text box in place, by clicking it with the text box tool | Yes | Yes | No, the tool makes a new box; a dialog edits the text |
@@ -61,7 +62,7 @@ Non-goals in every app: editing a PDF's existing text or images, filling forms, 
 
 ### Open parity gaps
 
-These rows differ between apps. The hand tool, the link prompt and session restore are candidates to close. The text box rows are to be brought to macOS and Windows (see [TODO.md](../TODO.md)). The EPUB row exists because PDFKit only reads PDF.
+These rows differ between apps. The hand tool, the link prompt and session restore are candidates to close. The text box rows and the smooth pen line are to be brought to macOS and Windows (see [TODO.md](../TODO.md)). The EPUB row exists because PDFKit only reads PDF.
 
 ## Updates
 
@@ -128,6 +129,15 @@ Tool letters work whenever a text field doesn't have focus:
 | Key | `S` | `H` | `U` | `K` | `N` | `T` | `P` | `E` |
 
 The default pen width is 2 pt and the default text size is 12 pt.
+
+### Pen
+
+How drawing works, currently on Linux only where the feature table says so:
+
+- The line under the pen is already the smoothed one, in its final colour and width. Lifting the pen doesn't change it.
+- Nothing else on the page changes when a stroke or text markup is added: the page stays sharp, and the new annotation is there from the first moment.
+- Smoothing first spaces the points evenly along a curve through them, so that it doesn't depend on how fast the pen moved. Then it blurs them over about 3 screen pixels, without making small letters smaller. Both ends stay where the pen was. It works in screen pixels, so zooming in gives finer control.
+- The smoothed line is what `/InkList` holds, without the points that make no visible difference. Other apps and readers show it as it is, and never smooth it again.
 
 ### Text boxes
 

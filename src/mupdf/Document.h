@@ -90,8 +90,10 @@ public:
     QRectF pageBounds(int page) const;   // PDF points; starts at 0,0 except in malformed files, so use its origin
     quint64 pageVersion(int page) const;
 
-    // Returns a kept reference (drop with fz_drop_display_list) or nullptr.
+    // What the page draws, and the annotations and form fields over it. Separate, because only
+    // the second one changes here. Returns a kept reference (drop with fz_drop_display_list) or nullptr.
     fz_display_list* displayList(int page);
+    fz_display_list* annotationList(int page);
 
     // Text
     QVector<QuadF> highlightSelection(int page, QPointF a, QPointF b);
@@ -168,6 +170,9 @@ private:
     void writeLocked(fz_context* ctx, const QString& path, bool incremental);
     void afterSave();
     void measurePages();
+    struct CachedList;
+    fz_display_list* cachedList(QCache<int, CachedList>& cache, int page,
+                                const std::function<void(fz_context*, fz_page*, fz_device*)>& run);
     fz_stext_page* textPageLocked(fz_context* ctx, int page);
     QVector<LinkInfo> linksLocked(fz_context* ctx, int page);
     QVector<QVector<QuadF>> searchExact(int page, const QString& needle, SearchOptions options);
@@ -199,8 +204,9 @@ private:
     };
 
     // caches by page (guarded by m_mutex); lists and texts keep the most
-    // recently used pages, links are kept until the page changes
+    // recently used pages. Edits only touch annotations, so only m_annotLists notices them.
     QCache<int, CachedList> m_lists{48};
+    QCache<int, CachedList> m_annotLists{48};
     QCache<int, CachedText> m_texts{16};
     QHash<int, QVector<LinkInfo>> m_links;
     int m_hiddenPage = -1, m_hiddenAnnot = -1;   // see hideAnnot(); guarded by m_mutex

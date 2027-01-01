@@ -98,12 +98,13 @@ src/
   mupdf/
     MuContext.*           base fz_context with lock callbacks; thread_local clones (UI thread uses the base)
     MuError.h             MuError exception + MU_TRY macro
-    Document.*            THE MuPDF wrapper: open/auth, page bounds, display-list/stext/link caches,
+    Document.*            THE MuPDF wrapper: open/auth, page bounds, caches of page contents, annotations, text and links,
                           selection, search, outline, links, annotations, undo/redo, save/saveAs/reload
     RichText.*            a text box's text with its formatting: to and from /RC, and how much room it needs
     ReplacementFile.*     temp file next to the target, renamed over it once complete
   render/
-    RenderQueue.*         QThreadPool render jobs, priorities, generation-based cancellation, render() helper
+    RenderQueue.*         QThreadPool render jobs, priorities, generation-based cancellation, render() helper,
+                          newest() image of a page while a newer one renders
     PageCache.*           global LRU (300 MB) of QImages + per-page "fallback" (last image at any scale, own 128 MB LRU)
   view/
     DocumentTab.*         one tab = Document + Sidebar + SearchBar + DocumentView; password prompt, save prompts,
@@ -117,8 +118,10 @@ src/
     ToolMode.h            ToolMode enum + ToolOptions singleton (colors, pen width, text font and size) + TextStyle
     SelectionController.* single-page text selection
     SearchController.*    background search, streamed results, current match
-    AnnotationController.* create/select/move/edit/delete annotations, pen stroke preview, opening and closing text boxes
+    AnnotationController.* create/select/move/edit/delete annotations, live and just finished pen strokes, opening and
+                          closing text boxes
                           with their move/resize frame, note dialog
+    StrokeSmoother.*      turns the pen's points into a smooth line, and drops the points it doesn't need
     TextBoxEditor.*       the overlay editor of an open text box: same look as on the page, formatting, lists, its keys
     AnnotationExport.*    Markdown export, in the same format as the Mac app
   present/
@@ -138,7 +141,7 @@ To add a source file, list it in `add_library(waddle_core …)` in `CMakeLists.t
 ### Threading (the most important rules)
 - Each thread needs its **own `fz_context`**. Always call `MuContext::get()` and never pass a context between threads.
 - `fz_document`, `fz_page`, `pdf_annot` and stext creation may only be touched **while holding `Document::m_mutex`**. Every public `Document` method locks internally, so outside code never touches MuPDF document objects directly.
-- **Display lists can be rasterized in parallel without the lock.** `Document::displayList()` returns a *kept* reference (the caller drops it). `RenderQueue::render()` rasterizes outside the mutex.
+- **Display lists can be rasterized in parallel without the lock.** `Document::displayList()` (the page's contents) and `Document::annotationList()` (annotations and form fields, drawn over them) return *kept* references (the caller drops them). `RenderQueue::render()` rasterizes outside the mutex.
 - Page geometry (`m_bounds`), versions and the modified flag are **UI-thread only**. Render requests carry everything a worker needs: bounds, scale, rotation, version.
 - Results go back to the UI thread through a **long-lived context object** (`RenderQueue::instance()` or `qApp`), and the `QPointer` receiver is checked there. Don't call `invokeMethod(receiver, …)` from a worker on an object that might be deleted.
 - During application shutdown a Qt post routine cancels queued page renders and waits for active workers before static destruction of `PageCache`.
@@ -149,11 +152,12 @@ To add a source file, list it in `add_library(waddle_core …)` in `CMakeLists.t
 - `fz_try` can't catch a stack overflow. MuPDF follows the page label tree without a limit, so `canReadLabels` checks it first.
 - Don't construct objects with destructors inside `fz_try`. Declare them before it.
 - Locals assigned in `fz_try` and read in `fz_always`/`fz_catch` must be `volatile` (e.g. `fz_page* volatile p`).
-- Convert errors to `MuError` and catch them at the Qt boundary (`DocumentTab`). Edits go through `Document::edit()`, which wraps `pdf_begin_operation`/`pdf_end_operation`/`pdf_abandon_operation` (one undo step), invalidates that page's caches, and bumps `pageVersion`.
+- Convert errors to `MuError` and catch them at the Qt boundary (`DocumentTab`). Edits go through `Document::edit()`, which wraps `pdf_begin_operation`/`pdf_end_operation`/`pdf_abandon_operation` (one undo step), drops that page's annotation list, and bumps `pageVersion`. The page's contents, text and links stay cached through edits and undo, because Waddle only changes annotations (`editsKeepThePageContent`). An edit that changes the contents must drop them too.
 
 ### Rendering & HiDPI
 - `logicalScale = zoom * 96/72`. Render at `physicalScale = logicalScale * devicePixelRatioF()`. For sharp pages and tiles, draw into a destination rectangle of size `QSizeF(img.size()) / dpr`. Changing the cached image's DPR detaches the shared image and copies its pixels on each frame. `pageViewRect()` snaps page origins to physical pixels so text stays sharp at 125%/150%.
 - Cache key = `uid:page:scale:rotation:dark:version:tile`. Use `Document::uid()`, **never pointer addresses**, because addresses get reused after a tab closes. Page versions must never repeat for different content in a document, including across `reload()`, or old images get drawn. Saving doesn't change how a page looks, so it keeps the versions and the images (`saveKeepsRenderedPages` checks both). `PageCache::fallback()` is drawn scaled while the sharp image renders. A thumbnail becomes the fallback only if the page has none.
+- **An edit must not make the page flicker.** It gives the page a new version, which has no image yet. Until it has, `paintPage` and the thumbnails draw `RenderQueue::newest()`, the last sharp image of an older version, and not the blurred fallback. `AnnotationController::paintRecent` draws the strokes and text markup that image doesn't have yet on top, and `forgetRecent` drops them once the image on screen has them. `markupPath` copies the shapes MuPDF gives text markup, so nothing moves when the image arrives (`strokeStaysOnScreen`, `markupStaysOnScreen`).
 - A failed render is cached as a null image, or the page would be requested again on every repaint. So `PageCache::contains()` means "don't render", not "there is an image".
 - `RenderQueue` skips a request that is already in flight, but only for the same owner (`Request::generation`), because each owner cancels its own requests.
 - Images are `Format_RGB32`: MuPDF draws its BGRA pixels straight into the `QImage`'s memory, so a page is never copied or converted. The pixmap wrapping that memory must be dropped before the image is handed on.
@@ -215,6 +219,7 @@ Behaviour shared with the other apps is in [shared-spec.md](shared-spec.md#updat
 - While an existing box is open, `Document::hideAnnot` leaves it out of the rendered page. The next edit, undo or reload shows it again. Its index must stay valid, so commit the box before anything else changes annotations (undo, the stylus, saving).
 - The open box closes when the focus goes to another widget of the window, except those with the `keepsTextBoxOpen` property (the toolbar's font, size and color). Another window or a dialog leaves it open. Presses on its frame must not reach Qt's click-to-focus, so the view's focus policy is `TabFocus` meanwhile.
 - The toolbar's color, font and size belong to the open or selected text box, if there is one, and otherwise to the tool (`MainWindow::updateColorButton`). The buttons for bold, lists and so on are only visible for a text box. If they don't fit, `MainWindow::makeRoomInToolBar` takes out buttons that are in the menus too.
+- **The pen.** `AnnotationController::updateLine` smooths the whole stroke again for each new point, and repaints only the part that changed (`strokeRepaintsOnlyAroundThePen`). `paintLive` draws only what is inside the repainted area. The same line is stored when the pen is lifted, so don't smooth it again there. How it is smoothed is in [shared-spec.md](shared-spec.md#pen).
 - Annotation tools are disabled for non-PDF formats (EPUB/XPS/CBZ open read-only).
 - `DocumentView::jumpToPage`/`jumpToLocation` are for jumps the user may want to come back from (Alt+Left). `goToPage`/`goToLocation` don't touch the history.
 - Annotation indexes shift when an earlier annotation on the page is deleted. `AnnotationPane` keeps the page version with each row and ignores clicks on outdated ones.
@@ -232,7 +237,7 @@ Behaviour shared with the other apps is in [shared-spec.md](shared-spec.md#updat
 ## Testing
 
 - CI (`.github/workflows/ci.yml`) builds and runs `ctest` on Ubuntu 24.04 with Qt 6.8 on every push that affects it. It keeps compiled objects in a ccache between runs. It's a second check for portability, not a replacement for the local definition of done.
-- `build/waddle_tests` (via `ctest`, offscreen) covers: open/measure, the other formats, render (all rotations, tiles, dark), selection/snap/copy, search plus the controller, every annotation type, editing, moving, resizing and styling text boxes with the mouse, formatted text and lists in them, save→reopen, repeated saves with undo/redo, save-as, failed saves, files changed by another program, reloads, encrypted PDFs, broken files, coordinate round-trips, wheel phases and reversals, pixel alignment after scrolling (once more at 125% scale, as the ctest `fractional_scale`), printing to PDF, print preview, and a MainWindow smoke test.
+- `build/waddle_tests` (via `ctest`, offscreen) covers: open/measure, the other formats, render (all rotations, tiles, dark), selection/snap/copy, search plus the controller, every annotation type, editing, moving, resizing and styling text boxes with the mouse, formatted text and lists in them, smoothed pen strokes, no flicker after an edit, save→reopen, repeated saves with undo/redo, save-as, failed saves, files changed by another program, reloads, encrypted PDFs, broken files, coordinate round-trips, wheel phases and reversals, pixel alignment after scrolling (once more at 125% scale, as the ctest `fractional_scale`), printing to PDF, print preview, and a MainWindow smoke test.
 - **Add a test** when you change `Document`, rendering, coordinates or saving. Generate PDFs with `QPdfWriter` (see `makePdf`). Never write to the user's documents. System PDFs under `/usr/share/doc` are fine to *read*.
 - The update tests use `file://` URLs and a server on localhost for the feed and downloads, and never touch the network. `updateInstallAndRestart` runs Help → Check for Updates… through Install and Restart with a fake `$APPIMAGE`. It quits every window, so it stays the last test.
 - To try the update prompt by hand, point `WADDLE_UPDATE_FEED` at a local JSON file shaped like GitHub's release API (see `updateInstallAndRestart`). Run the AppImage with an isolated `XDG_CONFIG_HOME`.
