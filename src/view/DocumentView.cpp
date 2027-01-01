@@ -1188,11 +1188,20 @@ void DocumentView::contextMenuEvent(QContextMenuEvent* e)
     QMenu menu(this);
     const QPointF pos = e->pos();
     const int page = pageAt(pos);
-    if (m_selection->hasSelection()) menu.addAction(tr("Copy"), this, &DocumentView::copySelection);
+    if (m_selection->hasSelection()) {
+        menu.addAction(tr("Copy"), this, &DocumentView::copySelection);
+        if (m_doc->isPdf()) {
+            menu.addSeparator();
+            menu.addAction(tr("Highlight"), this, [this] { markSelection(ToolMode::Highlight); });
+            menu.addAction(tr("Underline"), this, [this] { markSelection(ToolMode::Underline); });
+            menu.addAction(tr("Strike Out"), this, [this] { markSelection(ToolMode::StrikeOut); });
+        }
+    }
     if (page >= 0 && m_doc->isPdf()) {
         const QPointF pt = viewToPageOn(page, pos);
         const int hit = m_doc->annotationAt(page, pt, 3 / logicalScale());
         if (hit >= 0) {
+            if (!menu.isEmpty()) menu.addSeparator();
             m_annots->selectAnnotation(page, hit);
             if (m_annots->selectedType() == PDF_ANNOT_TEXT || m_annots->selectedType() == PDF_ANNOT_FREE_TEXT)
                 menu.addAction(tr("Edit Text…"), m_annots, &AnnotationController::editSelectedNote);
@@ -1284,6 +1293,13 @@ bool DocumentView::isBusy() const
     // m_press alone isn't enough: a dialog that opens during a drag gets the release.
     const bool down = m_tabletDown || QGuiApplication::mouseButtons() != Qt::NoButton;
     return (down && m_press != Press::None) || m_annots->isEditingTextBox();
+}
+
+void DocumentView::markSelection(ToolMode tool)
+{
+    if (!m_selection->hasSelection()) return;
+    m_annots->clearSelection();
+    if (m_annots->addMarkup(tool, m_selection->page(), m_selection->quads())) m_selection->clear();
 }
 
 void DocumentView::copySelection()

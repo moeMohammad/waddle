@@ -34,6 +34,7 @@ Waddle is one product built as separate native apps that share no code. This fil
 | Highlight, underline, strike-out | Yes | Yes | Yes |
 | Select and mark what is dragged over, whatever order the file stores it in (see [Marking text](#marking-text)) | Yes | PDFKit decides | No |
 | Mark text on scanned pages | Yes | No | No |
+| Highlight, underline or strike out selected text from its context menu | Yes | No | No |
 | Click a highlight to remove it or change its colour | Yes | No, with Delete or the context menu | No, with Delete or the context menu |
 | Sticky notes, text boxes | Yes | Yes | Yes |
 | Pen with stylus pressure, eraser | Yes | Yes | Yes |
@@ -142,6 +143,7 @@ How highlighting, underlining and striking out work, currently on Linux only whe
 - Beside the text, the line at the height of the pointer counts. A drag goes on to another column only once it reaches it.
 - There is one quad per line in `/QuadPoints`, about as high as the font size, whatever height the font states.
 - On a page without text, or away from it, the lines of writing in the page's picture are marked instead. Nothing is recognised as text, so there is nothing to copy or quote.
+- With the select tool, the context menu of selected text has **Highlight**, **Underline** and **Strike Out** after Copy. They use the colours of those tools, are one undo step each, and end the selection. Formats that can't be annotated don't have them.
 - A click on a highlight, underline or strike-out, with one of their tools or the select tool, opens a small bar next to it with six colours and **Remove Highlight** (or Underline, Strike-out). Delete removes it too, and Esc or a click elsewhere closes the bar. A click never marks anything, and a double click on marked text doesn't mark it again.
 - The text quoted in the annotation list and the export is what is under the quads.
 

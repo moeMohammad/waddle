@@ -21,6 +21,7 @@ Differences between the apps are listed in [docs/shared-spec.md](docs/shared-spe
   - Check PDFs that store their text in another order than they show it, two columns, and fonts with a wrong height. PDFKit chooses the text and the height of the marks there. If it gets them wrong, choose by position, as `PageText` does on Linux.
   - The selection in the tool's colour while dragging. PDFKit shows it in the system's selection colour.
   - Marking lines on scanned pages (`PageText` finds them on Linux). Check first whether macOS's own text recognition already makes them selectable.
+  - **Highlight**, **Underline** and **Strike Out** in the context menu of text selected with the select tool. `pageMenu` in `WaddlePDFView` is the place, and `commitMarkup` already marks the current selection.
   - A click on a highlight, underline or strike-out opens a bar with colours and Remove, with their tools too. Now that takes the select tool and Delete.
 - Smooth drawing as on Linux (see [Pen](docs/shared-spec.md#pen)):
   - The same smoothing (`StrokeSmoother` on Linux) in place of `AnnotationFactory.smooth`, which averages three points, so it does little for a slow mouse and leaves corners in fast strokes.
@@ -54,6 +55,7 @@ Differences between the apps are listed in [docs/shared-spec.md](docs/shared-spe
   - Selecting by position. `Document.cpp` uses the same MuPDF functions that were broken on Linux (`fz_highlight_selection`, `fz_copy_selection`, `fz_snap_selection`): in many PDFs they take text from all over the page. `src/mupdf/PageText.cpp` replaces them there and needs only MuPDF and a few Qt types. `markupText` has the same problem.
   - The final look of the mark while dragging.
   - Marking lines on scanned pages (also `PageText`).
+  - **Highlight**, **Underline** and **Strike Out** in the context menu of text selected with the select tool (`DocumentView::markSelection` on Linux).
   - A click on a highlight, underline or strike-out opens a bar with colours and Remove (`MarkupBar` on Linux), with their tools too.
 - MuPDF 1.26 crashes (in `flush_actualtext`) when it reads the text of `shaper-demo.pdf` from TeX Live's luaotfload, so searching or selecting there would end the app. The cause isn't known yet. Report it, and check newer versions.
 - Smooth drawing as on Linux (see [Pen](docs/shared-spec.md#pen)):

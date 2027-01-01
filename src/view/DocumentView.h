@@ -80,6 +80,7 @@ public:
     bool isBusy() const;   // a mouse or pen drag is going on, or a text box is open
 
     void copySelection();
+    void markSelection(ToolMode tool);   // as if the text had been selected with that tool
     void selectAll();
 
 signals:

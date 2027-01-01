@@ -10,6 +10,7 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 - Linux: the toolbar shows the font, colour and size of the text box you're typing in or have selected, and changes it right away. Helvetica, Times and Courier are available, and sizes go up to 96 pt.
 - Linux: bold, italic, underlined text, and bulleted and numbered lists in text boxes. Their buttons are in the toolbar while a text box is open or selected, and `Ctrl+B`, `Ctrl+I` and `Ctrl+U` work while you type.
 - Linux: click a highlight, underline or strike-out to remove it or change its color, with the tool that made it or in Select mode.
+- Linux: select text in Select mode and right-click to highlight, underline or strike it out.
 - Linux: scanned pages can be highlighted, underlined and struck out. Waddle finds the lines in the picture. Their text still can't be copied or searched.
 
 ### Changed

@@ -245,6 +245,7 @@ private slots:
     void selectionInScans();
     void highlightShowsWhileDragging();
     void clickedMarkupCanBeRemoved();
+    void selectedTextCanBeMarkedFromTheMenu();
     void handToolFollowsLinks();
     void externalLinkSchemes();
     void mouseMoveKeepsStatusMessages();
@@ -2918,6 +2919,65 @@ void WaddleTests::clickedMarkupCanBeRemoved()
         }
         view.annotations()->clearSelection();
         QVERIFY(doc->deleteAnnot(0, 0));
+    }
+}
+
+void WaddleTests::selectedTextCanBeMarkedFromTheMenu()
+{
+    auto doc = openDoc(makePdf(QStringLiteral("menumark.pdf"), 1));
+    DocumentView view(doc);
+    view.resize(900, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    view.setTool(ToolMode::Select);
+    // Right-clicks the text and chooses `item`. Returns what the menu offered.
+    const auto choose = [&](const QString& item) {
+        QStringList offered;
+        QTimer::singleShot(0, &view, [&] {
+            auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            if (!menu) return;
+            QAction* chosen = nullptr;
+            for (QAction* a : menu->actions()) {
+                offered += a->text();
+                if (a->text() == item) chosen = a;
+            }
+            if (chosen) chosen->trigger();
+            menu->close();
+        });
+        const QPointF pos = view.pageToView(0, QPointF(100, 92));
+        sendMouse(view, QEvent::MouseButtonPress, pos, Qt::RightButton, Qt::RightButton);
+        QContextMenuEvent open(QContextMenuEvent::Mouse, pos.toPoint(), view.viewport()->mapToGlobal(pos.toPoint()));
+        QApplication::sendEvent(view.viewport(), &open);
+        sendMouse(view, QEvent::MouseButtonRelease, pos, Qt::RightButton, Qt::NoButton);
+        return offered;
+    };
+    const auto select = [&] {
+        const QPointF from = view.pageToView(0, QPointF(58, 92)), to = view.pageToView(0, QPointF(400, 92));
+        sendMouse(view, QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+        sendMouse(view, QEvent::MouseMove, to, Qt::NoButton, Qt::LeftButton);
+        sendMouse(view, QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
+    };
+    QVERIFY(!choose({}).contains(QStringLiteral("Highlight")));   // nothing is selected
+    const QVector<std::tuple<QString, int, ToolMode>> items{
+        {QStringLiteral("Highlight"), PDF_ANNOT_HIGHLIGHT, ToolMode::Highlight},
+        {QStringLiteral("Underline"), PDF_ANNOT_UNDERLINE, ToolMode::Underline},
+        {QStringLiteral("Strike Out"), PDF_ANNOT_STRIKE_OUT, ToolMode::StrikeOut}};
+    for (const auto& [item, type, tool] : items) {
+        select();
+        QVERIFY(choose({}).contains(item));
+        QVERIFY(doc->annotations(0).isEmpty());   // closing the menu changes nothing
+        QVERIFY(choose(item).contains(QStringLiteral("Copy")));
+        const auto annots = doc->annotations(0, true);
+        QCOMPARE(annots.size(), 1);
+        QCOMPARE(annots[0].type, type);
+        QCOMPARE(annots[0].quoted, QStringLiteral("Hello Waddle page 1"));
+        QCOMPARE(annots[0].color.name(), ToolOptions::instance().color(tool).name());
+        const QStringList after = choose({});
+        QVERIFY(!after.contains(item));   // the selection is gone, and the mark can be removed
+        QVERIFY(after.contains(AnnotationController::removeText(type)));
+        view.annotations()->clearSelection();
+        doc->undo();
+        QVERIFY(doc->annotations(0).isEmpty());
     }
 }
 
