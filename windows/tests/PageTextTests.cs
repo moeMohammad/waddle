@@ -102,6 +102,100 @@ public class PageTextTests : IDisposable
         Assert.Equal(20, quads.Length);
     }
 
+    [Fact]
+    public void ADragCanCrossPagesInEitherDirectionAndComeBack()
+    {
+        using var document = Open(TestPdf.CreateWithText(["Skip", "First"], ["Middle", "More"], [], ["Last", "Skip"]));
+        var start = new PagePoint(71, TestPdf.LineY(1));
+        var end = new PagePoint(130, TestPdf.LineY(0));
+        const string expected = "First\nMiddle\nMore\nLast";
+        var forward = new TextSelection(document, 0, start);
+        forward.Extend(3, end);
+        Assert.Equal(expected, forward.Text());
+        Assert.Equal(3, forward.Parts.Count);
+        Assert.Empty(forward.QuadsOn(2));
+        var middle = forward.QuadsOn(1);
+        forward.Extend(3, new PagePoint(120, 20));   // above the first line
+        Assert.Same(middle, forward.QuadsOn(1));
+        Assert.Equal("First\nMiddle\nMore", forward.Text());
+        forward.Extend(0, new PagePoint(130, start.Y));
+        Assert.Single(forward.Parts);
+        Assert.Equal("First", forward.Text());
+
+        var backward = new TextSelection(document, 3, end);
+        backward.Extend(0, start);
+        Assert.Equal(expected, backward.Text());
+        backward.Extend(0, new PagePoint(71, 780));   // below the last line
+        Assert.Equal("Middle\nMore\nLast", backward.Text());
+        Assert.Equal("Skip\nFirst", TextSelection.WholePage(document, 0).Text());
+    }
+
+    [Fact]
+    public void CrossingBothOuterMarginsIncludesAllTextRegardlessOfX()
+    {
+        using var document = Open(TestPdf.CreateWithText(["First", "Second"], ["Third", "Fourth"]));
+        var selection = new TextSelection(document, 0, new PagePoint(400, 10));
+        selection.Extend(1, new PagePoint(10, 770));
+        Assert.Equal("First\nSecond\nThird\nFourth", selection.Text());
+
+        var beside = new TextSelection(document, 0, new PagePoint(400, TestPdf.LineY(0)));
+        beside.Extend(1, new PagePoint(10, TestPdf.LineY(1)));
+        Assert.Equal("Second\nThird", beside.Text());
+    }
+
+    [Fact]
+    public void AWholePageCanExceedTheInitialQuadBuffer()
+    {
+        var content = string.Concat(Enumerable.Range(0, 150).Select(i => Draw($"50", 20 + 15 * i, "Line")));
+        using var document = Open(TestPdf.CreateWithContent(content, "0 -1600 600 800"));
+        Assert.Equal(150, document.HighlightSelection(0, null, null).Length);
+    }
+
+    [Theory]
+    [InlineData(MarkupKind.Highlight, AnnotationType.Highlight)]
+    [InlineData(MarkupKind.Underline, AnnotationType.Underline)]
+    [InlineData(MarkupKind.StrikeOut, AnnotationType.StrikeOut)]
+    public void MarkingSeveralPagesIsOneEdit(MarkupKind kind, int type)
+    {
+        using var document = Open(TestPdf.CreateWithText(["Before", "ABC"], ["Middle", "More"], ["XYZ", "After"]));
+        var selection = new TextSelection(document, 2, new PagePoint(96, TestPdf.LineY(0)));
+        selection.Extend(0, new PagePoint(84, TestPdf.LineY(1)));
+        string[] expected = ["BC", "Middle\nMore", "XY"];
+        Assert.Equal(string.Join('\n', expected), selection.Text());
+
+        void Check(PdfDocument doc)
+        {
+            for (var page = 0; page < expected.Length; ++page) {
+                var mark = Assert.Single(doc.GetAnnotations(page, withText: true));
+                Assert.Equal(type, mark.Type);
+                Assert.Equal(expected[page], mark.Quoted);
+            }
+        }
+
+        document.AddMarkup(selection.Parts, kind, new RgbColor(1, 1, 0));
+        Check(document);
+        document.Undo();
+        Assert.False(document.CanUndo);
+        for (var i = 0; i < expected.Length; ++i) Assert.Empty(document.GetAnnotations(i));
+        document.Redo();
+        Check(document);
+        document.Save();
+        using var reopened = PdfDocument.Open(document.Path);
+        reopened.FinishOpen();
+        Check(reopened);
+    }
+
+    [Fact]
+    public void AFailedMarkupLeavesNoPartialEdit()
+    {
+        using var document = Open(TestPdf.CreateWithText(["One"]));
+        var quads = document.GetPageText(0).Quads;
+        var parts = new Dictionary<int, Quad[]> { [0] = quads, [99] = quads };
+        Assert.Throws<EngineException>(() => document.AddMarkup(parts, MarkupKind.Highlight, new RgbColor(1, 1, 0)));
+        Assert.Empty(document.GetAnnotations(0));
+        Assert.False(document.CanUndo);
+    }
+
     private const double ScanScale = 200 / 72.0;
 
     /// <summary>Two columns at 200 dpi, turned by 0.6 degrees as a scanner might.</summary>
@@ -151,6 +245,8 @@ public class PageTextTests : IDisposable
             Assert.InRange(bounds.Height, 7, 18);
         }
         Assert.Equal("", document.CopySelection(0, from, to));   // nothing is recognised as text
+        Assert.Equal(40, document.HighlightSelection(0, null, null).Length);   // a scan between two other pages
+        Assert.Empty(document.CopySelection(0, null, null));
 
         var inside = At(Upright(quads[0].UpperLeft).X + 30, (float)Baseline(2) - 3);
         var (a, b) = document.SnapSelection(0, inside, inside, SnapMode.Words);   // "scanned"

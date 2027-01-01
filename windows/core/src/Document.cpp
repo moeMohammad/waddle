@@ -225,6 +225,7 @@ wdl_quad fromFz(const fz_quad& q) { return {fromFz(q.ul), fromFz(q.ur), fromFz(q
 
 Point toPoint(fz_point p) { return {p.x, p.y}; }
 Point toPoint(wdl_point p) { return {p.x, p.y}; }
+PageText::Endpoint toPoint(const wdl_point* p) { return p ? PageText::Endpoint(toPoint(*p)) : std::nullopt; }
 wdl_point fromPoint(Point p) { return {float(p.x), float(p.y)}; }
 wdl_quad fromQuad(const Quad& q) { return {fromPoint(q.ul), fromPoint(q.ur), fromPoint(q.ll), fromPoint(q.lr)}; }
 
@@ -735,30 +736,35 @@ const PageText& Document::pictureLocked(fz_context* ctx, int page)
 }
 
 // A scanned page has no text, or only a stamp somewhere. There the lines in its picture count.
-const PageText& Document::textAtLocked(fz_context* ctx, int page, wdl_point at)
+const PageText& Document::textAtLocked(fz_context* ctx, int page, const wdl_point* at)
 {
     const PageText& layout = layoutLocked(ctx, page);
-    const double away = layout.distanceTo(toPoint(at));
+    if (!at) {   // a whole page in the middle, possibly a scan with just a stamp as text
+        if (layout.lineCount() > 3) return layout;
+        const PageText& picture = pictureLocked(ctx, page);
+        return layout.isEmpty() || picture.lineCount() > 10 ? picture : layout;
+    }
+    const double away = layout.distanceTo(toPoint(*at));
     if (away <= kNearText) return layout;
     const PageText& picture = pictureLocked(ctx, page);
-    return layout.isEmpty() || picture.distanceTo(toPoint(at)) < std::min(away, 2 * kNearText) ? picture : layout;
+    return layout.isEmpty() || picture.distanceTo(toPoint(*at)) < std::min(away, 2 * kNearText) ? picture : layout;
 }
 
-int Document::highlightSelection(int page, wdl_point a, wdl_point b, wdl_quad* quads, int capacity)
+int Document::highlightSelection(int page, const wdl_point* a, const wdl_point* b, wdl_quad* quads, int capacity)
 {
     fz_context* ctx = muContext();
     std::lock_guard lock(m_mutex);
-    const std::vector<Quad> found = textAtLocked(ctx, page, a).quads(toPoint(a), toPoint(b));
+    const std::vector<Quad> found = textAtLocked(ctx, page, a ? a : b).quads(toPoint(a), toPoint(b));
     const int count = std::min(capacity, int(found.size()));
     for (int i = 0; i < count; ++i) quads[i] = fromQuad(found[size_t(i)]);
-    return count;
+    return int(found.size());
 }
 
-std::string Document::copySelection(int page, wdl_point a, wdl_point b)
+std::string Document::copySelection(int page, const wdl_point* a, const wdl_point* b)
 {
     fz_context* ctx = muContext();
     std::lock_guard lock(m_mutex);
-    return textAtLocked(ctx, page, a).text(toPoint(a), toPoint(b));
+    return textAtLocked(ctx, page, a ? a : b).text(toPoint(a), toPoint(b));
 }
 
 std::string Document::pageText(int page, std::vector<wdl_quad>* quads)
@@ -775,7 +781,7 @@ void Document::snapSelection(int page, wdl_point* a, wdl_point* b, int mode)
     fz_context* ctx = muContext();
     std::lock_guard lock(m_mutex);
     Point start = toPoint(*a), end = toPoint(*b);
-    textAtLocked(ctx, page, *a).snap(start, end, mode == WDL_SNAP_LINES);
+    textAtLocked(ctx, page, a).snap(start, end, mode == WDL_SNAP_LINES);
     *a = fromPoint(start);
     *b = fromPoint(end);
 }
@@ -957,6 +963,11 @@ int Document::annotationAt(int page, wdl_point point, float tolerance)
 
 void Document::edit(int page, const char* name, const std::function<void(fz_context*, pdf_page*)>& change)
 {
+    edit({&page, 1}, name, [&](fz_context* ctx, pdf_page* p, size_t) { change(ctx, p); });
+}
+
+void Document::edit(std::span<const int> pages, const char* name, const std::function<void(fz_context*, pdf_page*, size_t)>& change)
+{
     fz_context* ctx = muContext();
     std::lock_guard lock(m_mutex);
     if (!m_pdf) throw MuError("Only PDF documents can be edited");
@@ -967,8 +978,12 @@ void Document::edit(int page, const char* name, const std::function<void(fz_cont
     {
         pdf_begin_operation(ctx, m_pdf, name);   // one undo step
         began = 1;
-        p = fz_load_page(ctx, m_doc, page);
-        change(ctx, pdf_page_from_fz_page(ctx, p));
+        for (size_t i = 0; i < pages.size(); ++i) {
+            p = fz_load_page(ctx, m_doc, pages[i]);
+            change(ctx, pdf_page_from_fz_page(ctx, p), i);
+            fz_drop_page(ctx, p);
+            p = nullptr;
+        }
         pdf_end_operation(ctx, m_pdf);
         began = 0;
     }
@@ -983,12 +998,15 @@ void Document::edit(int page, const char* name, const std::function<void(fz_cont
     }
     // Every edit is one of annotations. The page under them stays as it is, and reading it
     // again would hold up the next stroke of the pen.
-    m_annotationLists.erase(ctx, page);
+    for (int page : pages) {
+        m_annotationLists.erase(ctx, page);
+        if (!failure[0] && m_hiddenPage == page) m_hiddenPage = m_hiddenIndex = -1;
+    }
     if (failure[0]) throw MuError(failure);
-    if (m_hiddenPage == page) m_hiddenPage = m_hiddenIndex = -1;
 }
 
-void Document::addMarkup(int page, int kind, const wdl_quad* quads, int count, wdl_color color, bool replaceLast)
+void Document::addMarkup(std::span<const int> pages, const int* counts, int kind, const wdl_quad* quads, int count,
+                         wdl_color color, bool replaceLast)
 {
     std::vector<fz_quad> converted;
     converted.reserve(size_t(count));
@@ -997,17 +1015,23 @@ void Document::addMarkup(int page, int kind, const wdl_quad* quads, int count, w
     const enum pdf_annot_type type = kind == WDL_MARKUP_HIGHLIGHT ? PDF_ANNOT_HIGHLIGHT
                                    : kind == WDL_MARKUP_UNDERLINE ? PDF_ANNOT_UNDERLINE
                                                                   : PDF_ANNOT_STRIKE_OUT;
-    edit(page, "Markup", [&](fz_context* ctx, pdf_page* p) {
+    int offset = 0;
+    edit(pages, "Markup", [&](fz_context* ctx, pdf_page* p, size_t i) {
         if (replaceLast) {
             pdf_annot* last = pdf_first_annot(ctx, p);
             while (last && pdf_next_annot(ctx, last)) last = pdf_next_annot(ctx, last);
             if (last) pdf_delete_annot(ctx, p, last);
         }
         pdf_annot* a = pdf_create_annot(ctx, p, type);
-        pdf_set_annot_quad_points(ctx, a, count, converted.data());
-        pdf_set_annot_color(ctx, a, 3, components.data());
-        pdf_update_annot(ctx, a);   // regenerates the appearance stream
-        pdf_drop_annot(ctx, a);
+        fz_try(ctx)
+        {
+            pdf_set_annot_quad_points(ctx, a, counts[i], converted.data() + offset);
+            pdf_set_annot_color(ctx, a, 3, components.data());
+            pdf_update_annot(ctx, a);   // regenerates the appearance stream
+        }
+        fz_always(ctx) { pdf_drop_annot(ctx, a); }
+        fz_catch(ctx) { fz_rethrow(ctx); }
+        offset += counts[i];
     });
 }
 

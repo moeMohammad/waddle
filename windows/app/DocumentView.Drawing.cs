@@ -195,8 +195,8 @@ public sealed partial class DocumentView
             foreach (var quad in Search.Matches[index].Quads) FillQuad(session, transform, quad, color);
         }
 
-        if (_selectionPage == page && !_tool.IsMarkup())   // DrawMarks shows it otherwise
-            foreach (var quad in _selectionQuads) FillQuad(session, transform, quad, s_selection);
+        if (_selection != null && !_tool.IsMarkup())   // DrawMarks shows it otherwise
+            foreach (var quad in _selection.QuadsOn(page)) FillQuad(session, transform, quad, s_selection);
 
         if (_selectedAnnotation is { } selected && _selectedPage == page && (_moving || SelectedTextBox == null)) {   // it has a frame
             var moved = selected.Rect.Offset(_moveDelta.X, _moveDelta.Y);

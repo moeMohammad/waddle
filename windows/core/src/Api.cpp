@@ -152,14 +152,14 @@ wdl_status wdl_render(wdl_document* doc, int32_t page, const wdl_render_request*
     return call(doc, valid, [&](Document& d) { d.render(page, *request, pixels, width, height, stride); });
 }
 
-wdl_status wdl_highlight_selection(wdl_document* doc, int32_t page, wdl_point a, wdl_point b, wdl_quad* quads,
+wdl_status wdl_highlight_selection(wdl_document* doc, int32_t page, const wdl_point* a, const wdl_point* b, wdl_quad* quads,
                                    int32_t capacity, int32_t* count)
 {
     return call(doc, quads && count && page >= 0 && capacity > 0,
                 [&](Document& d) { *count = d.highlightSelection(page, a, b, quads, capacity); });
 }
 
-wdl_status wdl_copy_selection(wdl_document* doc, int32_t page, wdl_point a, wdl_point b, char** text)
+wdl_status wdl_copy_selection(wdl_document* doc, int32_t page, const wdl_point* a, const wdl_point* b, char** text)
 {
     return call(doc, text && page >= 0, [&](Document& d) { *text = duplicate(d.copySelection(page, a, b)); });
 }
@@ -216,11 +216,18 @@ wdl_status wdl_annotation_at(wdl_document* doc, int32_t page, wdl_point point, f
     return call(doc, index && page >= 0, [&](Document& d) { *index = d.annotationAt(page, point, tolerance); });
 }
 
-wdl_status wdl_add_markup(wdl_document* doc, int32_t page, int32_t kind, const wdl_quad* quads, int32_t count, wdl_color color,
-                          int32_t replaceLast)
+wdl_status wdl_add_markup(wdl_document* doc, const int32_t* pages, const int32_t* counts, int32_t pageCount,
+                          int32_t kind, const wdl_quad* quads, int32_t count, wdl_color color, int32_t replaceLast)
 {
-    return call(doc, quads && count > 0 && page >= 0,
-                [&](Document& d) { d.addMarkup(page, kind, quads, count, color, replaceLast != 0); });
+    if (!pages || !counts || !quads || pageCount <= 0 || (replaceLast && pageCount != 1)) return WDL_BAD_ARGUMENT;
+    int remaining = count;
+    for (int i = 0; i < pageCount; ++i) {
+        if (pages[i] < 0 || counts[i] <= 0 || counts[i] > remaining) return WDL_BAD_ARGUMENT;
+        remaining -= counts[i];
+    }
+    return call(doc, remaining == 0, [&](Document& d) {
+        d.addMarkup({pages, size_t(pageCount)}, counts, kind, quads, count, color, replaceLast != 0);
+    });
 }
 
 wdl_status wdl_add_note(wdl_document* doc, int32_t page, wdl_point position, const char* text, wdl_color color)

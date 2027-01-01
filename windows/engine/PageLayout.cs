@@ -133,6 +133,15 @@ public sealed class PageLayout
         return low;
     }
 
+    /// <summary>For a drag in the margins, split each gap halfway between the pages.</summary>
+    public int NearestPage(double x, double y)
+    {
+        var page = FirstPageAt(y - Gap / 2);
+        if (page + 1 < PageCount && _rects[page + 1].Y == _rects[page].Y && x > _rects[page].Right + Gap / 2)
+            ++page;
+        return page;
+    }
+
     /// <summary>The pages that overlap the vertical range, as first and last index.</summary>
     public (int First, int Last) VisibleRange(double top, double bottom)
     {

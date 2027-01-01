@@ -391,6 +391,7 @@ public sealed partial class DocumentView : UserControl, IDisposable
         _updatingBars = false;
         PositionTextBox();
         PositionMarkupBar();
+        if (_selecting && _dragged) ExtendSelection(_selectionPointer);   // scrolling under a stationary pointer
         if (_inkPage >= 0) InkCanvas.Invalidate();
 
         var page = currentPage ?? _layout.PageAtCentre(_scrollY - OffsetY, ViewportHeight);

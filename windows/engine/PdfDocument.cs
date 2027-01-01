@@ -9,7 +9,8 @@ namespace Waddle.Engine;
 public sealed unsafe class PdfDocument : IDisposable
 {
     private const int BytesPerPixel = 4;
-    private const int MaxSelectionQuads = 4000;
+    private const int MaxPageTextQuads = 4000;
+    private const int FirstSelectionQuads = 128;
     private const int FirstSearchQuads = 512;   // grows for a page with more
     // The outline is the deepest: two levels for each of the core's kMaxOutlineDepth.
     private static readonly JsonSerializerOptions s_jsonOptions = new() { MaxDepth = 256 };
@@ -104,25 +105,32 @@ public sealed unsafe class PdfDocument : IDisposable
 
     // ---- Text ----------------------------------------------------------------------------
 
-    public Quad[] HighlightSelection(int page, PagePoint a, PagePoint b)
+    /// <summary>A missing endpoint means the start or end of this page.</summary>
+    public Quad[] HighlightSelection(int page, PagePoint? a, PagePoint? b)
     {
-        var quads = new Quad[MaxSelectionQuads];
-        int count;
-        fixed (Quad* p = quads)
-            NativeMethods.Check(NativeMethods.wdl_highlight_selection(_handle, page, a, b, p, quads.Length, out count));
-        return quads[..count];
+        var (start, end) = (a.GetValueOrDefault(), b.GetValueOrDefault());
+        var quads = new Quad[FirstSelectionQuads];
+        while (true) {
+            int count;
+            fixed (Quad* p = quads)
+                NativeMethods.Check(NativeMethods.wdl_highlight_selection(_handle, page, a.HasValue ? &start : null,
+                    b.HasValue ? &end : null, p, quads.Length, out count));
+            if (count <= quads.Length) return quads[..count];
+            quads = new Quad[count];
+        }
     }
 
-    public string CopySelection(int page, PagePoint a, PagePoint b)
+    public string CopySelection(int page, PagePoint? a, PagePoint? b)
     {
-        var status = NativeMethods.wdl_copy_selection(_handle, page, a, b, out var text);
+        var (start, end) = (a.GetValueOrDefault(), b.GetValueOrDefault());
+        var status = NativeMethods.wdl_copy_selection(_handle, page, a.HasValue ? &start : null, b.HasValue ? &end : null, out var text);
         return NativeMethods.TakeString(status, text);
     }
 
     /// <summary>All of the page's text in reading order, and one quad per line.</summary>
     public (string Text, Quad[] Quads) GetPageText(int page)
     {
-        var quads = new Quad[MaxSelectionQuads];
+        var quads = new Quad[MaxPageTextQuads];
         int count;
         byte* text;
         Status status;
@@ -232,8 +240,32 @@ public sealed unsafe class PdfDocument : IDisposable
     /// <param name="replaceLast">Also deletes the annotation that was added to the page last, in the same undo step.</param>
     public void AddMarkup(int page, MarkupKind kind, Quad[] quads, RgbColor color, bool replaceLast = false)
     {
+        var count = quads.Length;
         fixed (Quad* q = quads)
-            NativeMethods.Check(NativeMethods.wdl_add_markup(_handle, page, (int)kind, q, quads.Length, color, replaceLast ? 1 : 0));
+            NativeMethods.Check(NativeMethods.wdl_add_markup(_handle, &page, &count, 1, (int)kind, q, count, color, replaceLast ? 1 : 0));
+    }
+
+    /// <summary>One annotation per page, all in one undo step.</summary>
+    public void AddMarkup(IReadOnlyDictionary<int, Quad[]> parts, MarkupKind kind, RgbColor color, bool replaceLast = false)
+    {
+        if (parts.Count == 1) {
+            var (page, lines) = parts.Single();
+            AddMarkup(page, kind, lines, color, replaceLast);
+            return;
+        }
+        var pages = new int[parts.Count];
+        var counts = new int[parts.Count];
+        var quads = new Quad[parts.Values.Sum(lines => lines.Length)];
+        int i = 0, offset = 0;
+        foreach (var (page, lines) in parts) {
+            pages[i] = page;
+            counts[i++] = lines.Length;
+            lines.CopyTo(quads, offset);
+            offset += lines.Length;
+        }
+        fixed (int* p = pages, c = counts)
+        fixed (Quad* q = quads)
+            NativeMethods.Check(NativeMethods.wdl_add_markup(_handle, p, c, pages.Length, (int)kind, q, quads.Length, color, replaceLast ? 1 : 0));
     }
 
     // WinUI text boxes use \r for line breaks. The other apps read and write \n.

@@ -131,11 +131,12 @@ WDL_API wdl_status wdl_render(wdl_document* doc, int32_t page, const wdl_render_
 
 // What lies between two points on the page, whatever order the file stores it in. Where there is no
 // text, the lines of writing in the page's picture count, which have quads but nothing to copy.
-// *count gets the number of quads written, at most capacity.
-WDL_API wdl_status wdl_highlight_selection(wdl_document* doc, int32_t page, wdl_point a, wdl_point b,
+// Null a or b means the start or end of the page. *count is the total number of quads,
+// even when only the first capacity fit.
+WDL_API wdl_status wdl_highlight_selection(wdl_document* doc, int32_t page, const wdl_point* a, const wdl_point* b,
                                            wdl_quad* quads, int32_t capacity, int32_t* count);
-WDL_API wdl_status wdl_copy_selection(wdl_document* doc, int32_t page, wdl_point a, wdl_point b, char** text);
-// All of the page's text in reading order, and one quad per line. *count as above.
+WDL_API wdl_status wdl_copy_selection(wdl_document* doc, int32_t page, const wdl_point* a, const wdl_point* b, char** text);
+// All of the page's text in reading order, and one quad per line. *count is the number written.
 WDL_API wdl_status wdl_page_text(wdl_document* doc, int32_t page, wdl_quad* quads, int32_t capacity, int32_t* count, char** text);
 WDL_API wdl_status wdl_snap_selection(wdl_document* doc, int32_t page, wdl_point* a, wdl_point* b, int32_t mode);
 
@@ -165,9 +166,10 @@ WDL_API wdl_status wdl_annotations(wdl_document* doc, int32_t page, int32_t with
 // The topmost annotation at the point, or -1.
 WDL_API wdl_status wdl_annotation_at(wdl_document* doc, int32_t page, wdl_point point, float tolerance, int32_t* index);
 
-// A non-zero replace_last deletes the annotation that was added to the page last, in the same undo step.
-WDL_API wdl_status wdl_add_markup(wdl_document* doc, int32_t page, int32_t kind, const wdl_quad* quads,
-                                  int32_t count, wdl_color color, int32_t replace_last);
+// One undo step. Each of the page_count pages takes counts[i] consecutive quads from quads.
+// On a single page replace_last can also delete the annotation added last.
+WDL_API wdl_status wdl_add_markup(wdl_document* doc, const int32_t* pages, const int32_t* counts, int32_t page_count,
+                                  int32_t kind, const wdl_quad* quads, int32_t count, wdl_color color, int32_t replace_last);
 WDL_API wdl_status wdl_add_note(wdl_document* doc, int32_t page, wdl_point position, const char* utf8_text, wdl_color color);
 WDL_API wdl_status wdl_add_free_text(wdl_document* doc, int32_t page, wdl_rect rect, const wdl_box_text* text);
 // One undo step. Writes only what is different, so the rest of a box from another program stays.

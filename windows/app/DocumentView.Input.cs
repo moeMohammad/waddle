@@ -39,19 +39,15 @@ public sealed partial class DocumentView
     private bool _selectedByClicks;    // the press was a double or triple click on text
     private bool _replaceMark;         // the word that the double click has marked
 
-    // Text selection, on one page at a time.
-    private int _selectionPage = -1;
-    private PagePoint _selectionStart;
-    private PagePoint _selectionEnd;
-    private Quad[] _selectionQuads = [];
-    private string? _selectionText;   // only when it's the whole page
+    private TextSelection? _selection;
     private bool _selecting;
+    private Point _selectionPointer;
 
 #if DEBUG
-    internal string TestSelectedText => HasTextSelection ? _selectionText ?? _document.CopySelection(_selectionPage, _selectionStart, _selectionEnd) : "";
+    internal string TestSelectedText => _selection?.Text() ?? "";
 #endif
 
-    public bool HasTextSelection => _selectionQuads.Length > 0;
+    public bool HasTextSelection => _selection?.Parts.Count > 0;
 
     /// <summary>A drag or a text box is unfinished, so the pages can't be replaced now.</summary>
     public bool IsBusy => _pressed || _box != null;
@@ -75,8 +71,7 @@ public sealed partial class DocumentView
 
     public void CopySelection()
     {
-        if (!HasTextSelection) return;
-        var text = _selectionText ?? _document.CopySelection(_selectionPage, _selectionStart, _selectionEnd);
+        var text = _selection?.Text() ?? "";
         if (text.Length == 0) return;
         var package = new DataPackage();
         package.SetText(text.Replace("\n", "\r\n"));
@@ -90,35 +85,29 @@ public sealed partial class DocumentView
 
     public void SelectAllOnPage()
     {
+        ClearSelection();
         try {
-            (_selectionText, _selectionQuads) = _document.GetPageText(CurrentPage);
+            _selection = TextSelection.WholePage(_document, CurrentPage);
         } catch (EngineException) {
-            (_selectionText, _selectionQuads) = (null, []);   // as in SetSelection
+            return;   // broken text
         }
-        _selectionPage = CurrentPage;
         PageCanvas.Invalidate();
     }
 
-    private void SetSelection(int page, PagePoint start, PagePoint end)
+    private void ExtendSelection(Point position)
     {
-        _selectionPage = page;
-        _selectionStart = start;
-        _selectionEnd = end;
-        _selectionText = null;
-        try {
-            _selectionQuads = _document.HighlightSelection(page, start, end);
-        } catch (EngineException) {
-            _selectionQuads = [];   // a page with broken text just can't be selected
-        }
+        if (_layout == null || _selection == null) return;
+        _selectionPointer = position;
+        var page = _layout.NearestPage(position.X + _scrollX - OffsetX, position.Y + _scrollY - OffsetY);
+        _selection.Extend(page, PointOnPage(page, position));
         PageCanvas.Invalidate();
     }
 
     private void ClearSelection()
     {
-        if (_selectionPage < 0) return;
+        if (_selection == null) return;
         _selecting = false;   // Escape can come in the middle of a drag
-        _selectionPage = -1;
-        _selectionQuads = [];
+        _selection = null;
         PageCanvas.Invalidate();
     }
 
@@ -291,8 +280,8 @@ public sealed partial class DocumentView
         ClearAnnotationSelection();
         ClearSelection();
         _selecting = true;
-        _selectionPage = page;
-        _selectionStart = _selectionEnd = point;
+        _selection = new TextSelection(_document, page, point);
+        _selectionPointer = _pressPosition;
     }
 
     /// <summary>A double click selects the word, and a triple click the line. With a marking tool they are marked on release.</summary>
@@ -306,7 +295,9 @@ public sealed partial class DocumentView
         ClearAnnotationSelection();
         try {
             var (a, b) = _document.SnapSelection(page, point, point, _clickCount == 2 ? SnapMode.Words : SnapMode.Lines);
-            SetSelection(page, a, b);
+            _selection = new TextSelection(_document, page, a);
+            _selection.Extend(page, b);
+            PageCanvas.Invalidate();
         } catch (EngineException) {
             ClearSelection();
         }
@@ -360,7 +351,7 @@ public sealed partial class DocumentView
             PageCanvas.Invalidate();
         } else if (_selecting) {
             if (!_dragged) return;
-            SetSelection(_selectionPage, _selectionStart, PointOnPage(_selectionPage, position));
+            ExtendSelection(position);
         } else if (_tool == ToolMode.Eraser && PageAt(position) is { } hit) {
             EraseAt(hit.Page, hit.Point);
         }
@@ -404,16 +395,17 @@ public sealed partial class DocumentView
             EndMove();
         } else if (_tool == ToolMode.Note) {
             if (!_dragged && PageAt(position) is { } hit) _ = CreateNoteAsync(hit.Page, hit.Point);
-        } else if (_selecting) {
+        } else if (_selecting && _selection != null) {
+            if (_dragged) ExtendSelection(position);
             _selecting = false;
-            var page = _selectionPage;
+            var page = _selection.AnchorPage;
             if (_tool.IsMarkup()) MarkSelection(_tool);
             else if (!HasTextSelection) ClearSelection();
             if (!_dragged && _pressedMarkup >= 0) OpenMarkup(page, _pressedMarkup, PointOnPage(page, position));
         } else if (_selectedByClicks) {
             _selectedByClicks = false;
-            if (_tool.IsMarkup()) {
-                var page = _selectionPage;
+            if (_tool.IsMarkup() && _selection != null) {
+                var page = _selection.AnchorPage;
                 (_markedPage, _markedVersion) = MarkSelection(_tool, _replaceMark) ? (page, _versions[page]) : (-1, 0);
             }
         } else if (_pressedLink is { } link && !_dragged) {

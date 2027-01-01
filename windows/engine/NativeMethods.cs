@@ -132,11 +132,11 @@ internal static unsafe partial class NativeMethods
                                             byte* pixels, int width, int height, int stride);
 
     [LibraryImport(Library)]
-    public static partial Status wdl_highlight_selection(DocumentHandle document, int page, PagePoint a, PagePoint b,
+    public static partial Status wdl_highlight_selection(DocumentHandle document, int page, PagePoint* a, PagePoint* b,
                                                          Quad* quads, int capacity, out int count);
 
     [LibraryImport(Library)]
-    public static partial Status wdl_copy_selection(DocumentHandle document, int page, PagePoint a, PagePoint b, out byte* text);
+    public static partial Status wdl_copy_selection(DocumentHandle document, int page, PagePoint* a, PagePoint* b, out byte* text);
 
     [LibraryImport(Library)]
     public static partial Status wdl_page_text(DocumentHandle document, int page, Quad* quads, int capacity, out int count, out byte* text);
@@ -167,7 +167,8 @@ internal static unsafe partial class NativeMethods
     public static partial Status wdl_annotation_at(DocumentHandle document, int page, PagePoint point, float tolerance, out int index);
 
     [LibraryImport(Library)]
-    public static partial Status wdl_add_markup(DocumentHandle document, int page, int kind, Quad* quads, int count, RgbColor color, int replaceLast);
+    public static partial Status wdl_add_markup(DocumentHandle document, int* pages, int* counts, int pageCount,
+                                               int kind, Quad* quads, int count, RgbColor color, int replaceLast);
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     public static partial Status wdl_add_note(DocumentHandle document, int page, PagePoint position, string text, RgbColor color);

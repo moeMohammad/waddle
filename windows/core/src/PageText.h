@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -43,11 +44,13 @@ public:
     PageText(const GrayImage& gray, double scale, Point origin, const PageText& known);
 
     bool isEmpty() const { return m_lines.empty(); }
+    size_t lineCount() const { return m_lines.size(); }
     double distanceTo(Point pt) const;   // from the nearest line
 
-    // What lies between two points: one quad per line.
-    std::vector<Quad> quads(Point a, Point b) const { return quadsOf(between(a, b)); }
-    std::string text(Point a, Point b) const { return textOf(between(a, b)); }   // UTF-8
+    // An absent endpoint means the start or end of the page.
+    using Endpoint = std::optional<Point>;
+    std::vector<Quad> quads(Endpoint a, Endpoint b) const { return quadsOf(between(a, b)); }
+    std::string text(Endpoint a, Endpoint b) const { return textOf(between(a, b)); }   // UTF-8
     void snap(Point& a, Point& b, bool toLines) const;   // to whole words or lines
 
     std::vector<Quad> allQuads() const { return quadsOf(all()); }
@@ -89,6 +92,7 @@ private:
     void sortLines();
     void findColumns();
     int nearestLine(Point pt, const Line* start = nullptr) const;   // start: where the drag began
+    std::vector<Part> between(Endpoint a, Endpoint b) const;
     std::vector<Part> between(Point a, Point b) const;
     std::vector<Part> all() const;
     std::vector<Quad> quadsOf(const std::vector<Part>& parts) const;

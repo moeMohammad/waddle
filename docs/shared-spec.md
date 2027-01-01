@@ -33,7 +33,7 @@ Waddle is one product built as separate native apps that share no code. This fil
 | Search with all matches highlighted, match case, whole words | Yes | Yes | Yes |
 | Highlight, underline, strike-out | Yes | Yes | Yes |
 | Select and mark what is dragged over, whatever order the file stores it in (see [Marking text](#marking-text)) | Yes | PDFKit decides | Yes |
-| Select and mark text across pages | Yes | PDFKit decides | No, one page at a time |
+| Select and mark text across pages | Yes | PDFKit decides | Yes |
 | Mark text on scanned pages | Yes | No | Yes |
 | Highlight, underline or strike out selected text from its context menu | Yes | No | Yes |
 | Click a highlight to remove it or change its colour | Yes | No, with Delete or the context menu | Yes |

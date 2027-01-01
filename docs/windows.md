@@ -78,6 +78,7 @@ windows/
     RenderQueue.cs             worker threads, priorities, stale-job skipping
     LruCache.cs                cost-limited LRU
     DocumentSearch.cs          background search that streams results
+    TextSelection.cs           a drag across pages, its quads and the text to copy
     TextSearch.cs              match-case and whole-word search over page characters
     AnnotationExport.cs        the Markdown export
     AppSettings.cs             settings.json: per-file state, recent files, session, tool options, update check
@@ -166,6 +167,8 @@ The rules are in `core/src/MuContext.h`: never `return` out of `fz_try`, don't k
 
 ### Text and annotations in the core
 - **Selecting text** goes through `PageText`, never MuPDF's `fz_highlight_selection`, `fz_copy_selection` or `fz_snap_selection`. `docs/linux.md` says why, under "Selecting text". It is a port of the Linux file without Qt, so fix a problem in both. It's built from the cached text of a page when first needed.
+- `TextSelection` keeps the anchor and caches the quads for unchanged page ranges during a drag. `PageLayout.NearestPage` splits the gap between pages, including in two-page view. A null endpoint in `wdl_highlight_selection` or `wdl_copy_selection` means the start or end of the page. Both are null for pages in between. Copy joins nonempty text in page order.
+- `wdl_add_markup` takes page numbers, quad counts and the quads in that order. `Document::edit` holds one MuPDF operation across those pages, so an undo or a failure rolls them all back. `MarkSelection` updates each page's version and preview, then notifies the tab once.
 - If a drag starts away from any text, `Document::pictureLocked` draws the page in gray and `PageText` looks for lines of writing in it. That happens once per page, on the UI thread, so it gives up after a second. On sideways scans, `linesAreTurned` detects vertical lines from the spacing of letters. `isUpsideDown` uses punctuation, letter heights and line alignment to choose which way they run, so underlines follow the baseline.
 - `Document` keeps a page's contents (`displayList`) apart from its annotations and form fields (`annotationList`), and `render` draws one over the other. An edit or an undo only drops the second, so it never reads a big page again.
 - MuPDF 1.26 crashes on some `/ActualText` before the first text of a page. `guardActualText` keeps those from its text device, and says why. Check if it's still needed when updating MuPDF.
@@ -281,7 +284,7 @@ Each of these has already cost time here:
 ## Testing
 
 - CI (`.github/workflows/ci.yml`) runs `test.ps1` and `build.ps1` on the `windows-2025-vs2026` runner on every push that affects it. It tests MuPDF without link-time code generation, which saves about a minute a run; the Release workflow ships the optimised build. A green run doesn't replace checking the UI or the install step.
-- `windows\scripts\test.ps1` covers opening PDF, EPUB, CBZ and FB2 files, encrypted files, paths outside the system code page, broken files, rendering, parallel renders, closing during a render, the render queue, selection (also in files with scrambled text, columns, tiny pages and scans), formatted text boxes and editing them, pen smoothing, search, links, outline, every annotation type, undo and redo, save, Save As, failed saves, reload, settings, layout and coordinates.
+- `windows\scripts\test.ps1` covers opening PDF, EPUB, CBZ and FB2 files, encrypted files, paths outside the system code page, broken files, rendering, parallel renders, closing during a render, the render queue, selection (also across pages, in files with scrambled text or columns, on tiny pages and on upright or sideways scans), formatted text boxes and editing them, pen smoothing, search, links, outline, every annotation type, undo and redo, save, Save As, failed saves, reload, settings, layout and coordinates.
 - **Add a test** when you change the core, the engine or the layout. Generate PDFs with `TestPdf`, and never write to the user's documents.
 - **Update tests never use the network.** `UpdateTests.cs` feeds JSON strings or local files, and serves downloads through `StubHandler`. Pass a feed to `UpdateClient` explicitly, so `WADDLE_UPDATE_FEED` on the machine can't change a test.
 - **To try the update flow by hand,** write a `latest.json` shaped like GitHub's feed with a higher `tag_name`. Point its assets at local `file://` copies of a setup and a matching `SHA256SUMS`. Then run with `WADDLE_UPDATE_FEED=file:///C:/path/latest.json` and `WADDLE_CONFIG_DIR` set. The real install only happens from an installed copy (with `unins000.exe`). A build folder shows **Open Download Page**.

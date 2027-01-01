@@ -35,7 +35,7 @@ public sealed partial class DocumentView
     private double StrokePressure => _pressureSum / _stroke.Count;
 
     /// <summary>Tries an edit, and tells the user if it failed. Returns whether it worked.</summary>
-    private bool Edit(int page, Action change)
+    private bool TryEdit(Action change)
     {
         try {
             change();
@@ -43,6 +43,12 @@ public sealed partial class DocumentView
             _ = Dialogs.Message(XamlRoot, "Annotation failed", $"The annotation could not be saved in the document.\n\n{error.Message}");
             return false;
         }
+        return true;
+    }
+
+    private bool Edit(int page, Action change)
+    {
+        if (!TryEdit(change)) return false;
         PageChanged(page);
         AnnotationsChanged?.Invoke(page);
         return true;
@@ -61,13 +67,16 @@ public sealed partial class DocumentView
     /// <returns>False if there is no text to mark, or it failed.</returns>
     private bool MarkSelection(ToolMode tool, bool replaceLast = false)
     {
-        var page = _selectionPage;
-        var quads = _selectionQuads;
+        var parts = _selection?.Parts;
         ClearSelection();
-        if (quads.Length == 0) return false;
-        if (!Edit(page, () => _document.AddMarkup(page, tool.MarkupKind(), quads, RgbColor.Parse(tool.Color()), replaceLast))) return false;
-        if (replaceLast && _recentMarks.Count > 0) _recentMarks.RemoveAll(mark => mark.Page == page && mark.Version == _markedVersion);
-        _recentMarks.AddRange(MarkupLook(page, tool, quads));
+        if (parts == null || parts.Count == 0) return false;
+        if (!TryEdit(() => _document.AddMarkup(parts, tool.MarkupKind(), RgbColor.Parse(tool.Color()), replaceLast))) return false;
+        foreach (var (page, quads) in parts) {
+            PageChanged(page);
+            if (replaceLast) _recentMarks.RemoveAll(mark => mark.Page == page && mark.Version == _markedVersion);
+            _recentMarks.AddRange(MarkupLook(page, tool, quads));
+        }
+        AnnotationsChanged?.Invoke(parts.Count == 1 ? parts.Keys.Single() : -1);
         return true;
     }
 

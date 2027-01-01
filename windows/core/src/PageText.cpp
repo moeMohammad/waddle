@@ -366,6 +366,46 @@ double PageText::distanceTo(Point pt) const
                       std::max({0.0, line.top - p.y, p.y - line.bottom}));
 }
 
+std::vector<PageText::Part> PageText::between(Endpoint a, Endpoint b) const
+{
+    if (a && b) return between(*a, *b);
+    if (!a && !b) return all();
+
+    // On the first page take the rest of the text. On the last, take it up to the pointer.
+    const Point at = a ? *a : *b;
+    const int edge = nearestLine(at);
+    if (edge < 0) return {};
+    const Line& line = m_lines[edge];
+    const Point p = toFrame(at, line.frame);
+    // In either outer margin the horizontal position no longer chooses a character.
+    bool above = true, below = true;
+    for (const Line& other : m_lines) {
+        if (other.frame != line.frame) continue;
+        above = above && p.y < other.top;
+        below = below && p.y > other.bottom;
+    }
+    if (a ? below : above) return {};
+    if (a ? above : below) return all();
+
+    std::vector<Part> parts;
+    for (int i = 0; i < m_lines.size(); ++i) {
+        const Line& current = m_lines[i];
+        if (current.frame != line.frame) continue;
+        if (a ? i < edge : i > edge) continue;
+        Part part{i, current.from, current.to};
+        if (i == edge) {
+            if (a.has_value() != line.rtl) part.from = p.x;
+            else part.to = p.x;
+            // Don't copy a line break for a line with no selected letters.
+            if (std::none_of(line.chars.begin(), line.chars.end(), [&](const Char& ch) {
+                    return !ch.isSpace() && ch.mid() >= part.from && ch.mid() <= part.to;
+                })) continue;
+        }
+        parts.push_back(part);
+    }
+    return parts;
+}
+
 std::vector<PageText::Part> PageText::between(Point a, Point b) const
 {
     int first = nearestLine(a);

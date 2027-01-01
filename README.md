@@ -102,7 +102,7 @@ To build the `.rpm` (and the `.deb`, if an `ubuntu-build` distrobox exists), run
 | Present from start / current page | `F5` / `Shift+F5` |
 | Tools: select, highlight, underline, strike, note, text, pen, eraser | `S` `H` `U` `K` `N` `T` `P` `E` |
 
-With the highlight, underline or strike-out tool, drag over text to mark it, and click a mark to remove it or change its colour (on Linux). You can also select text in Select mode and right-click it to mark it. In Select mode, click an annotation to select it. Drag it to move it, and press `Delete` to remove it. Click a sticky note to edit it.
+On Linux and Windows, drag across pages to select and copy text, highlight it, underline it or strike it out. Each page gets its own mark, and one undo removes them all. Click a mark to remove it or change its colour. You can also select text in Select mode and right-click it to mark it. In Select mode, click an annotation to select it. Drag it to move it, and press `Delete` to remove it. Click a sticky note to edit it.
 
 With the text box tool (`T`), click or drag to make a text box, or click an existing one to edit it. Drag its frame or the tab above it to move it, and the handles to resize it. While it's open or selected, the toolbar shows its font, colour and size, and buttons for bold, italic, underline, bulleted and numbered lists. They apply to the selected text, or to the whole box if it isn't open. While typing, use `Ctrl+B`, `Ctrl+I` and `Ctrl+U`. Enter starts the next list item, and Enter on an empty one ends the list. Click beside it or press `Ctrl+Enter` when you're done, or `Esc` to give the changes up. In Select mode, double-click a text box to edit it.
 

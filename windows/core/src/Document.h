@@ -13,6 +13,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -94,8 +95,8 @@ public:
 
     void render(int page, const wdl_render_request& request, uint8_t* pixels, int width, int height, int stride);
 
-    int highlightSelection(int page, wdl_point a, wdl_point b, wdl_quad* quads, int capacity);
-    std::string copySelection(int page, wdl_point a, wdl_point b);
+    int highlightSelection(int page, const wdl_point* a, const wdl_point* b, wdl_quad* quads, int capacity);
+    std::string copySelection(int page, const wdl_point* a, const wdl_point* b);
     std::string pageText(int page, std::vector<wdl_quad>* quads);   // all of it, in reading order; one quad per line
     void snapSelection(int page, wdl_point* a, wdl_point* b, int mode);
     int search(int page, const char* needle, wdl_quad* quads, int* starts, int capacity);
@@ -108,7 +109,8 @@ public:
     std::string annotationsJson(int page, bool withText);
     int annotationAt(int page, wdl_point point, float tolerance);
     // replaceLast: instead of the annotation that was added to the page last
-    void addMarkup(int page, int kind, const wdl_quad* quads, int count, wdl_color color, bool replaceLast);
+    void addMarkup(std::span<const int> pages, const int* counts, int kind, const wdl_quad* quads, int count,
+                   wdl_color color, bool replaceLast);
     void addNote(int page, wdl_point position, const char* text, wdl_color color);
     void addFreeText(int page, wdl_rect rect, const wdl_box_text& text);
     void editFreeText(int page, int index, wdl_rect rect, const wdl_box_text* text);   // null text: as it is
@@ -145,10 +147,11 @@ private:
     CachedText* textLocked(fz_context* ctx, int page);
     const PageText& layoutLocked(fz_context* ctx, int page);
     const PageText& pictureLocked(fz_context* ctx, int page);
-    const PageText& textAtLocked(fz_context* ctx, int page, wdl_point at);   // one of the two
+    const PageText& textAtLocked(fz_context* ctx, int page, const wdl_point* at);   // one of the two
     void forgetEdits(fz_context* ctx);   // after undo or redo
     bool hasSignaturesLocked(fz_context* ctx);
     void edit(int page, const char* name, const std::function<void(fz_context*, pdf_page*)>& change);
+    void edit(std::span<const int> pages, const char* name, const std::function<void(fz_context*, pdf_page*, size_t)>& change);
     void writeAndReplace(fz_context* ctx, const std::string& target, bool incremental);
 
     std::mutex m_mutex;

@@ -56,6 +56,18 @@ public class PageLayoutTests
     }
 
     [Fact]
+    public void DragsCrossTheMiddleOfEachGap()
+    {
+        var layout = PageLayout.Compute([s_letter, s_landscape, s_letter], 1, 0, twoPage: true);
+        var gutter = layout[0].Right + PageLayout.Gap / 2;
+        var gap = layout[0].Bottom + PageLayout.Gap / 2;
+        Assert.Equal(0, layout.NearestPage(gutter - 1, gap - 1));
+        Assert.Equal(1, layout.NearestPage(gutter + 1, gap - 1));
+        Assert.Equal(2, layout.NearestPage(gutter + 1, gap + 1));
+        Assert.Equal(2, layout.NearestPage(layout.ContentWidth, layout.ContentHeight));
+    }
+
+    [Fact]
     public void FitWidthFillsTheViewport()
     {
         var zoom = PageLayout.FitZoom(Letters(2), ZoomMode.FitWidth, 0, false, 840, 600, 0);

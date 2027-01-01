@@ -154,16 +154,16 @@ public sealed partial class DocumentView
     private void DrawMarks(CanvasDrawingSession session, int page, long version, CanvasBitmap? image, Rect at)
     {
         List<Mark> marks = [.. _recentMarks.Where(mark => mark.Page == page && mark.Version > version)];
-        var marking = _selectionPage == page && _tool.IsMarkup();
-        if (marking) marks.AddRange(MarkupLook(page, _tool, _selectionQuads));
+        var marking = _tool.IsMarkup() ? _selection?.QuadsOn(page) : null;
+        if (marking is { Length: > 0 }) marks.AddRange(MarkupLook(page, _tool, marking));
         if (marks.Count == 0) return;
 
         var transform = Transform(page);
         using var clip = session.CreateLayer(1, at);
-        if (marking && _tool != ToolMode.Highlight) {   // a line alone hardly shows which text it is
+        if (marking is { Length: > 0 } && _tool != ToolMode.Highlight) {   // a line alone hardly shows which text it is
             var tint = ToColor(_tool.Color());
             tint.A = MarkTint;
-            foreach (var quad in _selectionQuads) FillQuad(session, transform, quad, tint);
+            foreach (var quad in marking) FillQuad(session, transform, quad, tint);
         }
         var highlights = marks.Where(mark => mark.IsHighlight).ToList();
         if (highlights.Count > 0) DrawHighlights(session, transform, highlights, image, at);
