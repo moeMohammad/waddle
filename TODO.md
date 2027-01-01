@@ -28,7 +28,6 @@ Differences between the apps are listed in [docs/shared-spec.md](docs/shared-spe
   - The smoothed line while drawing. `OverlayView` shows the raw points, so the line changes shape when the pen is lifted.
   - Redrawing only around the pen: `OverlayView` redraws all of itself for every point.
   - Check whether the page or its thumbnail flickers when a stroke or markup is added. If PDFKit redraws late, keep the finished stroke in the overlay until it has.
-- Basic colours one click away from the toolbar's colour button, besides the full picker, as on Windows (`BuildColorFlyout` in `MainWindow.xaml.cs`).
 - Asking before a link opens anything but a web or mail address, as on Linux and Windows.
 - A hand (pan) tool.
 - Restoring the open tabs on launch. Check first what macOS already restores by itself.
