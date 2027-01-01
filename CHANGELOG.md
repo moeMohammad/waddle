@@ -11,6 +11,10 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 - Linux, Windows: bold, italic, underlined text, and bulleted and numbered lists in text boxes. Their buttons are in the toolbar while a text box is open or selected, and `Ctrl+B`, `Ctrl+I` and `Ctrl+U` work while you type.
 - Linux, Windows: click a highlight, underline or strike-out to remove it or change its color, with the tool that made it or in Select mode.
 - Linux, Windows: select text in Select mode and right-click to highlight, underline or strike it out.
+- Windows: drag the edge of the sidebar to resize it. A double click gives it its usual width.
+- Windows: the window comes back where it was, with its size.
+- Windows: the status bar shows how far a print is, with a button to cancel it.
+- Windows: the mouse cursor hides during a presentation while the mouse isn't moving.
 - Linux, Windows: scanned pages can be highlighted, underlined and struck out. Waddle finds the lines in the picture. Their text still can't be copied or searched.
 
 ### Changed

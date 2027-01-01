@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.Windows.Storage.Pickers;
 using Waddle.Engine;
 using Windows.ApplicationModel.DataTransfer;
+using Windows.Graphics;
 using Windows.Storage;
 using Windows.System;
 
@@ -21,6 +22,7 @@ public sealed partial class MainWindow : Window
     private const VirtualKey CommaKey = (VirtualKey)188;
     private const string ModifiedPrefix = "• ";
     private const int MaxTabShortcuts = 9;
+    private const int CascadeStep = 40;   // pixels
 
     private static readonly string[] s_fileTypes = [".pdf", ".epub", ".xps", ".cbz", ".fb2"];
 
@@ -67,7 +69,9 @@ public sealed partial class MainWindow : Window
         _messageTimer.Interval = s_messageTime;
         _messageTimer.IsRepeating = false;
         _messageTimer.Tick += (_, _) => MessageText.Text = "";
-        _printer = new DocumentPrinter(this, ShowMessage, (title, message) => Dialogs.Message(Root.XamlRoot, title, message));
+        RestorePlacement();
+        AppWindow.Changed += OnWindowChanged;
+        _printer = new DocumentPrinter(this, ShowMessage, ShowPrinting, (title, message) => Dialogs.Message(Root.XamlRoot, title, message));
         BuildMenus();
         BuildToolbar();
         AppWindow.Closing += OnClosing;
@@ -450,6 +454,39 @@ public sealed partial class MainWindow : Window
         UpdateTextTools();
     }
 
+    // ---- Size and position ---------------------------------------------------------------
+
+    private WindowPlacement? _placement;   // while the window was neither maximized nor full screen
+    private bool _maximized;
+
+    private void RestorePlacement()
+    {
+        if (App.Settings.Window is not { } saved) return;
+        // Another window is open already: a bit beside it, so that both can be seen.
+        var others = App.Current?.WindowCount ?? 0;
+        var shift = others * CascadeStep;
+        var area = DisplayArea.GetFromRect(new RectInt32(saved.X, saved.Y, saved.Width, saved.Height), DisplayAreaFallback.Nearest).WorkArea;
+        var place = (saved with { X = saved.X + shift, Y = saved.Y + shift }).FitInto(area.X, area.Y, area.Width, area.Height);
+        // First only there: on a display with another scale, Windows changes the size along the way.
+        AppWindow.Move(new PointInt32(place.X, place.Y));
+        AppWindow.MoveAndResize(new RectInt32(place.X, place.Y, place.Width, place.Height));
+        _placement = place;
+        if (saved.Maximized && others == 0 && AppWindow.Presenter is OverlappedPresenter presenter) presenter.Maximize();
+    }
+
+    private void OnWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (sender.Presenter is not OverlappedPresenter presenter) return;   // full screen ends with the window as it was
+        if (presenter.State == OverlappedPresenterState.Minimized) return;
+        _maximized = presenter.State == OverlappedPresenterState.Maximized;
+        if (!_maximized) _placement = new WindowPlacement(sender.Position.X, sender.Position.Y, sender.Size.Width, sender.Size.Height);
+    }
+
+    internal void StorePlacement()
+    {
+        if (_placement != null) App.Settings.Window = _placement with { Maximized = _maximized };
+    }
+
     // ---- Windows and dialogs -------------------------------------------------------------
 
     private void ToggleFullScreen() =>
@@ -552,14 +589,34 @@ public sealed partial class MainWindow : Window
         try {
             using var job = PrintJob.ShowDialog(WinRT.Interop.WindowNative.GetWindowHandle(this), pages, tab.View.CurrentPage);
             if (job == null) return;
-            ShowMessage($"Printing {name}…");
-            await Task.Run(() => job.Print(document, name, pages));
-            ShowMessage($"Sent {name} to the printer");
+            ShowPrinting($"Printing {name}…", job.Cancel);
+            var finished = await Task.Run(() => job.Print(document, name, pages));
+            ShowMessage(finished ? $"Sent {name} to the printer" : $"Cancelled printing {name}");
         } catch (EngineException error) {
             await Dialogs.Message(Root.XamlRoot, "Printing failed", error.Message);
         } catch (ObjectDisposedException) {
             // The tab closed while it printed.
+        } finally {
+            ShowPrinting(null, null);
         }
+    }
+
+    private Action? _cancelPrint;
+
+    /// <summary>Shows what is being printed, with a button to cancel it. Null hides it.</summary>
+    private void ShowPrinting(string? text, Action? cancel)
+    {
+        PrintPanel.Visibility = text != null ? Visibility.Visible : Visibility.Collapsed;
+        if (text != null) PrintText.Text = text;
+        if (cancel != null && cancel != _cancelPrint) CancelPrintButton.IsEnabled = true;
+        _cancelPrint = cancel;
+    }
+
+    private void OnCancelPrint(object sender, RoutedEventArgs e)
+    {
+        CancelPrintButton.IsEnabled = false;   // until the next print
+        PrintText.Text = "Cancelling…";
+        _cancelPrint?.Invoke();
     }
 
     public void ShowMessage(string message)
@@ -803,6 +860,7 @@ public sealed partial class MainWindow : Window
     private void SaveSession()
     {
         StoreTabStates();
+        StorePlacement();
         if (!Program.Independent && App.Current?.IsLastWindow == true) {
             App.Settings.Session = SessionEntries().ToList();
             App.Settings.SessionIndex = SelectedTabIndex;
@@ -831,6 +889,7 @@ public sealed partial class MainWindow : Window
     private void OnTabChanged(object sender, SelectionChangedEventArgs e)
     {
         if (CurrentView is { } view) {
+            CurrentTab!.ApplySidebarWidth();
             view.Tool = _tool;
             view.Focus(FocusState.Programmatic);
         }

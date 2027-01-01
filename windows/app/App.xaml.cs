@@ -52,6 +52,8 @@ public partial class App : Application
         window.Activate();
     }
 
+    public int WindowCount => _windows.Count;
+
     /// <summary>True when closing this window ends the app, so it should save the session.</summary>
     public bool IsLastWindow => _windows.Count <= 1;
 
@@ -72,6 +74,7 @@ public partial class App : Application
         foreach (var window in windows)
             if (!await window.ConfirmCloseAsync()) return false;
         foreach (var window in windows) window.StoreTabStates();
+        first.StorePlacement();
         if (!Program.Independent) {
             Settings.Session = windows.SelectMany(window => window.SessionEntries()).ToList();
             Settings.SessionIndex = first.SelectedTabIndex;

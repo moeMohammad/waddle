@@ -875,6 +875,8 @@ public class SettingsTests : IDisposable
             CheckForUpdates = false, LastUpdateCheck = 12345, SkippedVersion = "0.3.0",
         };
         settings.Tools.PenWidth = 4;
+        settings.Window = new WindowPlacement(-10, 20, 1000, 700, Maximized: true);
+        settings.SidebarWidth = 320;
         settings.Tools.TextStyle = new TextStyle(TextStyle.Courier, 30, "#112233");
         settings.AddRecentFile(@"C:\a.pdf");
         var state = settings.FileStateFor(@"C:\a.pdf");
@@ -893,6 +895,8 @@ public class SettingsTests : IDisposable
         Assert.Equal(12345, loaded.LastUpdateCheck);
         Assert.Equal("0.3.0", loaded.SkippedVersion);
         Assert.Equal(4, loaded.Tools.PenWidth);
+        Assert.Equal(new WindowPlacement(-10, 20, 1000, 700, Maximized: true), loaded.Window);
+        Assert.Equal(320, loaded.SidebarWidth);
         Assert.Equal(new TextStyle(TextStyle.Courier, 30, "#112233"), loaded.Tools.TextStyle);
         Assert.Equal([@"C:\a.pdf"], loaded.RecentFiles);
         Assert.Equal(@"C:\a.pdf", Assert.Single(loaded.Session).Path);
@@ -997,6 +1001,21 @@ public class SettingsTests : IDisposable
         Assert.Equal(500, settings.Files.Count);
         Assert.NotNull(settings.GetFileState(@"C:\509.pdf"));
         Assert.Null(settings.GetFileState(@"C:\0.pdf"));   // the oldest go first
+    }
+}
+
+public class WindowPlacementTests
+{
+    [Theory]
+    [InlineData(100, 50, 1200, 800, 100, 50, 1200, 800)]      // as it was
+    [InlineData(3000, 50, 1200, 800, 720, 50, 1200, 800)]     // that display is gone
+    [InlineData(-500, -70, 1200, 800, 0, 0, 1200, 800)]
+    [InlineData(100, 50, 3800, 2000, 0, 0, 1920, 1040)]       // or a smaller one took its place
+    [InlineData(100, 50, 10, 10, 100, 50, 400, 300)]
+    public void AWindowComesBackOnScreen(int x, int y, int width, int height, int atX, int atY, int atWidth, int atHeight)
+    {
+        var fitted = new WindowPlacement(x, y, width, height, Maximized: true).FitInto(0, 0, 1920, 1040);
+        Assert.Equal(new WindowPlacement(atX, atY, atWidth, atHeight, Maximized: true), fitted);
     }
 }
 
@@ -1313,6 +1332,21 @@ public class PrintingTests : IDisposable
 
         Assert.Equal(2, printed.PageCount);
     }
+
+    [PdfPrinterFact]
+    public void ACancelledPrintLeavesNothing()
+    {
+        using var document = PdfDocument.Open(_folder.Write("a.pdf", TestPdf.Create([(612, 792), (612, 792)])));
+        var output = Path.Combine(_folder.Path, "cancelled.pdf");
+        using (var job = PrintJob.ToPrinter(PdfPrinter, output)) {
+            job.Cancel();
+            Assert.False(job.Print(document, "Test", 2));
+        }
+        Assert.True(!File.Exists(output) || new FileInfo(output).Length == 0);
+    }
+
+    [Fact]
+    public void OnlyTheNamedJobIsDeleted() => Assert.Equal(0, Spooler.Delete($"no such job {Guid.NewGuid()}", DateTime.UtcNow));
 
     [PdfPrinterFact]
     public void ThePrintedPageHasTheContent()

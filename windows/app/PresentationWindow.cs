@@ -81,6 +81,7 @@ public sealed partial class PresentationWindow : Window
 internal sealed partial class PresentationView : UserControl, IDisposable
 {
     private const int WheelNotch = 120;
+    private const double CursorSlack = 4;   // DIPs that a hidden cursor can move unseen
     private const float CounterFontSize = 22;
     private const float CounterMargin = 24;
     private const float CounterPaddingX = 14;
@@ -88,6 +89,7 @@ internal sealed partial class PresentationView : UserControl, IDisposable
     private const float CounterRadius = 8;
 
     private static readonly TimeSpan s_counterTime = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan s_cursorTime = TimeSpan.FromSeconds(2);
     private static readonly Color s_counterBackground = Color.FromArgb(170, 0, 0, 0);
 
     private enum Blank
@@ -106,6 +108,9 @@ internal sealed partial class PresentationView : UserControl, IDisposable
     private readonly HashSet<RenderRequest> _inFlight = [];
     private readonly Microsoft.UI.Dispatching.DispatcherQueue _dispatcher;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _counterTimer;
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _cursorTimer;
+    private Point? _pointerAt;
+    private bool _cursorHidden;
     private readonly CanvasTextFormat _counterFormat = new() { FontSize = CounterFontSize };
     private Blank _blank;
     private string _digits = "";
@@ -126,6 +131,11 @@ internal sealed partial class PresentationView : UserControl, IDisposable
         _counterTimer.Interval = s_counterTime;
         _counterTimer.IsRepeating = false;
         _counterTimer.Tick += OnCounterTick;
+        _cursorTimer = _dispatcher.CreateTimer();
+        _cursorTimer.Interval = s_cursorTime;
+        _cursorTimer.IsRepeating = false;
+        _cursorTimer.Tick += OnCursorTick;
+        _cursorTimer.Start();   // the mouse may not move at all
         _canvas.Draw += OnDraw;
         Content = _canvas;
 #if DEBUG
@@ -133,6 +143,8 @@ internal sealed partial class PresentationView : UserControl, IDisposable
 #endif
         KeyDown += OnKeyDown;
         PointerPressed += OnPointerPressed;
+        PointerMoved += OnPointerMoved;
+        PointerExited += OnPointerExited;
         PointerWheelChanged += OnWheel;
     }
 
@@ -160,6 +172,8 @@ internal sealed partial class PresentationView : UserControl, IDisposable
         _disposed = true;
         _counterTimer.Stop();
         _counterTimer.Tick -= OnCounterTick;
+        _cursorTimer.Stop();
+        _cursorTimer.Tick -= OnCursorTick;
         _canvas.Draw -= OnDraw;
         _canvas.RemoveFromVisualTree();
         _canvas = null!;   // it goes on holding this view, as its last parent
@@ -305,6 +319,42 @@ internal sealed partial class PresentationView : UserControl, IDisposable
         default: return;
         }
         e.Handled = true;
+    }
+
+    // ---- The mouse cursor, which is only there while the mouse moves ----------------------
+
+    private void SetCursorHidden(bool hidden)
+    {
+        if (_cursorHidden == hidden) return;
+        _cursorHidden = hidden;
+        ProtectedCursor = hidden ? BlankCursor.Create() : null;
+        // WinUI only uses that once the mouse moves.
+        if (hidden) BlankCursor.ShowNow(XamlRoot.ContentIslandEnvironment.AppWindowId);
+    }
+
+    private void OnCursorTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args) => SetCursorHidden(true);
+
+    private void OnPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        _cursorTimer.Stop();
+        _pointerAt = null;
+        SetCursorHidden(false);
+    }
+
+    private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        // A new page under a mouse that lies still also counts as a move.
+        var at = e.GetCurrentPoint(this).Position;
+        var from = _pointerAt ?? at;
+        if (_cursorHidden && Math.Abs(at.X - from.X) + Math.Abs(at.Y - from.Y) < CursorSlack) {
+            _pointerAt = from;
+            return;
+        }
+        if (at == _pointerAt) return;
+        _pointerAt = at;
+        SetCursorHidden(false);
+        _cursorTimer.Stop();
+        _cursorTimer.Start();
     }
 
     private void OnPointerPressed(object sender, PointerRoutedEventArgs e)

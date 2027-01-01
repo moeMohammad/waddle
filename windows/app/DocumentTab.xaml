@@ -10,7 +10,7 @@
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
         <local:Sidebar x:Name="SidePanel" />
-        <Grid Grid.Column="1">
+        <Grid x:Name="Main" Grid.Column="1">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
@@ -18,5 +18,9 @@
             <local:SearchBar x:Name="Find" Visibility="Collapsed" />
             <Grid x:Name="ViewHost" Grid.Row="1" />
         </Grid>
+        <local:SidebarSplitter
+            x:Name="Splitter"
+            Grid.Column="1"
+            HorizontalAlignment="Left" />
     </Grid>
 </UserControl>

@@ -59,6 +59,10 @@ public sealed class AppSettings
 
     private static readonly JsonSerializerOptions s_jsonOptions = new() { WriteIndented = true, RespectNullableAnnotations = true };
 
+    public const double DefaultSidebarWidth = 250;
+    public const double MinSidebarWidth = 200;
+    public const double MaxSidebarWidth = 600;
+
     private bool _couldntRead;
 
     public bool RestoreSession { get; set; } = true;
@@ -73,6 +77,10 @@ public sealed class AppSettings
     public long LastUpdateCheck { get; set; }
     /// <summary>A version the user chose to skip. Only a manual check offers it again.</summary>
     public string SkippedVersion { get; set; } = "";
+    /// <summary>Where the main window was. Null until it has been closed once.</summary>
+    public WindowPlacement? Window { get; set; }
+    /// <summary>In DIPs, for every tab.</summary>
+    public double SidebarWidth { get; set; } = DefaultSidebarWidth;
     public ToolDefaults Tools { get; set; } = new();
     public List<string> RecentFiles { get; set; } = [];
     public List<SessionEntry> Session { get; set; } = [];

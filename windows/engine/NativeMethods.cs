@@ -258,7 +258,10 @@ internal static unsafe partial class NativeMethods
     public static partial Status wdl_print_open(string printer, string outputFile, int firstPage, int lastPage, out PrintJobHandle job);
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
-    public static partial Status wdl_print_document(DocumentHandle document, PrintJobHandle job, string title, int pageCount);
+    public static partial Status wdl_print_document(DocumentHandle document, PrintJobHandle job, string title, int pageCount, out int finished);
+
+    [LibraryImport(Library)]
+    public static partial void wdl_print_cancel(PrintJobHandle job);
 
     [LibraryImport(Library)]
     public static partial void wdl_print_close(IntPtr job);

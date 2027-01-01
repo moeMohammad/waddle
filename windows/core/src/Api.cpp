@@ -389,10 +389,16 @@ wdl_status wdl_print_open(const char* printer, const char* outputFile, int32_t f
     return guarded([&] { *job = waddle::print::open(printer, outputFile, firstPage, lastPage); });
 }
 
-wdl_status wdl_print_document(wdl_document* doc, wdl_print_job* job, const char* title, int32_t pageCount)
+wdl_status wdl_print_document(wdl_document* doc, wdl_print_job* job, const char* title, int32_t pageCount,
+                              int32_t* finished)
 {
-    return call(doc, job && title && pageCount > 0,
-                [&](Document& d) { waddle::print::printDocument(*job, d, title, pageCount); });
+    return call(doc, job && title && pageCount > 0 && finished,
+                [&](Document& d) { *finished = waddle::print::printDocument(*job, d, title, pageCount) ? 1 : 0; });
+}
+
+void wdl_print_cancel(wdl_print_job* job)
+{
+    if (job) waddle::print::cancel(*job);
 }
 
 void wdl_print_close(wdl_print_job* job)

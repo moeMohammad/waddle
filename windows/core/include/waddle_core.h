@@ -239,8 +239,11 @@ WDL_API wdl_status wdl_print_dialog(void* owner_window, int32_t page_count, int3
 // negative first_page means every page.
 WDL_API wdl_status wdl_print_open(const char* utf8_printer, const char* utf8_output_file, int32_t first_page,
                                   int32_t last_page, wdl_print_job** job);
-// Renders and sends the job's pages, so call it from a worker.
-WDL_API wdl_status wdl_print_document(wdl_document* doc, wdl_print_job* job, const char* utf8_title, int32_t page_count);
+// Renders and sends the job's pages, so call it from a worker. *finished gets 0 if it was cancelled.
+WDL_API wdl_status wdl_print_document(wdl_document* doc, wdl_print_job* job, const char* utf8_title, int32_t page_count,
+                                      int32_t* finished);
+// Stops wdl_print_document after the page it is at, and takes the job back from the printer. From any thread.
+WDL_API void wdl_print_cancel(wdl_print_job* job);
 WDL_API void wdl_print_close(wdl_print_job* job);
 
 #ifdef __cplusplus

@@ -40,6 +40,9 @@ public sealed partial class DocumentTab : UserControl, IDisposable
         Find.Attach(View);
         Find.Closed += () => View.Focus(FocusState.Programmatic);
         SidePanel.Attach(this);
+        Splitter.CurrentWidth = () => SidePanel.Width;
+        Splitter.Resized += ResizeSidebar;
+        ApplySidebarWidth();
 
         _reloadTimer = DispatcherQueue.CreateTimer();
         _reloadTimer.Interval = s_reloadDelay;
@@ -54,6 +57,7 @@ public sealed partial class DocumentTab : UserControl, IDisposable
             _ = OnFileChangedAsync();
         };
         Watch();
+        SizeChanged += (_, _) => ApplySidebarWidth();
     }
 
     /// <summary>The title, modified or undo state, page, zoom or view options changed. Fires during scrolling,
@@ -89,7 +93,21 @@ public sealed partial class DocumentTab : UserControl, IDisposable
 
     public int FindPage(string text) => PageLabels.Find(_labels, Pages.Length, text);
 
-    public void SetSidebarVisible(bool on) => SidePanel.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+    public void SetSidebarVisible(bool on) => SidePanel.Visibility = Splitter.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>Another tab may have changed it. It always leaves half of the tab for the page.</summary>
+    public void ApplySidebarWidth()
+    {
+        var most = ActualWidth > 0 ? Math.Max(AppSettings.MinSidebarWidth, ActualWidth / 2) : AppSettings.MaxSidebarWidth;
+        SidePanel.Width = Math.Clamp(App.Settings.SidebarWidth, AppSettings.MinSidebarWidth, Math.Min(AppSettings.MaxSidebarWidth, most));
+    }
+
+    private void ResizeSidebar(double width, bool final)
+    {
+        App.Settings.SidebarWidth = Math.Clamp(width, AppSettings.MinSidebarWidth, AppSettings.MaxSidebarWidth);
+        ApplySidebarWidth();
+        if (final) App.SaveSettings();
+    }
 
     public void ShowSearch() => Find.Open();
 

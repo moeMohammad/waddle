@@ -90,6 +90,8 @@ windows/
     TextBoxLayout.cs           where the caret can be, from the places where MuPDF drew the characters
     TextBoxPreview.cs          the managed side of TextBox in the core
     SmoothScroller.cs          the easing behind smooth scrolling
+    Spooler.cs                 takes a cancelled print out of the printer's queue
+    WindowPlacement.cs         where the window was, and fitting it onto the displays there are now
     PrintJob.cs                a GDI printer job (fallback and headless print tests)
     PrintLayout.cs             page fitting and custom page-range expansion for printing
   app/                         Waddle.exe (WinUI 3)
@@ -106,6 +108,8 @@ windows/
     Sidebar.xaml*              thumbnails, outline, bookmarks, annotation list
     SearchBar.xaml*            the find bar
     MarkupBar.xaml*            the bar at a clicked highlight, underline or strike-out: colours and Remove
+    SidebarSplitter.cs         the sidebar's edge, to resize it
+    BlankCursor.cs             no cursor, for presentations
     PresentationWindow.cs      full-screen presentation
     DocumentPrinter.cs         modern Windows print dialog with live print preview via Win2D
     Dialogs.cs                 every dialog; queues them, because WinUI can only show one
@@ -201,6 +205,7 @@ The behaviour is in [shared-spec.md](shared-spec.md#text-boxes).
 
 - Windows reports a job as submitted even if it stopped partway, so `PrintSession.Error` decides what the user is told. A page that can't be rendered is left out and the rest still print.
 - The worker asks the document for each page's size, because `DocumentView.Pages` holds guesses until a long document has been measured.
+- While a print runs, the status bar says which page it is at and has a **Cancel** button. The print dialog's job can't be cancelled from the app, so `PrintSession` stops after the page it is at and `Spooler.Delete` takes the job out of the printer's queue, by its name, user and time. That has to happen before the last deferral completes. The GDI fallback uses `AbortDoc`.
 - Win2D draws a page after its deferral completes and crashes if the `CanvasPrintDocument` has been disposed by then. So a cancelled session disposes it only when no handler is running, at low priority.
 
 ### Starting and handing over
@@ -208,7 +213,7 @@ The behaviour is in [shared-spec.md](shared-spec.md#text-boxes).
 - Files that arrive before the first window has loaded wait for `Program.Ready`.
 
 ### Presentation
-`PresentationWindow` belongs to one `DocumentView`. It follows that view's `PagesChanged` (measuring and reloads), and `CloseTabAsync` closes it with the tab. End it with `End()`, not `Close()`: the garbage collector can't see references that go through native objects, so `End()` breaks each cycle. A native window holds its event handlers, and a `CanvasControl` goes on holding the last parent it had, even after `RemoveFromVisualTree`. Wheel steps add up to a notch of 120 before the page changes, because a touchpad sends many small ones.
+`PresentationWindow` belongs to one `DocumentView`. It follows that view's `PagesChanged` (measuring and reloads), and `CloseTabAsync` closes it with the tab. End it with `End()`, not `Close()`: the garbage collector can't see references that go through native objects, so `End()` breaks each cycle. A native window holds its event handlers, and a `CanvasControl` goes on holding the last parent it had, even after `RemoveFromVisualTree`. The cursor hides after 2 seconds without a move. WinUI has no such cursor, a disposed one doesn't do it, and Win32's `ShowCursor` has no effect on WinUI, hence `BlankCursor`. To test that, the mouse must have moved over the window before, or Windows leaves the cursor of the program it was in. Wheel steps add up to a notch of 120 before the page changes, because a touchpad sends many small ones.
 
 ### Coordinates and layout
 `PageLayout` positions pages in DIPs, with the same margins, gaps and zoom limits as Linux. `PageTransform` maps page space to the view and back, including rotation and the CropBox origin. Never hand-roll this maths, because the tests check the round trips.
@@ -252,6 +257,8 @@ The shared behaviour is in [shared-spec.md](shared-spec.md). Pure logic is in `e
 - Annotation tools are disabled for non-PDF formats, which open read-only.
 - Only the last window to close saves the session, or quitting, with every window's tabs. `--new-window` instances never do.
 
+- The sidebar's width is one setting for every tab. The main window's place is stored on closing, without the size it has while maximized or full screen. `MainWindow.RestorePlacement` moves the window first and resizes it after, because Windows changes the size on the way to a display with another scale.
+
 ### WinUI pitfalls
 Each of these has already cost time here:
 - **`TabView` needs an explicit `VerticalAlignment="Stretch"`,** and a `TabViewItem` needs `HorizontalContentAlignment` and `VerticalContentAlignment` set to `Stretch`, or its content collapses. That stretch also moves a plain string header, so headers are `TextBlock`s with `VerticalAlignment="Center"`. They need `AutomationProperties.SetName`, or screen readers get nothing.
@@ -278,13 +285,14 @@ Each of these has already cost time here:
 - The tests don't reach `app/`. To check the UI, run the app against a throwaway copy of a PDF, with `WADDLE_CONFIG_DIR` set and `--new-window`:
   - UI Automation drives menus, buttons and dialogs without taking over the keyboard or mouse.
   - A **Debug** build with `WADDLE_TEST_PIPE` set accepts pointer input over a named pipe, for the newest window. See `TestDriver.cs`. It isn't in Release builds.
+  - Windows' synthetic pointer devices (`CreateSyntheticPointerDevice`, `InjectSyntheticPointerInput`) send real pen strokes with pressure to a spot of the screen, without moving the mouse. Keep the app's window on top meanwhile.
   - Capture **the app's window only**, with `PrintWindow` and the `PW_RENDERFULLCONTENT` flag. Never use `CopyFromScreen`: it captures whatever is on the user's screen.
 - **Tests must only print to `Microsoft Print to PDF`,** with an output path, so nothing reaches a real printer. Without that printer they are skipped. To check the print dialog, open it and only ever close it. On Windows 11 it runs in its own `ApplicationFrameWindow` titled `<file name> - Print` (hosted by `PrintDialog.exe`), so looking for it inside Waddle finds nothing. Check the print queue is empty afterwards.
 - **Don't test the clipboard** on a PC that is in use: it is the user's.
 - **To test typing,** post `WM_KEYDOWN` and `WM_KEYUP` to the `InputSiteWindowClass` child window. Windows makes the character, so don't post `WM_CHAR` too. The driver's `ctrl` command holds Ctrl for that thread, and `state` reports the focus, tool, typed text and annotations.
 - **To check that an edit doesn't flicker,** the driver's `then` command saves the view right after another command, before anything new has rendered. Compare that with `save` once `idle` says so. `draws` tells how much was redrawn.
 - The driver can also measure scrolling: `glide` starts one, and `frames` gives the longest frame. A display refresh is about 7 to 17 ms, so frames should stay near that.
-- Check these by hand when relevant, because the driver skips the real pointer events: a real mouse and keyboard, focus after a real click, Ctrl/Win+wheel zoom, touch and stylus pressure, drag and drop, the file pickers, opening from Explorer, presentation keys, and moving the window between monitors with different scales.
+- Check these by hand when relevant, because the driver skips the real pointer events: a real mouse and keyboard, focus after a real click, Ctrl/Win+wheel zoom, touch, drag and drop, the file pickers, opening from Explorer, presentation keys, and moving the window between monitors with different scales.
 
 ## Definition of done for a change
 

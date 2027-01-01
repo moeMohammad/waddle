@@ -35,7 +35,11 @@ public sealed class PrintJob : IDisposable
         return new PrintJob(handle);
     }
 
-    public void Print(PdfDocument document, string title, int pageCount) => document.Print(_handle, title, pageCount);
+    /// <returns>False if it was cancelled.</returns>
+    public bool Print(PdfDocument document, string title, int pageCount) => document.Print(_handle, title, pageCount);
+
+    /// <summary>Stops <see cref="Print"/> after the page it is at. From any thread.</summary>
+    public void Cancel() => NativeMethods.wdl_print_cancel(_handle);
 
     public void Dispose() => _handle.Dispose();
 }

@@ -19,16 +19,18 @@ internal sealed class DocumentPrinter : IDisposable
     private readonly Window _window;
     private readonly DispatcherQueue _dispatcher;
     private readonly Action<string> _showMessage;
+    private readonly Action<string?, Action?> _showPrinting;
     private readonly Func<string, string, Task> _showError;
     private PrintManager? _printManager;
     private PrintSession? _active;
     private bool _disposed;
 
-    public DocumentPrinter(Window window, Action<string> showMessage, Func<string, string, Task> showError)
+    public DocumentPrinter(Window window, Action<string> showMessage, Action<string?, Action?> showPrinting, Func<string, string, Task> showError)
     {
         _window = window;
         _dispatcher = window.DispatcherQueue;
         _showMessage = showMessage;
+        _showPrinting = showPrinting;
         _showError = showError;
     }
 
@@ -42,7 +44,7 @@ internal sealed class DocumentPrinter : IDisposable
         var hwnd = WindowNative.GetWindowHandle(_window);
         EnsureRegistered(hwnd);
 
-        var session = new PrintSession(document, pages, currentPage, title, () => _showMessage($"Printing {title}…"));
+        var session = new PrintSession(document, pages, currentPage, title, _showPrinting);
         _active = session;
         try {
             var shown = await PrintManagerInterop.ShowPrintUIForWindowAsync(hwnd);
@@ -97,6 +99,11 @@ internal sealed class DocumentPrinter : IDisposable
     {
         ClearSession(session);
         if (_disposed) return;
+        _showPrinting(null, null);
+        if (session.IsCancelled) {
+            _showMessage($"Cancelled printing {session.Title}");
+            return;
+        }
 
         switch (completion) {
         // Windows calls a job that stopped partway submitted too.
@@ -132,18 +139,20 @@ internal sealed class DocumentPrinter : IDisposable
     {
         private readonly PdfDocument _document;
         private readonly int _initialPage;
-        private readonly Action _onPrintingStarted;
+        private readonly Action<string?, Action?> _showProgress;
+        private readonly DateTime _started = DateTime.UtcNow.AddSeconds(-1);   // the spooler drops parts of a second
         private bool _firstOptions = true;
         private int _running;   // preview and print handlers that haven't finished
         private bool _disposed;
 
-        public PrintSession(PdfDocument document, PageBounds[] pages, int initialPage, string title, Action onPrintingStarted)
+        public PrintSession(PdfDocument document, PageBounds[] pages, int initialPage, string title, Action<string?, Action?> showProgress)
         {
             _document = document;
             Pages = pages;
             _initialPage = initialPage;
             Title = title;
-            _onPrintingStarted = onPrintingStarted;
+            _showProgress = showProgress;
+            _cancel = () => IsCancelled = true;
 
             PrintDocument = new CanvasPrintDocument();
             PrintDocument.PrintTaskOptionsChanged += OnPrintTaskOptionsChanged;
@@ -156,6 +165,10 @@ internal sealed class DocumentPrinter : IDisposable
         public CanvasPrintDocument PrintDocument { get; }
         /// <summary>Why the printout is incomplete, or null if it isn't.</summary>
         public string? Error { get; private set; }
+
+        /// <summary>The user doesn't want it any more. The page that is being rendered is the last one.</summary>
+        public bool IsCancelled { get; private set; }
+        private readonly Action _cancel;
 
         private void OnPrintTaskOptionsChanged(CanvasPrintDocument sender, CanvasPrintTaskOptionsChangedEventArgs args)
         {
@@ -196,7 +209,6 @@ internal sealed class DocumentPrinter : IDisposable
             ++_running;
             try {
                 if (_disposed) return;
-                _onPrintingStarted();
                 var options = args.PrintTaskOptions;
                 var ranges = options.CustomPageRanges
                     .Select(range => (range.FirstPageNumber, range.LastPageNumber))
@@ -211,6 +223,8 @@ internal sealed class DocumentPrinter : IDisposable
                 var firstFailure = "";
                 for (var i = 0; i < pageIndices.Length; ++i) {
                     if (_disposed) return;
+                    if (IsCancelled) break;
+                    _showProgress($"Printing {Title}, page {i + 1} of {pageIndices.Length}", _cancel);
                     var pageIndex = pageIndices[i];
                     var desc = options.GetPageDescription((uint)(i + 1));
                     try {
@@ -224,6 +238,8 @@ internal sealed class DocumentPrinter : IDisposable
                         if (failed++ == 0) firstFailure = $"page {pageIndex + 1}: {error.Message}";
                     }
                 }
+                // Before the job is complete, because what has been sent would be printed.
+                if (IsCancelled) await Task.Run(() => Spooler.Delete(Title, _started));
                 if (failed > 0)
                     Error = $"{failed} of {pageIndices.Length} pages couldn't be printed. The first was {firstFailure}";
             } catch (ObjectDisposedException) {

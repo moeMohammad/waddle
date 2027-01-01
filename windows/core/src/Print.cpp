@@ -14,6 +14,7 @@
 #include <commdlg.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <vector>
 
@@ -26,6 +27,7 @@ struct wdl_print_job {
     {
         if (dc) DeleteDC(dc);
     }
+    std::atomic<bool> cancelled = false;
 };
 
 namespace waddle::print {
@@ -148,7 +150,7 @@ wdl_print_job* open(const std::string& printer, const std::string& outputFile, i
     return job.release();
 }
 
-void printDocument(wdl_print_job& job, Document& document, const std::string& title, int pageCount)
+bool printDocument(wdl_print_job& job, Document& document, const std::string& title, int pageCount)
 {
     const std::wstring name = files::widen(title);
     DOCINFOW info{};
@@ -161,13 +163,24 @@ void printDocument(wdl_print_job& job, Document& document, const std::string& ti
     if (ranges.empty()) ranges.emplace_back(0, pageCount - 1);
     try {
         for (const auto& [first, last] : ranges)
-            for (int page = std::max(first, 0); page <= std::min(last, pageCount - 1); ++page)
+            for (int page = std::max(first, 0); page <= std::min(last, pageCount - 1); ++page) {
+                if (job.cancelled) {
+                    AbortDoc(job.dc);
+                    return false;
+                }
                 printPage(job.dc, document, page);
+            }
     } catch (...) {
         AbortDoc(job.dc);
         throw;
     }
     if (EndDoc(job.dc) <= 0) throw MuError("The printer didn't finish the document");
+    return true;
+}
+
+void cancel(wdl_print_job& job)
+{
+    job.cancelled = true;
 }
 
 void close(wdl_print_job* job)

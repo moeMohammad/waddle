@@ -32,6 +32,9 @@ namespace Waddle;
 ///   box PAGE             replies with the open text box: its rectangle in points, caret and style, then its frame in the view
 ///   dragview PAGE X0 Y0 X1 Y1   like drag, with positions in the view
 ///   style PAGE FONT SIZE COLOR  changes the open or selected text box
+///   sidebar PAGE         replies with its width
+///   origin PAGE          replies with where the view starts in the window, in DIPs
+///   widths PAGE          replies with the line widths of the page's annotations
 ///   idle PAGE            replies with idle, or with busy while a page image is being rendered or drawn
 ///   visible PAGE         replies with the part of the page that is in view: X0 Y0 X1 Y1
 ///   draws PAGE           replies with how often the pages were drawn and the largest part of the ink canvas drawn at
@@ -168,6 +171,13 @@ internal static class TestDriver
         case "style":
             view.SetBoxStyle(new Waddle.Engine.TextStyle(parts[2], Number(3), parts[4]));
             break;
+        case "sidebar":
+            return Waddle.App.Settings.SidebarWidth.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        case "origin":
+            var origin = view.TransformToVisual(null).TransformPoint(default);
+            return FormattableString.Invariant($"{origin.X} {origin.Y}");
+        case "widths":
+            return string.Join(' ', view.Document.GetAnnotations(page).Select(item => item.LineWidth.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)));
         case "focus":
             Named(view.XamlRoot, string.Join(' ', parts[2..])).Focus(FocusState.Programmatic);
             break;
