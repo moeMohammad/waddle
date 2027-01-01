@@ -39,7 +39,7 @@ Waddle is one product built as separate native apps that share no code. This fil
 | Click a highlight to remove it or change its colour | Yes | No, with Delete or the context menu | Yes |
 | Sticky notes, text boxes | Yes | Yes | Yes |
 | Pen with stylus pressure, eraser | Yes | Yes | Yes |
-| Pen line smoothed while drawing, no page flicker after a stroke (see [Pen](#pen)) | Yes | No | Yes |
+| Pen line smoothed while drawing, no page flicker after a stroke (see [Pen](#pen)) | Yes | Yes | Yes |
 | Select, move and delete annotations | Yes | Yes | Yes |
 | Change colour, line width or font size of an existing annotation | Yes | Yes | Yes |
 | Edit an existing text box in place, by clicking it with the text box tool | Yes | Yes | Yes |
@@ -69,7 +69,7 @@ Non-goals in every app: editing a PDF's existing text or images, filling forms, 
 
 ### Open parity gaps
 
-These rows differ between apps. The hand tool, the link prompt and session restore are candidates to close. The rows about marking text, text boxes and the smooth pen line are to be brought to macOS (see [TODO.md](../TODO.md)). The EPUB row exists because PDFKit only reads PDF.
+These rows differ between apps. The hand tool, the link prompt and session restore are candidates to close. The rows about marking text and text boxes are to be brought to macOS (see [TODO.md](../TODO.md)). The EPUB row exists because PDFKit only reads PDF.
 
 ## Updates
 

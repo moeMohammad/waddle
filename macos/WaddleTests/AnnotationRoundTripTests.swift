@@ -270,8 +270,10 @@ final class AnnotationRoundTripTests: XCTestCase {
 
     @MainActor func testSmoothingAndPressure() {
         let pts = [NSPoint(x: 0, y: 0), NSPoint(x: 3, y: 3), NSPoint(x: 6, y: 0)]
-        XCTAssertEqual(AnnotationFactory.smooth(pts).count, 3)
-        XCTAssertEqual(AnnotationFactory.smooth(pts)[1].y, 1, accuracy: 0.001)
+        let smoothed = StrokeSmoother.smooth(pts, pixel: 1)
+        XCTAssertEqual(smoothed.first, pts.first)
+        XCTAssertEqual(smoothed.last, pts.last)
+        XCTAssertGreaterThan(smoothed.count, 3)
         XCTAssertEqual(AnnotationFactory.penWidth(base: 2, pressures: [0.1]), 1)
         XCTAssertEqual(AnnotationFactory.penWidth(base: 2, pressures: [1]), 2)
     }

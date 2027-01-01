@@ -16,6 +16,8 @@ final class WaddlePDFView: PDFView {
             endEditing()
             registerInterruptedGesture()
             drag = nil
+            stroke = nil
+            band = nil
             overlay.reset()
             selected = nil
             window?.invalidateCursorRects(for: self)
@@ -33,7 +35,10 @@ final class WaddlePDFView: PDFView {
         didSet {
             guard undoManagerForEdits !== oldValue else { return }           // a reload keeps it
             editor = AnnotationEditor(pdfView: self, undoManager: undoManagerForEdits)
-            editor.onChange = { [weak self] page in self?.onAnnotationsChanged?(page) }
+            editor.onChange = { [weak self] page in
+                self?.overlay.prunePending(for: page)
+                self?.onAnnotationsChanged?(page)
+            }
             for name in [NSNotification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
                 NotificationCenter.default.addObserver(self, selector: #selector(undoChanged(_:)),
                                                        name: name, object: undoManagerForEdits)
@@ -53,8 +58,17 @@ final class WaddlePDFView: PDFView {
             onSelectionChanged?()
         }
     }
+    struct ActiveStroke {
+        let page: PDFPage
+        var raw: [NSPoint]        // page space
+        var smoothed: [NSPoint]   // page space
+        var pressures: [CGFloat]
+        var width: CGFloat        // page points
+        var color: NSColor
+    }
+
     var drag: (start: NSPoint, original: NSRect, moved: Bool)?
-    var stroke: (page: PDFPage, points: [NSPoint], pressures: [CGFloat])?
+    var stroke: ActiveStroke?
     var band: (page: PDFPage, start: NSPoint)?
     var erased: [AnnotationEditor.Removed] = []
     var markupPending = false
@@ -91,6 +105,7 @@ final class WaddlePDFView: PDFView {
     /// Call after setting `document`. Don't override `document` instead: PDFKit reads it on a
     /// background queue (form-field detection), where a main-actor override traps.
     func documentChanged() {
+        overlay.clearPending()
         if !commentingAllowed { tool = .select }
         observeScrolling()
         applyDarkPages()
@@ -131,6 +146,7 @@ final class WaddlePDFView: PDFView {
     /// Recomputes the selection outline in view coordinates (after scrolling, zooming or moving).
     func refreshOverlay() {
         overlay.selectionRect = selected.map { convert($0.annotation.bounds, from: $0.page) }
+        if overlay.hasPageMarks { overlay.needsDisplay = true }
     }
 
     // MARK: Zoom
@@ -306,6 +322,11 @@ final class WaddlePDFView: PDFView {
         if mods.isEmpty {
             if e.keyCode == 53 {                                           // Esc
                 registerInterruptedGesture()
+                if stroke != nil {
+                    stroke = nil
+                    overlay.clearStroke()
+                    return
+                }
                 if selected != nil { selected = nil } else { tool = .select }
                 return
             }

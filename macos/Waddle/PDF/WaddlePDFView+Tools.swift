@@ -178,11 +178,19 @@ extension WaddlePDFView {
         guard markupPending else { return }
         markupPending = false
         guard let sel = currentSelection, let type = AnnotationFactory.markupType(for: tool) else { return }
-        let items = AnnotationFactory.markup(for: sel, type: type, color: Preferences.color(for: tool))
+        let color = Preferences.color(for: tool)
+        let items = AnnotationFactory.markup(for: sel, type: type, color: color)
         guard !items.isEmpty else { return }
+        // Keep the new markup visible in the overlay until PDFKit creates its layer on the next turn.
+        var pendingIDs: [UUID] = []
         // groupsByEvent: all lines of one selection undo as one step.
-        for (page, a) in items { editor.add(a, to: page, name: tool.title) }
+        for (page, a) in items {
+            pendingIDs.append(overlay.addPendingMarkup(bounds: a.bounds, type: type, color: color,
+                                                       page: page, annotation: a))
+            editor.add(a, to: page, name: tool.title)
+        }
         clearSelection()
+        for id in pendingIDs { schedulePendingRemoval(id: id, waitForRasterization: false) }
     }
 
     // MARK: Notes
@@ -271,31 +279,69 @@ extension WaddlePDFView {
 
     func beginStroke(at p: NSPoint, event e: NSEvent) {
         guard let page = page(for: p, nearest: true) else { return }
-        stroke = (page, [p], [pressure(e)])
-        overlay.strokeColor = Preferences.color(for: .pen)
-        overlay.strokeWidth = Preferences.penWidth * scaleFactor
-        overlay.strokePoints = [p]
+        let pt = clamped(convert(p, to: page), to: page)
+        let pressures = [pressure(e)]
+        let width = AnnotationFactory.penWidth(base: Preferences.penWidth, pressures: pressures)
+        let color = Preferences.color(for: .pen)
+        stroke = ActiveStroke(page: page, raw: [pt], smoothed: [pt], pressures: pressures, width: width, color: color)
+        overlay.updateStroke(page: page, points: [pt], width: width, color: color)
     }
 
     func continueStroke(to p: NSPoint, event e: NSEvent) {
-        guard var s = stroke, let last = s.points.last else { return }
-        // Only the overlay redraws per point; PDFKit is touched once, on mouse-up.
-        guard hypot(p.x - last.x, p.y - last.y) >= 1.5 else { return }
-        s.points.append(p)
+        guard var s = stroke, let last = s.raw.last else { return }
+        let scale = max(scaleFactor, 0.01)
+        let pt = clamped(convert(p, to: s.page), to: s.page)
+        // Drop near-duplicate points; only the dirty region around the pen redraws.
+        guard hypot(pt.x - last.x, pt.y - last.y) * scale >= 0.5 else { return }
+        s.raw.append(pt)
         s.pressures.append(pressure(e))
+        s.smoothed = StrokeSmoother.smooth(s.raw, pixel: 1 / scale)
+        let newWidth = AnnotationFactory.penWidth(base: Preferences.penWidth, pressures: s.pressures)
+        if abs(newWidth - s.width) * scale >= 0.05 { s.width = newWidth }
         stroke = s
-        overlay.strokePoints = s.points
+        overlay.updateStroke(page: s.page, points: s.smoothed, width: s.width, color: s.color)
     }
 
     func endStroke() {
         guard let s = stroke else { return }
         stroke = nil
-        overlay.strokePoints = []
-        let pagePoints = AnnotationFactory.smooth(s.points.map { convert($0, to: s.page) })
+        let scale = max(scaleFactor, 0.01)
         let width = AnnotationFactory.penWidth(base: Preferences.penWidth, pressures: s.pressures)
-        guard let a = AnnotationFactory.ink(points: pagePoints, width: width,
-                                            color: Preferences.color(for: .pen)) else { return }
+        var pts = StrokeSmoother.simplify(s.smoothed, tolerance: min(0.05 / scale, 0.02))
+        if pts.count == 1 {
+            pts.append(NSPoint(x: pts[0].x + StrokeSmoother.dotLength, y: pts[0].y + StrokeSmoother.dotLength))
+        }
+        guard let a = AnnotationFactory.ink(points: pts, width: width, color: s.color) else {
+            overlay.clearStroke()
+            return
+        }
+        let pendingID = overlay.commitStroke(points: pts, width: width, color: s.color, page: s.page, annotation: a)
         editor.add(a, to: s.page, name: "Pen")
+        schedulePendingRemoval(id: pendingID, waitForRasterization: true)
+    }
+
+    private func clamped(_ p: NSPoint, to page: PDFPage) -> NSPoint {
+        let b = page.bounds(for: displayBox)
+        return NSPoint(x: min(max(p.x, b.minX), b.maxX), y: min(max(p.y, b.minY), b.maxY))
+    }
+
+    /// PDFKit adds annotation effect layers asynchronously on the next main-queue turn, and
+    /// rasterizes ink layers during the Core Animation commit that follows.
+    private func schedulePendingRemoval(id: UUID, waitForRasterization: Bool) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if !waitForRasterization {
+                self.overlay.removePending(id: id)
+                return
+            }
+            CATransaction.begin()
+            CATransaction.setCompletionBlock { [weak self] in
+                DispatchQueue.main.async { [weak self] in
+                    self?.overlay.removePending(id: id)
+                }
+            }
+            CATransaction.commit()
+        }
     }
 
     /// 0–1 on tablets and Force Touch trackpads; 1.0 for a mouse.

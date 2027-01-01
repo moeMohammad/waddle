@@ -164,18 +164,6 @@ enum AnnotationFactory {
         return a
     }
 
-    /// Averages each point with its neighbours (window of 3) to take the jitter out of a stroke.
-    static func smooth(_ pts: [NSPoint]) -> [NSPoint] {
-        guard pts.count > 2 else { return pts }
-        var out = [pts[0]]
-        for i in 1..<(pts.count - 1) {
-            out.append(NSPoint(x: (pts[i - 1].x + pts[i].x + pts[i + 1].x) / 3,
-                               y: (pts[i - 1].y + pts[i].y + pts[i + 1].y) / 3))
-        }
-        out.append(pts[pts.count - 1])
-        return out
-    }
-
     /// Stroke width from the base width and the average pen pressure (0 to 1), at least half the base.
     static func penWidth(base: CGFloat, pressures: [CGFloat]) -> CGFloat {
         let avg = pressures.reduce(0, +) / CGFloat(pressures.count)

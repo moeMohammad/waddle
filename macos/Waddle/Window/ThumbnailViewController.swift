@@ -112,8 +112,17 @@ final class ThumbnailViewController: NSViewController, NSTableViewDataSource, NS
     private func redrawEditedRows() {
         let rows = editedRows.filteredIndexSet { $0 < tableView.numberOfRows }
         editedRows.removeAll()
-        for row in rows { cache.removeObject(forKey: row as NSNumber) }
-        tableView.reloadData(forRowIndexes: rows, columnIndexes: [0])
+        for row in rows {
+            cache.removeObject(forKey: row as NSNumber)
+            // Update the existing cell's image in place instead of reloadData(forRowIndexes:),
+            // which replaces the cell view and makes the thumbnail blink.
+            guard let page = pdfView.document?.page(at: row),
+                  let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? ThumbnailCell else {
+                continue
+            }
+            cell.configure(image: image(for: page, row: row), size: Self.thumbnailSize(for: page),
+                           label: PageLabels.name(of: page, index: row))
+        }
     }
 }
 

@@ -66,7 +66,8 @@ macos/
       AnnotationIndex.swift           lists annotations for the sidebar and Markdown export
       NoteEditor.swift                popover for sticky notes
       TextBoxEditor.swift             text view over the page for free text
-      OverlayView.swift               live pen stroke, rubber band, selected annotation
+      OverlayView.swift               live smoothed pen stroke, pending stroke/markup handoff, rubber band, selected annotation
+      StrokeSmoother.swift            screen-pixel Catmull-Rom + Gaussian smoothing and Douglas-Peucker simplification for pen strokes
       SearchController.swift          toolbar search with all matches highlighted
       PageLabels.swift                printed page numbers
       PrintView.swift                 vector PDF print view, auto-rotate, scaling, copies per page
@@ -98,6 +99,7 @@ macos/
     AnnotationRoundTripTests.swift, FeatureTests.swift, ViewThreadingTests.swift
     SavingTests.swift                 documents in a window: notes still open, changes on disk, bookmarks, encryption, signature warning
     EditingTests.swift                annotation changes made with the mouse, keys and menus; text boxes; toolbar
+    PenDrawingTests.swift             pen smoothing, live overlay, dirty rects, pending handoff, thumbnails
     PresentationTests.swift           typing a page number
     UpdateTests.swift                 update logic, verification, swap script, settings migration
     TestPDF.swift                     makes the test PDFs
