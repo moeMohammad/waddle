@@ -23,6 +23,7 @@ extern "C" {
 
 typedef struct wdl_document wdl_document;
 typedef struct wdl_print_job wdl_print_job;
+typedef struct wdl_text_box wdl_text_box;
 
 typedef enum wdl_status {
     WDL_OK = 0,
@@ -64,6 +65,23 @@ typedef struct wdl_char {
     int32_t line;           // increases with each text line on the page
     wdl_quad quad;
 } wdl_char;
+
+// The text of a text box. docs/shared-spec.md describes how it is stored.
+typedef struct wdl_box_text {
+    const char* plain;      // UTF-8, lines separated by \n
+    const char* xhtml;      // for /RC, and
+    const char* style;      // for /DS. Both null if nothing is formatted.
+    const char* font;       // Helv, TiRo or Cour
+    float size;             // points
+    wdl_color color;
+} wdl_box_text;
+
+// One character as it is drawn: where it starts and ends on its baseline, in page space.
+typedef struct wdl_glyph {
+    int32_t codepoint;
+    wdl_point start;
+    wdl_point end;
+} wdl_glyph;
 
 typedef struct wdl_render_request {
     wdl_rect bounds;        // from wdl_page_bounds
@@ -140,7 +158,9 @@ WDL_API wdl_status wdl_outline(wdl_document* doc, char** json);
 // ---- Annotations (PDF only) --------------------------------------------------------------
 
 // JSON: [{"index":0,"type":8,"rect":[...],"contents":"...","movable":true,"color":"#RRGGBB",
-//         "lineWidth":0,"fontSize":0,"quoted":"..."}]. quoted is filled only when with_text is set.
+//         "lineWidth":0,"fontSize":0,"font":"","box":[...],"xhtml":"","xhtmlStyle":"","quoted":"..."}].
+// quoted is filled only when with_text is set. fontSize to xhtmlStyle are about text boxes. box is where
+// the text goes; rect also covers a callout line.
 WDL_API wdl_status wdl_annotations(wdl_document* doc, int32_t page, int32_t with_text, char** json);
 // The topmost annotation at the point, or -1.
 WDL_API wdl_status wdl_annotation_at(wdl_document* doc, int32_t page, wdl_point point, float tolerance, int32_t* index);
@@ -149,8 +169,10 @@ WDL_API wdl_status wdl_annotation_at(wdl_document* doc, int32_t page, wdl_point 
 WDL_API wdl_status wdl_add_markup(wdl_document* doc, int32_t page, int32_t kind, const wdl_quad* quads,
                                   int32_t count, wdl_color color, int32_t replace_last);
 WDL_API wdl_status wdl_add_note(wdl_document* doc, int32_t page, wdl_point position, const char* utf8_text, wdl_color color);
-WDL_API wdl_status wdl_add_free_text(wdl_document* doc, int32_t page, wdl_rect rect, const char* utf8_text,
-                                     float font_size, wdl_color color);
+WDL_API wdl_status wdl_add_free_text(wdl_document* doc, int32_t page, wdl_rect rect, const wdl_box_text* text);
+// One undo step. Writes only what is different, so the rest of a box from another program stays.
+// A null text leaves the text as it is.
+WDL_API wdl_status wdl_edit_free_text(wdl_document* doc, int32_t page, int32_t index, wdl_rect rect, const wdl_box_text* text);
 // One stroke through the points.
 WDL_API wdl_status wdl_add_ink(wdl_document* doc, int32_t page, const wdl_point* points, int32_t count,
                                float width, wdl_color color);
@@ -158,9 +180,9 @@ WDL_API wdl_status wdl_add_ink(wdl_document* doc, int32_t page, const wdl_point*
 WDL_API wdl_status wdl_delete_annotation(wdl_document* doc, int32_t page, int32_t index);
 WDL_API wdl_status wdl_set_annotation_contents(wdl_document* doc, int32_t page, int32_t index, const char* utf8_text);
 WDL_API wdl_status wdl_move_annotation(wdl_document* doc, int32_t page, int32_t index, float dx, float dy);
+// Not for text boxes: their colour is part of the text, see wdl_edit_free_text.
 WDL_API wdl_status wdl_set_annotation_color(wdl_document* doc, int32_t page, int32_t index, wdl_color color);
 WDL_API wdl_status wdl_set_annotation_line_width(wdl_document* doc, int32_t page, int32_t index, float width);
-WDL_API wdl_status wdl_set_annotation_font_size(wdl_document* doc, int32_t page, int32_t index, float size);
 
 // Leaves one annotation out of the rendered page until the next edit of the page, undo or reload, or
 // until this is called again. An index of -1 shows them all.
@@ -170,6 +192,28 @@ WDL_API wdl_status wdl_can_undo(wdl_document* doc, int32_t* can);
 WDL_API wdl_status wdl_can_redo(wdl_document* doc, int32_t* can);
 WDL_API wdl_status wdl_undo(wdl_document* doc);
 WDL_API wdl_status wdl_redo(wdl_document* doc);
+
+// ---- Open text boxes -----------------------------------------------------------------------
+
+// Widths of characters in one of the text box fonts, in font sizes. Measured like MuPDF does when it breaks lines.
+WDL_API wdl_status wdl_char_widths(const char* font, int32_t bold, int32_t italic, const int32_t* codepoints,
+                                   int32_t count, float* widths);
+// How high formatted text gets in a box of this width, in points.
+WDL_API wdl_status wdl_formatted_height(const char* utf8_xhtml, const char* utf8_style, float font_size, float width, float* height);
+
+// A text box that is being edited, drawn as it will be on the page. It doesn't change the document. An index
+// of -1 is for a new box; otherwise it looks like that one, with its border. *rotation gets how far the text is
+// turned on the page, in degrees counterclockwise, and *padding the room between the box and its text, in points.
+// Use the box from one thread.
+WDL_API wdl_status wdl_text_box_open(wdl_document* doc, int32_t page, int32_t index, wdl_text_box** out,
+                                     int32_t* rotation, float* padding);
+WDL_API void wdl_text_box_close(wdl_text_box* box);
+WDL_API wdl_status wdl_text_box_set(wdl_text_box* box, wdl_rect rect, const wdl_box_text* text);
+// The characters in the order they are drawn. Pass a null buffer to get the count first.
+WDL_API wdl_status wdl_text_box_glyphs(wdl_text_box* box, wdl_glyph* glyphs, int32_t capacity, int32_t* count);
+// Like wdl_render, but premultiplied BGRA that is see-through where the box is empty. Needs a tile.
+WDL_API wdl_status wdl_text_box_render(wdl_text_box* box, const wdl_render_request* request,
+                                       uint8_t* pixels, int32_t width, int32_t height, int32_t stride);
 
 // ---- Saving ------------------------------------------------------------------------------
 

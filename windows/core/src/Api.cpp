@@ -7,11 +7,16 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <memory>
 #include <new>
 #include <string>
 #include <vector>
 
 using waddle::Document;
+
+struct wdl_text_box {
+    std::unique_ptr<waddle::TextBox> impl;
+};
 
 struct wdl_document {
     Document impl;
@@ -52,6 +57,11 @@ wdl_status call(wdl_document* doc, bool valid, Fn&& fn)
 {
     if (!doc || !valid) return WDL_BAD_ARGUMENT;
     return guarded([&] { fn(doc->impl); });
+}
+
+bool isComplete(const wdl_box_text* text)
+{
+    return text && text->plain && text->font && text->size > 0;
 }
 
 // A copy the caller frees with wdl_free.
@@ -218,9 +228,15 @@ wdl_status wdl_add_note(wdl_document* doc, int32_t page, wdl_point position, con
     return call(doc, text && page >= 0, [&](Document& d) { d.addNote(page, position, text, color); });
 }
 
-wdl_status wdl_add_free_text(wdl_document* doc, int32_t page, wdl_rect rect, const char* text, float fontSize, wdl_color color)
+wdl_status wdl_add_free_text(wdl_document* doc, int32_t page, wdl_rect rect, const wdl_box_text* text)
 {
-    return call(doc, text && page >= 0, [&](Document& d) { d.addFreeText(page, rect, text, fontSize, color); });
+    return call(doc, isComplete(text) && page >= 0, [&](Document& d) { d.addFreeText(page, rect, *text); });
+}
+
+wdl_status wdl_edit_free_text(wdl_document* doc, int32_t page, int32_t index, wdl_rect rect, const wdl_box_text* text)
+{
+    return call(doc, (!text || isComplete(text)) && page >= 0 && index >= 0,
+                [&](Document& d) { d.editFreeText(page, index, rect, text); });
 }
 
 wdl_status wdl_add_ink(wdl_document* doc, int32_t page, const wdl_point* points, int32_t count, float width, wdl_color color)
@@ -253,11 +269,6 @@ wdl_status wdl_set_annotation_line_width(wdl_document* doc, int32_t page, int32_
     return call(doc, page >= 0 && index >= 0, [&](Document& d) { d.setAnnotationLineWidth(page, index, width); });
 }
 
-wdl_status wdl_set_annotation_font_size(wdl_document* doc, int32_t page, int32_t index, float size)
-{
-    return call(doc, page >= 0 && index >= 0, [&](Document& d) { d.setAnnotationFontSize(page, index, size); });
-}
-
 wdl_status wdl_hide_annotation(wdl_document* doc, int32_t page, int32_t index)
 {
     return call(doc, true, [&](Document& d) { d.hideAnnotation(page, index); });
@@ -281,6 +292,57 @@ wdl_status wdl_undo(wdl_document* doc)
 wdl_status wdl_redo(wdl_document* doc)
 {
     return call(doc, true, [&](Document& d) { d.redo(); });
+}
+
+wdl_status wdl_char_widths(const char* font, int32_t bold, int32_t italic, const int32_t* codepoints, int32_t count, float* widths)
+{
+    if (!font || !codepoints || !widths || count < 0) return WDL_BAD_ARGUMENT;
+    return guarded([&] { waddle::charWidths(font, bold != 0, italic != 0, codepoints, count, widths); });
+}
+
+wdl_status wdl_formatted_height(const char* xhtml, const char* style, float fontSize, float width, float* height)
+{
+    if (!xhtml || !style || !height || fontSize <= 0) return WDL_BAD_ARGUMENT;
+    return guarded([&] { *height = waddle::formattedHeight(xhtml, style, fontSize, width); });
+}
+
+wdl_status wdl_text_box_open(wdl_document* doc, int32_t page, int32_t index, wdl_text_box** out, int32_t* rotation, float* padding)
+{
+    return call(doc, out && rotation && padding && page >= 0, [&](Document& d) {
+        *out = nullptr;
+        auto box = d.openTextBox(page, index);
+        *rotation = box->rotation();
+        *padding = box->padding();
+        *out = new wdl_text_box{std::move(box)};
+    });
+}
+
+void wdl_text_box_close(wdl_text_box* box)
+{
+    delete box;
+}
+
+wdl_status wdl_text_box_set(wdl_text_box* box, wdl_rect rect, const wdl_box_text* text)
+{
+    if (!box || !isComplete(text)) return WDL_BAD_ARGUMENT;
+    return guarded([&] { box->impl->set(rect, *text); });
+}
+
+wdl_status wdl_text_box_glyphs(wdl_text_box* box, wdl_glyph* glyphs, int32_t capacity, int32_t* count)
+{
+    if (!box || !count) return WDL_BAD_ARGUMENT;
+    const auto& found = box->impl->glyphs();
+    *count = glyphs ? std::min(capacity, int32_t(found.size())) : int32_t(found.size());
+    if (glyphs) std::copy_n(found.begin(), *count, glyphs);
+    return WDL_OK;
+}
+
+wdl_status wdl_text_box_render(wdl_text_box* box, const wdl_render_request* request, uint8_t* pixels, int32_t width,
+                               int32_t height, int32_t stride)
+{
+    if (!box || !request || !pixels || width <= 0 || height <= 0 || width > kMaxPixelSide || height > kMaxPixelSide || stride < width * 4)
+        return WDL_BAD_ARGUMENT;
+    return guarded([&] { box->impl->render(*request, pixels, width, height, stride); });
 }
 
 wdl_status wdl_has_signatures(wdl_document* doc, int32_t* has)

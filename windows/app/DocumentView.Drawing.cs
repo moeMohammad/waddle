@@ -70,6 +70,7 @@ public sealed partial class DocumentView
             ready &= DrawPage(session, page, dpiScale, ref room);
             DrawPageOverlays(session, page);
         }
+        DrawTextBox(session, dpiScale);
         if (_strokePage < 0) HideInk();   // the page has the stroke now
 #if DEBUG
         ++TestPageDraws;
@@ -99,8 +100,7 @@ public sealed partial class DocumentView
     {
         var rect = _layout![page];
         // Snapped to physical pixels, so text stays sharp at 125% and 150%.
-        var x = Snap(rect.X - _scrollX + OffsetX, dpiScale);
-        var y = Snap(rect.Y - _scrollY + OffsetY, dpiScale);
+        var (x, y) = ImageOrigin(page, dpiScale);
         var destination = new Rect(x, y, rect.Width, rect.Height);
         session.FillRectangle(destination, _dark ? Colors.Black : Colors.White);
 
@@ -137,7 +137,11 @@ public sealed partial class DocumentView
         session.DrawImage(image, size, image.Bounds, 1, CanvasImageInterpolation.NearestNeighbor);
     }
 
-    private void ForgetMarks(int page, long version) => _recentMarks.RemoveAll(mark => mark.Page == page && mark.Version <= version);
+    private void ForgetMarks(int page, long version) => _recentMarks.RemoveAll(mark => {
+        if (mark.Page != page || mark.Version > version) return false;
+        mark.Picture?.Dispose();
+        return true;
+    });
 
     /// <summary>The page's last image, scaled, so it doesn't flash white while the new one renders.</summary>
     private static void DrawFallback(CanvasDrawingSession session, RenderRequest request, Rect destination)
@@ -192,7 +196,7 @@ public sealed partial class DocumentView
         if (_selectionPage == page && !_tool.IsMarkup())   // DrawMarks shows it otherwise
             foreach (var quad in _selectionQuads) FillQuad(session, transform, quad, s_selection);
 
-        if (_selectedAnnotation is { } selected && _selectedPage == page) {
+        if (_selectedAnnotation is { } selected && _selectedPage == page && (_moving || SelectedTextBox == null)) {   // it has a frame
             var moved = selected.Rect.Offset(_moveDelta.X, _moveDelta.Y);
             DrawDashedRect(session, transform, moved, 3);
         }

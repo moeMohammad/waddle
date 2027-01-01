@@ -149,12 +149,14 @@ public sealed partial class DocumentTab : UserControl, IDisposable
 
     public void Undo()
     {
+        View.CommitTextBox();
         Run(View.Document.Undo);
         View.AfterHistoryChange();
     }
 
     public void Redo()
     {
+        View.CommitTextBox();
         Run(View.Document.Redo);
         View.AfterHistoryChange();
     }

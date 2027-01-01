@@ -41,11 +41,11 @@ Waddle is one product built as separate native apps that share no code. This fil
 | Pen line smoothed while drawing, no page flicker after a stroke (see [Pen](#pen)) | Yes | No | Yes |
 | Select, move and delete annotations | Yes | Yes | Yes |
 | Change colour, line width or font size of an existing annotation | Yes | Yes | Yes |
-| Edit an existing text box in place, by clicking it with the text box tool | Yes | Yes | No, the tool makes a new box; a dialog edits the text |
-| Resize a text box with handles, and move it while typing | Yes | No, moving only, with the select tool | No, moving only, with the select tool |
-| Font, size and colour of the open text box in the toolbar | Yes | No | No |
-| Text box font: Helvetica, Times or Courier | Yes | No, always Helvetica | No, always Helvetica |
-| Bold, italic, underline, bulleted and numbered lists in text boxes | Yes | No | No |
+| Edit an existing text box in place, by clicking it with the text box tool | Yes | Yes | Yes |
+| Resize a text box with handles, and move it while typing | Yes | No, moving only, with the select tool | Yes |
+| Font, size and colour of the open text box in the toolbar | Yes | No | Yes |
+| Text box font: Helvetica, Times or Courier | Yes | No, always Helvetica | Yes |
+| Bold, italic, underline, bulleted and numbered lists in text boxes | Yes | No | Yes |
 | Undo and redo for annotations | Yes | Yes | Yes |
 | Export annotations to Markdown | Yes | Yes | Yes |
 | Save, Save As, unsaved-changes prompts | Yes | Yes | Yes |
@@ -66,7 +66,7 @@ Non-goals in every app: editing a PDF's existing text or images, filling forms, 
 
 ### Open parity gaps
 
-These rows differ between apps. The hand tool, the link prompt and session restore are candidates to close. The rows about marking text, text boxes and the smooth pen line are to be brought to macOS and Windows (see [TODO.md](../TODO.md)). The EPUB row exists because PDFKit only reads PDF.
+These rows differ between apps. The hand tool, the link prompt and session restore are candidates to close. The rows about marking text, text boxes and the smooth pen line are to be brought to macOS (see [TODO.md](../TODO.md)). The EPUB row exists because PDFKit only reads PDF.
 
 ## Updates
 
@@ -158,7 +158,7 @@ How drawing works, where the feature table says so:
 
 ### Text boxes
 
-How they work, currently on Linux only where the feature table says so:
+How they work, where the feature table says so:
 
 - With the text box tool, a click or a drag on an empty spot makes a box, a click on an existing text box opens it with the caret there, and a drag on one moves it. Double-clicking a box with the select tool opens it too.
 - An open box has a frame with eight resize handles and a tab to move it by; dragging the frame moves it as well. A box that is only selected has the same handles.
@@ -197,7 +197,7 @@ Each app follows its platform's conventions, so these differ on purpose. Windows
 | Rotate right / left | `Ctrl+R` / `Ctrl+Shift+R` | `⌘R` / `⌘L` |
 | Go to page | `Ctrl+G` | `⌥⌘G` |
 | Back / forward | `Alt+Left` / `Alt+Right` | `⌘[` / `⌘]` |
-| Bookmark | `Ctrl+B` (bold while typing in a text box on Linux) | `⌘D` |
+| Bookmark | `Ctrl+B` (bold while typing in a text box) | `⌘D` |
 | Dark pages | `Ctrl+D` | `⇧⌘D` |
 | Sidebar | `F4` | `⌃⌘S` |
 | Full screen | `F11` | `⌃⌘F` |

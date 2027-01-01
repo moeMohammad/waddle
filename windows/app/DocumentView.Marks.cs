@@ -25,8 +25,11 @@ public sealed partial class DocumentView
     /// <param name="Width">In points.</param>
     private sealed record Mark(int Page, long Version, Color Color, PagePoint[] Line, double Width, Quad Highlight = default)
     {
-        public bool IsHighlight => Line.Length == 0;
+        public bool IsHighlight => Line.Length == 0 && Picture == null;
         public bool IsPen { get; init; }
+        /// <summary>A text box as it was drawn while it was open.</summary>
+        public CanvasBitmap? Picture { get; init; }
+        public RenderRequest PictureRequest { get; init; }
     }
 
     private readonly List<Mark> _recentMarks = [];
@@ -164,7 +167,11 @@ public sealed partial class DocumentView
         }
         var highlights = marks.Where(mark => mark.IsHighlight).ToList();
         if (highlights.Count > 0) DrawHighlights(session, transform, highlights, image, at);
-        foreach (var mark in marks.Where(mark => !mark.IsHighlight)) {
+        foreach (var mark in marks.Where(mark => mark.Picture != null)) {
+            var request = PageRequest(page, PageCanvas.Dpi / 96);   // another zoom would need another picture
+            if (mark.PictureRequest == request with { Tile = mark.PictureRequest.Tile, Version = 0 }) DrawPicture(session, mark.Picture!, mark.PictureRequest, PageCanvas.Dpi / 96);
+        }
+        foreach (var mark in marks.Where(mark => mark.Line.Length > 0)) {
             using var path = LinePath(session, transform, mark.Line);
             var width = (float)(mark.Width * DipsPerPagePoint);
             if (mark.IsPen) session.DrawGeometry(path, ShownColor(mark.Color), Math.Max(1, width), s_penStyle);

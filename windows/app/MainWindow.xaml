@@ -26,6 +26,7 @@
         <StackPanel
             x:Name="Tools"
             Grid.Row="1"
+            Height="40"
             Padding="8,2"
             Orientation="Horizontal"
             Spacing="2" />

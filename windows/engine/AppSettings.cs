@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Waddle.Engine;
 
@@ -32,7 +33,16 @@ public sealed class ToolDefaults
     public string TextColor { get; set; } = "#000000";
     public string PenColor { get; set; } = "#E53935";
     public double PenWidth { get; set; } = 2;
-    public double FontSize { get; set; } = 12;
+    public double FontSize { get; set; } = TextStyle.DefaultSize;
+    public string TextFont { get; set; } = Engine.TextStyle.Helvetica;
+
+    /// <summary>For new text boxes.</summary>
+    [JsonIgnore]
+    public TextStyle TextStyle
+    {
+        get => new(TextFont, FontSize, TextColor);
+        set => (TextFont, FontSize, TextColor) = (value.Font, value.Size, value.Color);
+    }
 }
 
 /// <summary>

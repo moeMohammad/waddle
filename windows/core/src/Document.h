@@ -2,6 +2,7 @@
 
 #include "FileOps.h"
 #include "PageText.h"
+#include "TextBox.h"
 #include "waddle_core.h"
 
 #include <mupdf/fitz.h>
@@ -109,14 +110,15 @@ public:
     // replaceLast: instead of the annotation that was added to the page last
     void addMarkup(int page, int kind, const wdl_quad* quads, int count, wdl_color color, bool replaceLast);
     void addNote(int page, wdl_point position, const char* text, wdl_color color);
-    void addFreeText(int page, wdl_rect rect, const char* text, float fontSize, wdl_color color);
+    void addFreeText(int page, wdl_rect rect, const wdl_box_text& text);
+    void editFreeText(int page, int index, wdl_rect rect, const wdl_box_text* text);   // null text: as it is
+    std::unique_ptr<TextBox> openTextBox(int page, int index);
     void addInk(int page, const wdl_point* points, int count, float width, wdl_color color);
     void deleteAnnotation(int page, int index);
     void setAnnotationContents(int page, int index, const char* text);
     void moveAnnotation(int page, int index, float dx, float dy);
     void setAnnotationColor(int page, int index, wdl_color color);
     void setAnnotationLineWidth(int page, int index, float width);
-    void setAnnotationFontSize(int page, int index, float size);
     // Leaves one annotation out of the rendered page, for example while an editor shows it
     // instead. Lasts until the next edit of the page, undo or reload, or until another is hidden. -1 for none.
     void hideAnnotation(int page, int index);

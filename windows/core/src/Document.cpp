@@ -22,7 +22,7 @@ constexpr float kNoteSize = 20;
 constexpr double kNearText = 8;          // points; farther away, a drag may mean a scan's writing
 constexpr double kMaxPictureSide = 3000; // pixels
 constexpr std::chrono::seconds kMaxPictureTime(1);
-constexpr const char* kFreeTextFont = "Helv";
+constexpr float kSameRect = 0.01f;       // points
 constexpr int kMaxOutlineDepth = 100;    // PdfDocument.Parse allows for it, and it bounds the recursion
 constexpr int kMaxLabelTreeDepth = 50;
 constexpr int kMaxLabelTreeNodes = 10000;
@@ -119,6 +119,22 @@ std::string annotationColor(fz_context* ctx, pdf_annot* a)
     float c[4] = {0, 0, 0, 0};
     pdf_annot_color(ctx, a, &components, c);
     return colorHex(components, c);
+}
+
+// What is particular to text boxes, or empty values for the rest. Runs inside fz_try.
+void appendTextBox(fz_context* ctx, std::string& out, pdf_annot* a)
+{
+    TextStyle style;
+    if (a) style = textStyle(ctx, a);
+    appendNumber(out, style.size);
+    out += ",\"font\":";
+    appendString(out, style.font);
+    out += ",\"box\":";
+    appendRect(out, a ? pdf_annot_rect(ctx, a) : fz_make_rect(0, 0, 0, 0));
+    out += ",\"xhtml\":";
+    appendString(out, a ? pdf_dict_get_text_string(ctx, pdf_annot_obj(ctx, a), PDF_NAME(RC)) : nullptr);
+    out += ",\"xhtmlStyle\":";
+    appendString(out, a ? pdf_dict_get_text_string(ctx, pdf_annot_obj(ctx, a), PDF_NAME(DS)) : nullptr);
 }
 
 bool isTextMarkup(int type)
@@ -846,7 +862,7 @@ std::string Document::annotationsJson(int page, bool withText)
             out += ",\"lineWidth\":";
             appendNumber(out, pdf_annot_has_ink_list(ctx, a) ? pdf_annot_border_width(ctx, a) : 0);
             out += ",\"fontSize\":";
-            appendNumber(out, type == PDF_ANNOT_FREE_TEXT ? textStyle(ctx, a).size : 0);
+            appendTextBox(ctx, out, type == PDF_ANNOT_FREE_TEXT ? a : nullptr);
             out += ",\"quoted\":";
             appendString(out, text && isTextMarkup(type) ? text->textUnder(markupQuads(ctx, a)).c_str() : "");
             out += '}';
@@ -949,17 +965,48 @@ void Document::addNote(int page, wdl_point position, const char* text, wdl_color
     });
 }
 
-void Document::addFreeText(int page, wdl_rect rect, const char* text, float fontSize, wdl_color color)
+void Document::addFreeText(int page, wdl_rect rect, const wdl_box_text& text)
 {
-    std::vector<float> components = rgb(color);
     edit(page, "Text box", [&](fz_context* ctx, pdf_page* p) {
         pdf_annot* a = pdf_create_annot(ctx, p, PDF_ANNOT_FREE_TEXT);
         pdf_set_annot_rect(ctx, a, fz_make_rect(rect.x0, rect.y0, rect.x1, rect.y1));
-        pdf_set_annot_contents(ctx, a, text);
-        pdf_set_annot_default_appearance(ctx, a, kFreeTextFont, fontSize, 3, components.data());
+        setFreeText(ctx, a, text);
         pdf_update_annot(ctx, a);
         pdf_drop_annot(ctx, a);
     });
+}
+
+void Document::editFreeText(int page, int index, wdl_rect rect, const wdl_box_text* text)
+{
+    edit(page, "Edit text box", [&](fz_context* ctx, pdf_page* p) {
+        pdf_annot* a = nthAnnotation(ctx, p, index);
+        if (!a || pdf_annot_type(ctx, a) != PDF_ANNOT_FREE_TEXT) return;
+        const fz_rect old = pdf_annot_rect(ctx, a);
+        if (std::abs(old.x0 - rect.x0) + std::abs(old.y0 - rect.y0) + std::abs(old.x1 - rect.x1) + std::abs(old.y1 - rect.y1) > kSameRect)
+            pdf_set_annot_rect(ctx, a, fz_make_rect(rect.x0, rect.y0, rect.x1, rect.y1));
+        if (text) setFreeText(ctx, a, *text);
+        pdf_update_annot(ctx, a);
+    });
+}
+
+std::unique_ptr<TextBox> Document::openTextBox(int page, int index)
+{
+    auto box = std::make_unique<TextBox>(pageBounds(page));
+    if (index < 0) return box;
+    fz_context* ctx = muContext();
+    std::lock_guard lock(m_mutex);
+    if (!m_pdf) throw MuError("Only PDF documents can be edited");
+    fz_page* volatile p = nullptr;
+    fz_try(ctx)
+    {
+        p = fz_load_page(ctx, m_doc, page);
+        pdf_page* pdfPage = pdf_page_from_fz_page(ctx, p);
+        if (pdf_annot* a = nthAnnotation(ctx, pdfPage, index))
+            box->copyLook(ctx, a, pdf_dict_get_inheritable_int(ctx, pdfPage->obj, PDF_NAME(Rotate)));
+    }
+    fz_always(ctx) { fz_drop_page(ctx, p); }
+    fz_catch(ctx) { throw MuError(fz_caught_message(ctx)); }
+    return box;
 }
 
 void Document::addInk(int page, const wdl_point* points, int count, float width, wdl_color color)
@@ -1033,12 +1080,7 @@ void Document::setAnnotationColor(int page, int index, wdl_color color)
     edit(page, "Change colour", [&](fz_context* ctx, pdf_page* p) {
         pdf_annot* a = nthAnnotation(ctx, p, index);
         if (!a) return;
-        if (pdf_annot_type(ctx, a) == PDF_ANNOT_FREE_TEXT) {   // /C is the box; the text colour is in /DA
-            const TextStyle old = textStyle(ctx, a);
-            pdf_set_annot_default_appearance(ctx, a, old.font, old.size, 3, components.data());
-        } else {
-            pdf_set_annot_color(ctx, a, 3, components.data());
-        }
+        pdf_set_annot_color(ctx, a, 3, components.data());
         pdf_update_annot(ctx, a);
     });
 }
@@ -1049,17 +1091,6 @@ void Document::setAnnotationLineWidth(int page, int index, float width)
         pdf_annot* a = nthAnnotation(ctx, p, index);
         if (!a) return;
         pdf_set_annot_border_width(ctx, a, width);
-        pdf_update_annot(ctx, a);
-    });
-}
-
-void Document::setAnnotationFontSize(int page, int index, float size)
-{
-    edit(page, "Change font size", [&](fz_context* ctx, pdf_page* p) {
-        pdf_annot* a = nthAnnotation(ctx, p, index);
-        if (!a) return;
-        const TextStyle old = textStyle(ctx, a);
-        pdf_set_annot_default_appearance(ctx, a, old.font, size, old.components, old.color);
         pdf_update_annot(ctx, a);
     });
 }

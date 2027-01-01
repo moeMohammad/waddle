@@ -22,6 +22,54 @@ internal struct NativeRenderRequest
     public int TileY;
     public int TileWidth;
     public int TileHeight;
+
+    public static NativeRenderRequest From(RenderRequest request) => new() {
+        Bounds = request.Bounds,
+        Scale = request.Scale,
+        Rotation = request.Rotation,
+        Dark = request.Dark ? 1 : 0,
+        TileX = request.Tile.X,
+        TileY = request.Tile.Y,
+        TileWidth = request.Tile.Width,
+        TileHeight = request.Tile.Height,
+    };
+}
+
+/// <summary>Holds a wdl_box_text, and the strings it points to until it is disposed.</summary>
+internal sealed unsafe class NativeBoxText : IDisposable
+{
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Data
+    {
+        public byte* Plain;
+        public byte* Xhtml;
+        public byte* Style;
+        public byte* Font;
+        public float Size;
+        public RgbColor Color;
+    }
+
+    public Data Value;
+
+    public NativeBoxText(RichText text, TextStyle style)
+    {
+        Value.Plain = Utf8(text.Plain);
+        if (text.IsFormatted) {
+            Value.Xhtml = Utf8(text.ToXhtml(style));
+            Value.Style = Utf8(RichText.DefaultStyle(style));
+        }
+        Value.Font = Utf8(style.Font);
+        Value.Size = (float)style.Size;
+        Value.Color = RgbColor.Parse(style.Color);
+    }
+
+    private static byte* Utf8(string text) => (byte*)Marshal.StringToCoTaskMemUTF8(text);
+
+    public void Dispose()
+    {
+        foreach (var text in new[] { (IntPtr)Value.Plain, (IntPtr)Value.Xhtml, (IntPtr)Value.Style, (IntPtr)Value.Font }) Marshal.FreeCoTaskMem(text);
+        Value = default;
+    }
 }
 
 /// <summary>Matches wdl_char in waddle_core.h.</summary>
@@ -124,8 +172,33 @@ internal static unsafe partial class NativeMethods
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     public static partial Status wdl_add_note(DocumentHandle document, int page, PagePoint position, string text, RgbColor color);
 
+    [LibraryImport(Library)]
+    public static partial Status wdl_add_free_text(DocumentHandle document, int page, PageBounds rect, in NativeBoxText.Data text);
+
+    [LibraryImport(Library)]
+    public static partial Status wdl_edit_free_text(DocumentHandle document, int page, int index, PageBounds rect, NativeBoxText.Data* text);
+
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
-    public static partial Status wdl_add_free_text(DocumentHandle document, int page, PageBounds rect, string text, float fontSize, RgbColor color);
+    public static partial Status wdl_char_widths(string font, int bold, int italic, int* codepoints, int count, float* widths);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial Status wdl_formatted_height(string xhtml, string style, float fontSize, float width, out float height);
+
+    [LibraryImport(Library)]
+    public static partial Status wdl_text_box_open(DocumentHandle document, int page, int index, out TextBoxHandle box, out int rotation, out float padding);
+
+    [LibraryImport(Library)]
+    public static partial void wdl_text_box_close(IntPtr box);
+
+    [LibraryImport(Library)]
+    public static partial Status wdl_text_box_set(TextBoxHandle box, PageBounds rect, in NativeBoxText.Data text);
+
+    [LibraryImport(Library)]
+    public static partial Status wdl_text_box_glyphs(TextBoxHandle box, PageGlyph* glyphs, int capacity, out int count);
+
+    [LibraryImport(Library)]
+    public static partial Status wdl_text_box_render(TextBoxHandle box, in NativeRenderRequest request,
+                                                     byte* pixels, int width, int height, int stride);
 
     [LibraryImport(Library)]
     public static partial Status wdl_add_ink(DocumentHandle document, int page, PagePoint* points, int count, float width, RgbColor color);
@@ -144,9 +217,6 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport(Library)]
     public static partial Status wdl_set_annotation_line_width(DocumentHandle document, int page, int index, float width);
-
-    [LibraryImport(Library)]
-    public static partial Status wdl_set_annotation_font_size(DocumentHandle document, int page, int index, float size);
 
     [LibraryImport(Library)]
     public static partial Status wdl_hide_annotation(DocumentHandle document, int page, int index);

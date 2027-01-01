@@ -42,14 +42,5 @@ Differences between the apps are listed in [docs/shared-spec.md](docs/shared-spe
 ## Windows
 
 - Check on a Windows PC: the print dialog's preview, cancelling during it, a print and one that fails partway, which changed and can't run in CI. Then `install.ps1`, and dropping a mail attachment or a zip entry on the window.
-- Text boxes as on Linux (see [Text boxes](docs/shared-spec.md#text-boxes)):
-  - Clicking an existing box with the text box tool opens it in place, with the caret there, instead of making a new one. Double-clicking one with the select tool does too, and the "Edit text box" dialog goes away. The page must not draw the box meanwhile (`Document::hideAnnot` on Linux).
-  - Eight resize handles on the open or selected box, never smaller than its text (`RichText::size` on Linux measures it).
-  - Moving the box while it's open, by its frame and a tab above it, and dragging a closed one with the text box tool.
-  - Font, size and colour of the open or selected box in the toolbar, without closing the box. A change also becomes the default for new boxes.
-  - Times and Courier besides Helvetica (`TiRo` and `Cour` in `/DA`), and sizes up to 96 pt.
-  - Bold, italic, underline, bulleted and numbered lists, with toolbar buttons that only show while a box is open or selected, and `Ctrl+B`, `Ctrl+I`, `Ctrl+U` while typing. They go in `/RC` and `/DS` as the spec says (`RichText` on Linux reads, writes and measures them). Until then, changing the text, color or size of a formatted box from Linux removes its formatting, because MuPDF's setters delete `/RC`. After an undo, MuPDF's font cache must be cleared (`forgetEmbeddedFonts` on Linux), or the next formatted box is garbled.
-  - One undo step for everything changed while the box was open. Removing all the text deletes the box.
-  - Text that looks the same while typing as on the page, in a box that grows with it. A click beside the box only finishes it.
 - MuPDF 1.26 crashes (in `flush_actualtext`) when it reads the text of `shaper-demo.pdf` from TeX Live's luaotfload, so searching or selecting there would end the app. The cause isn't known yet. Report it, and check newer versions.
 - Polish: a resizable sidebar, remembering the window size, hiding the cursor during presentations, and a way to cancel a print.

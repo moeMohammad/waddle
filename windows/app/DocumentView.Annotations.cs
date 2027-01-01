@@ -13,10 +13,6 @@ public sealed partial class DocumentView
     private const double MinStrokeStep = 0.5;   // DIPs
     private const double StoredLineError = 0.02;   // points, or less when zoomed in
     private const float NoteOffset = 10;       // half the note icon, to centre it on the click
-    private const double MinBoxWidth = 10;
-    private const double MinBoxHeight = 6;
-    private const double ClickBoxLines = 2.2;
-    private const double ClickBoxCharacters = 16;
 
     private const double MarkupBarDistance = 16;   // leaves the line that was clicked in view
     private const double MarkupBarMargin = 4;
@@ -36,20 +32,7 @@ public sealed partial class DocumentView
     private int _strokePage = -1;
     private double _pressureSum;
 
-    private bool _boxDragging;
-    private int _boxPage = -1;
-    private PagePoint _boxStart;
-    private PagePoint _boxEnd;
-    private PageBounds _boxRect;
-    private TextBox? _editor;
-
     private double StrokePressure => _pressureSum / _stroke.Count;
-
-    public bool IsEditingTextBox => _editor != null;
-
-#if DEBUG
-    internal string? TestEditorText => _editor?.Text;
-#endif
 
     /// <summary>Tries an edit, and tells the user if it failed. Returns whether it worked.</summary>
     private bool Edit(int page, Action change)
@@ -99,7 +82,7 @@ public sealed partial class DocumentView
             _markupBar.ColorChosen += color => {
                 if (_selectedAnnotation is not { } selected) return;
                 var (markedPage, place) = (_selectedPage, _markupBarAt);
-                if (Edit(markedPage, () => _document.SetAnnotationColor(markedPage, selected.Index, RgbColor.Parse(color))))
+                if (Edit(markedPage, () => _document.SetAnnotationColor(markedPage, selected.Index, color)))
                     OpenMarkup(markedPage, selected.Index, place);
             };
             _markupBar.SizeChanged += (_, _) => PositionMarkupBar();
@@ -194,6 +177,7 @@ public sealed partial class DocumentView
             if (_selectedAnnotation != null) _selectedPage = page;
         }
         PageCanvas.Invalidate();
+        TextBoxChanged?.Invoke();
     }
 
     public void ClearAnnotationSelection()
@@ -240,8 +224,11 @@ public sealed partial class DocumentView
     {
         if (_selectedAnnotation is not { } selected) return;
         var (page, index) = (_selectedPage, selected.Index);
-        var title = selected.Type == AnnotationType.FreeText ? "Edit text box" : "Edit note";
-        var (result, text) = await Dialogs.EditNote(XamlRoot, title, selected.Contents, canDelete: selected.Contents.Length > 0);
+        if (selected.Type == AnnotationType.FreeText) {
+            EditTextBox(page, index);
+            return;
+        }
+        var (result, text) = await Dialogs.EditNote(XamlRoot, "Edit note", selected.Contents, canDelete: selected.Contents.Length > 0);
         if (result == NoteEditResult.Delete) {
             DeleteAnnotation(page, index);
         } else if (result == NoteEditResult.Save && text != selected.Contents) {
@@ -267,7 +254,7 @@ public sealed partial class DocumentView
     private async Task ChangeColorAsync(int page, int index, string current)
     {
         if (await Dialogs.Color(XamlRoot, "Annotation colour", current) is not { } color) return;
-        if (Edit(page, () => _document.SetAnnotationColor(page, index, RgbColor.Parse(color)))) SelectAnnotation(page, index);
+        if (Edit(page, () => _document.SetAnnotationColor(page, index, color))) SelectAnnotation(page, index);
     }
 
     private async Task ChangeLineWidthAsync(int page, int index, float current)
@@ -278,8 +265,8 @@ public sealed partial class DocumentView
 
     private async Task ChangeFontSizeAsync(int page, int index, float current)
     {
-        if (await Dialogs.Number(XamlRoot, "Font size", "Size in points", current, 4, 96) is not { } size) return;
-        if (Edit(page, () => _document.SetAnnotationFontSize(page, index, (float)size))) SelectAnnotation(page, index);
+        if (await Dialogs.Number(XamlRoot, "Font size", "Size in points", current, TextStyle.MinSize, TextStyle.MaxSize) is not { } size) return;
+        if (Edit(page, () => _document.SetAnnotationFontSize(page, index, size))) SelectAnnotation(page, index);
     }
 
     // ---- Pen and eraser ------------------------------------------------------------------
@@ -335,111 +322,5 @@ public sealed partial class DocumentView
         if (index < 0) return;
         if (_selectedPage == page) ClearAnnotationSelection();
         Edit(page, () => _document.DeleteAnnotation(page, index));
-    }
-
-    // ---- Text boxes ----------------------------------------------------------------------
-
-    private void BeginTextBox(int page, PagePoint point)
-    {
-        _boxPage = page;
-        _boxStart = _boxEnd = point;
-        _boxDragging = true;
-        PageCanvas.Invalidate();
-    }
-
-    private void EndTextBox()
-    {
-        _boxDragging = false;
-        var rect = PageBounds.Normalized(_boxStart, _boxEnd);
-        var fontSize = App.Settings.Tools.FontSize;
-        if (rect.Width < MinBoxWidth || rect.Height < MinBoxHeight) {   // a click
-            rect = new PageBounds(_boxStart.X, _boxStart.Y, (float)(_boxStart.X + fontSize * ClickBoxCharacters),
-                                  (float)(_boxStart.Y + fontSize * ClickBoxLines));
-        }
-        // Keep it on the page.
-        var bounds = _pages[_boxPage];
-        var dx = Math.Min(0, bounds.X1 - rect.X1);
-        var dy = Math.Min(0, bounds.Y1 - rect.Y1);
-        rect = rect.Offset(dx, dy);
-        rect = rect.Offset(Math.Max(0, bounds.X0 - rect.X0), Math.Max(0, bounds.Y0 - rect.Y0));
-        _boxRect = rect;
-
-        var ink = new SolidColorBrush(ToColor(ToolMode.FreeText.Color()));
-        var paper = new SolidColorBrush(ColorHelper.FromArgb(230, 255, 255, 255));
-        var editor = new TextBox {
-            AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap,
-            PlaceholderText = "Type, then click outside or press Ctrl+Enter",
-            RequestedTheme = ElementTheme.Light,   // it sits on the page, whatever the app's theme
-            Foreground = ink,
-            Background = paper,
-            FontFamily = new FontFamily("Arial"),
-            Padding = new Thickness(1),
-            MinWidth = 0,
-            MinHeight = 0,
-            BorderThickness = new Thickness(1),
-        };
-        // The focused look comes from these, not from Foreground and Background.
-        editor.Resources["TextControlForegroundFocused"] = ink;
-        editor.Resources["TextControlBackgroundFocused"] = paper;
-        // This can arrive after the box is gone and a new one has opened, which must stay open.
-        editor.LostFocus += (_, _) => {
-            if (_editor == editor) CommitTextBox();
-        };
-        // Preview, because the box keeps Enter for itself before KeyDown.
-        editor.PreviewKeyDown += OnEditorKeyDown;
-        // Not yet: the click that made this box is still being handled.
-        editor.Loaded += (_, _) => {
-            if (_editor == editor) editor.Focus(FocusState.Programmatic);
-        };
-        _editor = editor;
-        Overlay.Children.Add(editor);
-        PositionTextEditor();
-        PageCanvas.Invalidate();
-    }
-
-    private void OnEditorKeyDown(object sender, KeyRoutedEventArgs e)
-    {
-        if (e.Key == VirtualKey.Escape) {
-            RemoveEditor();
-            e.Handled = true;
-        } else if (e.Key == VirtualKey.Enter && IsDown(VirtualKey.Control)) {
-            CommitTextBox();
-            e.Handled = true;
-        }
-    }
-
-    private void PositionTextEditor()
-    {
-        if (_editor == null || _layout == null) return;
-        var transform = Transform(_boxPage);
-        var a = transform.ToView(new PagePoint(_boxRect.X0, _boxRect.Y0));
-        var b = transform.ToView(new PagePoint(_boxRect.X1, _boxRect.Y1));
-        Canvas.SetLeft(_editor, Math.Min(a.X, b.X));
-        Canvas.SetTop(_editor, Math.Min(a.Y, b.Y));
-        _editor.Width = Math.Abs(a.X - b.X);
-        _editor.Height = Math.Abs(a.Y - b.Y);
-        _editor.FontSize = Math.Max(4, App.Settings.Tools.FontSize * _zoom * PageLayout.DipsPerPoint);
-    }
-
-    /// <summary>A text box still being typed counts as work, so saving and closing must call this first.</summary>
-    public void CommitTextBox()
-    {
-        if (_editor is not { } editor) return;
-        var text = editor.Text;
-        RemoveEditor();
-        if (string.IsNullOrWhiteSpace(text)) return;
-        var (page, rect) = (_boxPage, _boxRect);
-        Edit(page, () => _document.AddFreeText(page, rect, text, (float)App.Settings.Tools.FontSize,
-                                               RgbColor.Parse(ToolMode.FreeText.Color())));
-    }
-
-    private void RemoveEditor()
-    {
-        if (_editor is not { } editor) return;
-        _editor = null;
-        Overlay.Children.Remove(editor);
-        Focus(FocusState.Programmatic);
-        PageCanvas.Invalidate();
     }
 }

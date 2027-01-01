@@ -121,7 +121,16 @@ public sealed record AnnotationInfo(
     [property: JsonPropertyName("color")] string Color,
     [property: JsonPropertyName("lineWidth")] float LineWidth,
     [property: JsonPropertyName("fontSize")] float FontSize,
-    [property: JsonPropertyName("quoted")] string Quoted);
+    [property: JsonPropertyName("quoted")] string Quoted,
+    // The rest is about text boxes.
+    [property: JsonPropertyName("font")] string Font = "",
+    [property: JsonPropertyName("box")] PageBounds Box = default,        // where the text goes; Rect also covers a callout line
+    [property: JsonPropertyName("xhtml")] string Xhtml = "",             // /RC and /DS, if there is formatted text
+    [property: JsonPropertyName("xhtmlStyle")] string XhtmlStyle = "")
+{
+    [JsonIgnore] public RichText BoxText => RichText.Read(Contents, Xhtml, XhtmlStyle);
+    [JsonIgnore] public TextStyle BoxStyle => new(Font, FontSize > 0 ? FontSize : TextStyle.DefaultSize, Color);
+}
 
 public readonly record struct LinkTarget(int Page, float X, float Y);
 

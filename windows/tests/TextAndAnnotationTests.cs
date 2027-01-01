@@ -222,6 +222,9 @@ public class TextTests : IDisposable
 
 public class AnnotationTests : IDisposable
 {
+    private const string Red = "#FF0000";
+    private const string Blue = "#0000FF";
+
     private static readonly RgbColor s_red = new(1, 0, 0);
     private static readonly RgbColor s_blue = new(0, 0, 1);
 
@@ -249,7 +252,7 @@ public class AnnotationTests : IDisposable
         document.AddMarkup(0, MarkupKind.Highlight, Line(document), s_red);
         document.AddMarkup(0, MarkupKind.Underline, Line(document, 1), s_blue);
         document.AddNote(0, new PagePoint(100, 100), "A note", s_red);
-        document.AddFreeText(0, new PageBounds(100, 200, 300, 240), "Boxed text", 14, s_blue);
+        document.AddFreeText(0, new PageBounds(100, 200, 300, 240), new RichText("Boxed text"), new TextStyle(TextStyle.Helvetica, 14, Blue));
         document.AddInk(0, [new PagePoint(50, 300), new PagePoint(100, 320), new PagePoint(150, 300)], 3, s_red);
         document.AddMarkup(0, MarkupKind.StrikeOut, Line(document), s_blue);
     }
@@ -262,7 +265,7 @@ public class AnnotationTests : IDisposable
     {
         const string stored = "one\ntwo";
         using var document = Open(Sample());
-        document.AddFreeText(0, new PageBounds(100, 200, 300, 260), typed, 14, s_blue);
+        document.AddFreeText(0, new PageBounds(100, 200, 300, 260), new RichText(typed), new TextStyle(TextStyle.Helvetica, 14, Blue));
         document.AddNote(0, new PagePoint(100, 100), typed, s_red);
         document.AddNote(0, new PagePoint(100, 400), "before", s_red);
         document.SetAnnotationContents(0, 2, typed);
@@ -412,7 +415,7 @@ public class AnnotationTests : IDisposable
         var request = new RenderRequest(document.Uid, 0, bounds, 1, 0, false);
         var before = document.Render(request);
 
-        document.AddFreeText(0, new PageBounds(100, 300, 400, 360), "New text", 24, s_red);
+        document.AddFreeText(0, new PageBounds(100, 300, 400, 360), new RichText("New text"), new TextStyle(TextStyle.Helvetica, 24, Red));
 
         Assert.NotEqual(before.Pixels, document.Render(request).Pixels);
     }
@@ -481,7 +484,7 @@ public class AnnotationTests : IDisposable
     {
         using var document = Open(Sample());
         document.AddInk(0, [new PagePoint(100, 100), new PagePoint(200, 200)], 2, s_red);
-        document.AddFreeText(0, new PageBounds(100, 300, 300, 340), "Text", 12, s_red);
+        document.AddFreeText(0, new PageBounds(100, 300, 300, 340), new RichText("Text"), new TextStyle(TextStyle.Helvetica, 12, Red));
         var ink = document.GetAnnotations(0)[0].Rect;
         var box = document.GetAnnotations(0)[1].Rect;
 
@@ -500,11 +503,11 @@ public class AnnotationTests : IDisposable
     {
         using var document = Open(Sample());
         document.AddInk(0, [new PagePoint(100, 100), new PagePoint(200, 200)], 2, s_red);
-        document.AddFreeText(0, new PageBounds(100, 300, 300, 340), "Text", 12, s_red);
+        document.AddFreeText(0, new PageBounds(100, 300, 300, 340), new RichText("Text"), new TextStyle(TextStyle.Helvetica, 12, Red));
 
-        document.SetAnnotationColor(0, 0, s_blue);
+        document.SetAnnotationColor(0, 0, Blue);
         document.SetAnnotationLineWidth(0, 0, 5);
-        document.SetAnnotationColor(0, 1, s_blue);
+        document.SetAnnotationColor(0, 1, Blue);
         document.SetAnnotationFontSize(0, 1, 20);
 
         var items = document.GetAnnotations(0);
@@ -519,7 +522,7 @@ public class AnnotationTests : IDisposable
     {
         var path = _folder.Write("times.pdf", TestPdf.CreateWithTextBox("/TiRo 12 Tf 0 g"));
         using var document = Open(path);
-        document.SetAnnotationColor(0, 0, s_blue);
+        document.SetAnnotationColor(0, 0, Blue);
         document.SetAnnotationFontSize(0, 0, 20);
         document.Save();
         Assert.Contains("/DA(/TiRo 20 Tf 0 0 1 rg)", File.ReadAllText(path));
@@ -872,6 +875,7 @@ public class SettingsTests : IDisposable
             CheckForUpdates = false, LastUpdateCheck = 12345, SkippedVersion = "0.3.0",
         };
         settings.Tools.PenWidth = 4;
+        settings.Tools.TextStyle = new TextStyle(TextStyle.Courier, 30, "#112233");
         settings.AddRecentFile(@"C:\a.pdf");
         var state = settings.FileStateFor(@"C:\a.pdf");
         state.Page = 7;
@@ -889,6 +893,7 @@ public class SettingsTests : IDisposable
         Assert.Equal(12345, loaded.LastUpdateCheck);
         Assert.Equal("0.3.0", loaded.SkippedVersion);
         Assert.Equal(4, loaded.Tools.PenWidth);
+        Assert.Equal(new TextStyle(TextStyle.Courier, 30, "#112233"), loaded.Tools.TextStyle);
         Assert.Equal([@"C:\a.pdf"], loaded.RecentFiles);
         Assert.Equal(@"C:\a.pdf", Assert.Single(loaded.Session).Path);
         var loadedState = Assert.IsType<FileState>(loaded.GetFileState(@"C:\a.pdf"));
@@ -1329,7 +1334,7 @@ public class PrintingTests : IDisposable
         using var plain = PdfDocument.Open(_folder.Write("plain.pdf", TestPdf.CreateWithText(["Hello world"])));
         using var marked = PdfDocument.Open(_folder.Write("marked.pdf", TestPdf.CreateWithText(["Hello world"])));
         marked.FinishOpen();
-        marked.AddFreeText(0, new PageBounds(100, 300, 500, 400), "Printed note", 40, new RgbColor(0, 0, 1));
+        marked.AddFreeText(0, new PageBounds(100, 300, 500, 400), new RichText("Printed note"), new TextStyle(TextStyle.Helvetica, 40, "#0000FF"));
 
         static byte[] Pixels(PdfDocument d) => d.Render(new RenderRequest(d.Uid, 0, d.GetPageBounds(0), 1, 0, false)).Pixels;
         using var first = PdfDocument.Open(Print(plain, 1));

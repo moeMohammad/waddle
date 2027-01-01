@@ -122,6 +122,7 @@ public sealed partial class DocumentView : UserControl, IDisposable
     {
         _dark = on;
         ViewOptionsChanged();
+        RefreshTextBox();   // in the colour it has now
     }
 
     /// <summary>Restores how a file was being read. Safe to call before the first layout.</summary>
@@ -275,6 +276,8 @@ public sealed partial class DocumentView : UserControl, IDisposable
         if (_disposed) return;
         _disposed = true;
         StopGliding();
+        _caretTimer?.Stop();
+        _box?.Dispose();
         _generation.Advance();
         Search.Dispose();
         PageCanvas.RemoveFromVisualTree();
@@ -385,7 +388,7 @@ public sealed partial class DocumentView : UserControl, IDisposable
         VerticalBar.Value = _scrollY;
         HorizontalBar.Value = _scrollX;
         _updatingBars = false;
-        PositionTextEditor();
+        PositionTextBox();
         PositionMarkupBar();
         if (_inkPage >= 0) InkCanvas.Invalidate();
 
@@ -424,6 +427,7 @@ public sealed partial class DocumentView : UserControl, IDisposable
 
     private void OnCanvasSizeChanged(object sender, SizeChangedEventArgs e)
     {
+        Overlay.Clip = new RectangleGeometry { Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };   // nothing over the toolbar
         if (_zoomMode != ZoomMode.Custom) _generation.Advance();
         Relayout();
     }

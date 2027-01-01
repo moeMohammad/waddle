@@ -47,6 +47,14 @@ public sealed partial class MainWindow : Window
     private Border _colorSwatch = null!;
     private Button _colorButton = null!;
     private Button _presentButton = null!;
+    private Button _optionsButton = null!;
+    private StackPanel _textTools = null!;      // the font and size
+    private StackPanel _formatTools = null!;
+    private ComboBox _fontBox = null!;
+    private NumberBox _sizeBox = null!;
+    private readonly Dictionary<TextFormat, ToggleButton> _formatButtons = [];
+    private bool _updatingTextTools;
+    private (DocumentView?, ToolMode)? _textToolsFor;   // what they were last updated for
     private PresentationWindow? _presentation;
     private readonly DocumentPrinter _printer;
 
@@ -64,6 +72,7 @@ public sealed partial class MainWindow : Window
         BuildToolbar();
         AppWindow.Closing += OnClosing;
         Closed += (_, _) => DisposeTabs();
+        Root.SizeChanged += (_, _) => MakeRoomInToolbar();
         UpdateState();
     }
 
@@ -73,6 +82,8 @@ public sealed partial class MainWindow : Window
     internal DocumentView? ActiveView => CurrentView;
     internal void TestPrint() => _ = PrintAsync();
     internal void TestTool(ToolMode tool) => SetTool(tool);
+    internal void TestSave() => _ = CurrentTab?.SaveAsync();
+    internal bool TestCanUndo => CurrentTab?.CanUndo == true;
     internal void TestUndo(bool redo)
     {
         if (redo) CurrentTab?.Redo();
@@ -260,12 +271,128 @@ public sealed partial class MainWindow : Window
         _colorButton = AddToolButton(
             new Button { Content = _colorSwatch, Margin = margin },
             "Tool colour", "Tool colour", () => _ = ChangeToolColorAsync());
+        BuildTextTools(margin);
         _presentButton = AddToolButton(
             new Button { Content = Icon("\uE786"), Margin = margin },
             "Present", "Present from current page (Shift+F5)", () => StartPresentation(fromCurrent: true));
-        AddToolButton(
+        _optionsButton = AddToolButton(
             new Button { Content = Icon("") },
             "Tool options", "Pen width and font size", () => _ = ChangeToolOptionsAsync());
+    }
+
+    // ---- Text boxes ----------------------------------------------------------------------
+
+    /// <summary>The font, size and formatting of the open or selected text box.</summary>
+    private void BuildTextTools(Thickness margin)
+    {
+        _fontBox = new ComboBox { Width = 128, VerticalAlignment = VerticalAlignment.Center };
+        foreach (var (font, name, family) in new[] {
+            (TextStyle.Helvetica, "Helvetica", "Arial"), (TextStyle.Times, "Times", "Times New Roman"), (TextStyle.Courier, "Courier", "Courier New"),
+        })
+            _fontBox.Items.Add(new ComboBoxItem { Content = name, Tag = font, FontFamily = new FontFamily(family) });
+        _fontBox.SelectionChanged += (_, _) => {
+            if (_fontBox.SelectedItem is ComboBoxItem { Tag: string font }) ChangeTextStyle(style => style with { Font = font });
+        };
+        _fontBox.DropDownClosed += (_, _) => CurrentView?.FocusTextBox();
+        Describe(_fontBox, "Font", "Font of text boxes");
+
+        _sizeBox = new NumberBox {
+            Width = 84, VerticalAlignment = VerticalAlignment.Center,
+            Minimum = TextStyle.MinSize, Maximum = TextStyle.MaxSize, SmallChange = 1, LargeChange = 10,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
+        };
+        _sizeBox.ValueChanged += (_, _) => {
+            if (!double.IsNaN(_sizeBox.Value)) ChangeTextStyle(style => style with { Size = _sizeBox.Value });
+            else UpdateTextTools();
+        };
+        _sizeBox.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, e) => {
+            if (e.Key is VirtualKey.Enter or VirtualKey.Escape) CurrentView?.FocusTextBox();
+        }), handledEventsToo: true);
+        Describe(_sizeBox, "Font size", "Font size in points");
+
+        _textTools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Margin = margin };
+        _textTools.Children.Add(_fontBox);
+        _textTools.Children.Add(_sizeBox);
+        Tools.Children.Add(_textTools);
+
+        _formatTools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Margin = margin };
+        AddFormat(TextFormat.Bold, Icon("\uE8DD"), "Bold", "Bold (Ctrl+B)");
+        AddFormat(TextFormat.Italic, Icon("\uE8DB"), "Italic", "Italic (Ctrl+I)");
+        AddFormat(TextFormat.Underline, Icon("\uE8DC"), "Underlined", "Underline (Ctrl+U)");
+        AddFormat(TextFormat.BulletedList, Icon("\uE8FD"), "Bulleted list", "Bulleted list");
+        AddFormat(TextFormat.NumberedList, new TextBlock { Text = "1.", FontSize = 14 }, "Numbered list", "Numbered list");
+        Tools.Children.Add(_formatTools);
+    }
+
+    private static void Describe(FrameworkElement element, string name, string toolTip)
+    {
+        ToolTipService.SetToolTip(element, toolTip);
+        AutomationProperties.SetName(element, name);
+    }
+
+    private void AddFormat(TextFormat format, object content, string name, string toolTip)
+    {
+        // The text box keeps the focus.
+        var button = new ToggleButton { Content = content, Padding = new Thickness(10, 6, 10, 6), AllowFocusOnInteraction = false };
+        Describe(button, name, toolTip);
+        button.Click += (_, _) => {
+            CurrentView?.ToggleTextFormat(format);
+            UpdateTextTools();
+        };
+        _formatTools.Children.Add(button);
+        _formatButtons[format] = button;
+    }
+
+    /// <summary>For the open or selected text box, and for new ones.</summary>
+    private void ChangeTextStyle(Func<TextStyle, TextStyle> change)
+    {
+        if (_updatingTextTools) return;
+        var tools = App.Settings.Tools;
+        var current = CurrentView?.BoxStyle;
+        tools.TextStyle = change(tools.TextStyle);
+        App.SaveSettings();
+        if (current != null) CurrentView!.SetBoxStyle(change(current));
+        UpdateTextTools();
+    }
+
+    private void UpdateTextTools()
+    {
+        var view = CurrentView;
+        var box = view?.BoxStyle;
+        var style = box ?? App.Settings.Tools.TextStyle;
+        _updatingTextTools = true;
+        _textTools.Visibility = view?.IsPdf == true && (box != null || _tool == ToolMode.FreeText) ? Visibility.Visible : Visibility.Collapsed;
+        _formatTools.Visibility = box != null ? Visibility.Visible : Visibility.Collapsed;
+        _fontBox.SelectedItem = _fontBox.Items.OfType<ComboBoxItem>().FirstOrDefault(item => (string)item.Tag == style.Font);
+        if (_sizeBox.Value != style.Size) _sizeBox.Value = style.Size;
+        foreach (var (format, button) in _formatButtons) button.IsChecked = box != null && view!.HasTextFormat(format);
+        _updatingTextTools = false;
+        UpdateColorButton();
+        MakeRoomInToolbar();
+    }
+
+    /// <summary>In a narrow window the controls of a text box come first. What else the toolbar has is in the menus too.</summary>
+    private void MakeRoomInToolbar()
+    {
+        var others = new List<UIElement> { _optionsButton, _presentButton };
+        others.AddRange(ToolModes.All.Reverse().Where(tool => tool.Tool != _tool).Select(tool => _toolButtons[tool.Tool]));
+        foreach (var button in others) button.Visibility = Visibility.Visible;
+        if (_formatTools.Visibility == Visibility.Collapsed) return;
+        var room = Root.ActualWidth;
+        foreach (var button in others) {
+            Tools.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+            if (room <= 0 || Tools.DesiredSize.Width <= room) return;
+            button.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    /// <summary>Whether the focus can go there without closing the text box being edited.</summary>
+    private bool KeepsTextBoxOpen(DependencyObject focused)
+    {
+        if (_fontBox.IsDropDownOpen) return true;
+        for (var element = focused; element != null; element = VisualTreeHelper.GetParent(element))
+            if (element == _textTools || element == _formatTools || element == _colorButton) return true;
+        return false;
     }
 
     private static FontIcon Icon(string glyph) => new() { Glyph = glyph, FontSize = 15 };
@@ -290,10 +417,16 @@ public sealed partial class MainWindow : Window
     private async Task ChangeToolColorAsync()
     {
         var tool = _tool;   // it can change while the dialog waits for one in another window
+        if (CurrentView?.BoxStyle is { } box) {
+            var chosen = await Dialogs.Color(Root.XamlRoot, "Text colour", box.Color);
+            if (chosen != null) ChangeTextStyle(style => style with { Color = chosen });
+            CurrentView?.FocusTextBox();
+            return;
+        }
         if (await Dialogs.Color(Root.XamlRoot, "Tool colour", tool.Color()) is not { } color) return;
         tool.SetColor(color);
         App.SaveSettings();
-        UpdateState();
+        UpdateColorButton();
     }
 
     private async Task ChangeToolOptionsAsync()
@@ -314,6 +447,7 @@ public sealed partial class MainWindow : Window
         if (!double.IsNaN(width.Value)) tools.PenWidth = width.Value;
         if (!double.IsNaN(size.Value)) tools.FontSize = size.Value;
         App.SaveSettings();
+        UpdateTextTools();
     }
 
     // ---- Windows and dialogs -------------------------------------------------------------
@@ -384,6 +518,7 @@ public sealed partial class MainWindow : Window
     private void StartPresentation(bool fromCurrent)
     {
         if (CurrentTab is not { } tab) return;
+        tab.View.CommitTextBox();
         _presentation?.End();
         var displays = DisplayArea.FindAll();
         DisplayArea? display = null;
@@ -596,6 +731,10 @@ public sealed partial class MainWindow : Window
         content.StatusMessage += ShowMessage;
         content.RecentFilesChanged += UpdateRecentMenu;
         content.View.ToolRequested += SetTool;
+        content.View.KeepsTextBoxOpen = KeepsTextBoxOpen;
+        content.View.TextBoxChanged += () => {
+            if (content == CurrentTab) UpdateTextTools();
+        };
         content.View.FileRequested += (path, place) => _ = OpenLinkedFileAsync(path, place);
         content.View.Tool = _tool;
         content.View.SetDarkPages(App.Settings.DarkPages);
@@ -725,9 +864,17 @@ public sealed partial class MainWindow : Window
             _toolItems[tool].IsChecked = tool == _tool;
             _toolItems[tool].IsEnabled = button.IsEnabled;
         }
-        _colorButton.Visibility = pdf && _tool.HasColor() ? Visibility.Visible : Visibility.Collapsed;
         _presentButton.IsEnabled = view != null;
-        _colorSwatch.Background = new SolidColorBrush(DocumentView.ToColor(_tool.Color()));
+        if (_textToolsFor == (view, _tool)) return;   // this runs while scrolling
+        _textToolsFor = (view, _tool);
+        UpdateTextTools();
+    }
+
+    private void UpdateColorButton()
+    {
+        var box = CurrentView?.BoxStyle;
+        _colorButton.Visibility = CurrentView?.IsPdf == true && (_tool.HasColor() || box != null) ? Visibility.Visible : Visibility.Collapsed;
+        _colorSwatch.Background = new SolidColorBrush(DocumentView.ToColor(box?.Color ?? _tool.Color()));
     }
 
     private static string PageSummary(DocumentTab tab)

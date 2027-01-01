@@ -54,7 +54,7 @@ public sealed partial class DocumentView
     public bool HasTextSelection => _selectionQuads.Length > 0;
 
     /// <summary>A drag or a text box is unfinished, so the pages can't be replaced now.</summary>
-    public bool IsBusy => _pressed || _editor != null;
+    public bool IsBusy => _pressed || _box != null;
 
     public ToolMode Tool
     {
@@ -166,9 +166,9 @@ public sealed partial class DocumentView
 
     private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        Focus(FocusState.Pointer);
         e.Handled = true;   // or a ScrollViewer around the view takes the focus when the button is released
         var point = e.GetCurrentPoint(PageCanvas);
+        TakeFocus(point.Position);
         var properties = point.Properties;
         if (properties.IsXButton1Pressed) {
             GoBack();
@@ -186,6 +186,16 @@ public sealed partial class DocumentView
         Press(point.Position, touch || properties.IsMiddleButtonPressed, properties.Pressure);
     }
 
+    private void TakeFocus(Point pressed)
+    {
+        if (BelongsToTextBox(pressed)) FocusTextBox();
+        else Focus(FocusState.Pointer);
+    }
+
+#if DEBUG
+    internal void TestFocus(Point pressed) => TakeFocus(pressed);
+#endif
+
     /// <summary>The pointer logic, free of pointer events so the Debug test driver can call it too.</summary>
     internal void Press(Point position, bool pan, double pressure)
     {
@@ -193,6 +203,7 @@ public sealed partial class DocumentView
         _dragged = false;
         _pressPosition = position;
 
+        if (!pan && BeginBoxDrag(position)) return;
         if (_tool == ToolMode.Hand || pan) {
             _panStart = position;
             _panScrollStart = (_scrollX, _scrollY);
@@ -200,6 +211,11 @@ public sealed partial class DocumentView
         }
 
         CountClick(position);
+        if (_box is { } box && InsideBox(position)) {
+            PressInBox(box, position);
+            return;
+        }
+        _finishedTextBox = _box?.Editor.ToRichText().IsBlank == false;
         CommitTextBox();
         var hit = PageAt(position);
         if (_tool == ToolMode.Pen) {
@@ -217,7 +233,11 @@ public sealed partial class DocumentView
             EraseAt(target.Page, target.Point);
             break;
         case ToolMode.FreeText:
-            BeginTextBox(target.Page, target.Point);
+            _pressedTextBox = -1;
+            if (AnnotationAt(target.Page, target.Point, HitToleranceDips) is >= 0 and var index && IsTextBox(target.Page, index))
+                (_boxPage, _pressedTextBox) = (target.Page, index);
+            else
+                BeginTextBox(target.Page, target.Point);
             break;
         case ToolMode.Note:
             break;   // created on release, so a dialog doesn't interrupt the click
@@ -242,6 +262,11 @@ public sealed partial class DocumentView
         _pressedLink = null;
         _pressedMarkup = -1;
         if (_clickCount >= 2 && TrySelectByClicks(page, point)) return;
+        if (_clickCount == 2 && _tool == ToolMode.Select && _selectedPage == page && SelectedTextBox is { } textBox
+            && AnnotationAt(page, point, HitToleranceDips) == textBox.Index) {   // the first click selected it
+            EditTextBox(page, textBox.Index, _pressPosition);
+            return;
+        }
         if (_tool == ToolMode.Select) {
             if (LinkAt(page, point) is { } link) {
                 _pressedLink = link.Uri;
@@ -302,6 +327,18 @@ public sealed partial class DocumentView
             ScrollTo(_panScrollStart.X + start.X - position.X, _panScrollStart.Y + start.Y - position.Y);
         } else if (_strokePage >= 0) {
             ExtendStroke(PointOnPage(_strokePage, position), pressure);
+        } else if (_boxDrag.Active) {
+            UpdateBoxDrag(position);
+        } else if (_selectingInBox) {
+            if (_dragged) SelectInBoxTo(position);
+        } else if (_pressedTextBox >= 0) {
+            if (!_dragged) return;   // a click opens it instead
+            var index = _pressedTextBox;
+            _pressedTextBox = -1;
+            EditTextBox(_boxPage, index);
+            if (_box is not { } box) return;
+            GrabBox(box, _pressPosition, default);
+            UpdateBoxDrag(position);
         } else if (_boxDragging) {
             _boxEnd = PointOnPage(_boxPage, position);
             PageCanvas.Invalidate();
@@ -342,6 +379,14 @@ public sealed partial class DocumentView
             _panStart = null;
         } else if (_strokePage >= 0) {
             EndStroke();
+        } else if (_boxDrag.Active) {
+            _boxDrag = default;
+            FocusTextBox();
+        } else if (_selectingInBox) {
+            _selectingInBox = false;
+        } else if (_pressedTextBox >= 0) {
+            EditTextBox(_boxPage, _pressedTextBox, position);
+            _pressedTextBox = -1;
         } else if (_boxDragging) {
             EndTextBox();
         } else if (_moving) {
@@ -385,7 +430,9 @@ public sealed partial class DocumentView
             ToolMode.Pen or ToolMode.Note or ToolMode.FreeText or ToolMode.Eraser => InputSystemCursorShape.Cross,
             _ => InputSystemCursorShape.Arrow,
         };
-        if (position is { } at && (_tool == ToolMode.Select || _tool.IsMarkup())) {
+        if (position is { } over && BoxCursor(over) is { } boxShape) {
+            shape = boxShape;
+        } else if (position is { } at && (_tool == ToolMode.Select || _tool.IsMarkup())) {
             if (PageAt(at) is { } hit) {
                 shape = InputSystemCursorShape.IBeam;
                 if (_tool == ToolMode.Select && LinkAt(hit.Page, hit.Point) != null) shape = InputSystemCursorShape.Hand;
@@ -455,7 +502,9 @@ public sealed partial class DocumentView
     /// <returns>False if there is nothing to offer there.</returns>
     internal bool ShowContextMenu(Point position)
     {
+        if (InsideBox(position)) return ShowTextMenu(position);
         if (PageAt(position) is not { } hit) return false;
+        CommitTextBox();
         var menu = new MenuFlyout();
 
         if (HasTextSelection) {
@@ -483,9 +532,9 @@ public sealed partial class DocumentView
         MarkSelection(tool);
     }
 
-    private static void Add(MenuFlyout menu, string text, Action action)
+    private static void Add(MenuFlyout menu, string text, Action action, bool enabled = true)
     {
-        var item = new MenuFlyoutItem { Text = text };
+        var item = new MenuFlyoutItem { Text = text, IsEnabled = enabled };
         item.Click += (_, _) => action();
         menu.Items.Add(item);
     }
@@ -493,7 +542,7 @@ public sealed partial class DocumentView
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
         // Keys typed into a text box bubble up to here. Tool letters would close it mid-word.
-        if (_editor != null) return;
+        if (_box != null) return;
         // Menu shortcuts such as Alt+Left only run if nothing handled the key first.
         if (e.KeyStatus.IsMenuKeyDown || IsDown(VirtualKey.Control)
             || IsDown(VirtualKey.LeftWindows) || IsDown(VirtualKey.RightWindows)) return;

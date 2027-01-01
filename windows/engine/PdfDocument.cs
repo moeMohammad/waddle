@@ -97,18 +97,8 @@ public sealed unsafe class PdfDocument : IDisposable
         var (width, height) = request.OutputSize();
         var stride = width * BytesPerPixel;
         var pixels = new byte[ImageBytes(width, height)];
-        var native = new NativeRenderRequest {
-            Bounds = request.Bounds,
-            Scale = request.Scale,
-            Rotation = request.Rotation,
-            Dark = request.Dark ? 1 : 0,
-            TileX = request.Tile.X,
-            TileY = request.Tile.Y,
-            TileWidth = request.Tile.Width,
-            TileHeight = request.Tile.Height,
-        };
         fixed (byte* p = pixels)
-            NativeMethods.Check(NativeMethods.wdl_render(_handle, request.Page, native, p, width, height, stride));
+            NativeMethods.Check(NativeMethods.wdl_render(_handle, request.Page, NativeRenderRequest.From(request), p, width, height, stride));
         return new RenderedImage(pixels, width, height);
     }
 
@@ -252,8 +242,45 @@ public sealed unsafe class PdfDocument : IDisposable
     public void AddNote(int page, PagePoint position, string text, RgbColor color) =>
         NativeMethods.Check(NativeMethods.wdl_add_note(_handle, page, position, Stored(text), color));
 
-    public void AddFreeText(int page, PageBounds rect, string text, float fontSize, RgbColor color) =>
-        NativeMethods.Check(NativeMethods.wdl_add_free_text(_handle, page, rect, Stored(text), fontSize, color));
+    public void AddFreeText(int page, PageBounds rect, RichText text, TextStyle style)
+    {
+        using var native = new NativeBoxText(text, style);
+        NativeMethods.Check(NativeMethods.wdl_add_free_text(_handle, page, rect, native.Value));
+    }
+
+    /// <summary>One undo step. Leaves alone what stays the same, such as formatting from another program that Waddle doesn't know.</summary>
+    public void EditFreeText(int page, AnnotationInfo box, PageBounds rect, RichText text, TextStyle style)
+    {
+        if (text.Equals(box.BoxText) && style == box.BoxStyle) {
+            NativeMethods.Check(NativeMethods.wdl_edit_free_text(_handle, page, box.Index, rect, null));
+            return;
+        }
+        using var native = new NativeBoxText(text, style);
+        fixed (NativeBoxText.Data* value = &native.Value)
+            NativeMethods.Check(NativeMethods.wdl_edit_free_text(_handle, page, box.Index, rect, value));
+    }
+
+    /// <param name="index">An annotation whose border and such the box has, or -1 for a new one.</param>
+    public TextBoxPreview OpenTextBox(int page, int index)
+    {
+        NativeMethods.Check(NativeMethods.wdl_text_box_open(_handle, page, index, out var box, out var rotation, out var padding));
+        return new TextBoxPreview(box, rotation, padding);
+    }
+
+    internal static float CharWidth(string font, bool bold, bool italic, int codePoint)
+    {
+        float width;
+        NativeMethods.Check(NativeMethods.wdl_char_widths(font, bold ? 1 : 0, italic ? 1 : 0, &codePoint, 1, &width));
+        return width;
+    }
+
+    internal static double FormattedHeight(string xhtml, string style, double fontSize, double width)
+    {
+        NativeMethods.Check(NativeMethods.wdl_formatted_height(xhtml, style, (float)fontSize, (float)width, out var height));
+        return height;
+    }
+
+    private AnnotationInfo? FindAnnotation(int page, int index) => Array.Find(GetAnnotations(page), item => item.Index == index);
 
     public void AddInk(int page, PagePoint[] stroke, float width, RgbColor color)
     {
@@ -270,14 +297,23 @@ public sealed unsafe class PdfDocument : IDisposable
     public void MoveAnnotation(int page, int index, float dx, float dy) =>
         NativeMethods.Check(NativeMethods.wdl_move_annotation(_handle, page, index, dx, dy));
 
-    public void SetAnnotationColor(int page, int index, RgbColor color) =>
-        NativeMethods.Check(NativeMethods.wdl_set_annotation_color(_handle, page, index, color));
+    /// <param name="color">#RRGGBB</param>
+    public void SetAnnotationColor(int page, int index, string color)
+    {
+        if (FindAnnotation(page, index) is { Type: AnnotationType.FreeText } box)
+            EditFreeText(page, box, box.Box, box.BoxText, box.BoxStyle with { Color = color });
+        else
+            NativeMethods.Check(NativeMethods.wdl_set_annotation_color(_handle, page, index, RgbColor.Parse(color)));
+    }
 
     public void SetAnnotationLineWidth(int page, int index, float width) =>
         NativeMethods.Check(NativeMethods.wdl_set_annotation_line_width(_handle, page, index, width));
 
-    public void SetAnnotationFontSize(int page, int index, float size) =>
-        NativeMethods.Check(NativeMethods.wdl_set_annotation_font_size(_handle, page, index, size));
+    public void SetAnnotationFontSize(int page, int index, double size)
+    {
+        if (FindAnnotation(page, index) is { Type: AnnotationType.FreeText } box)
+            EditFreeText(page, box, box.Box, box.BoxText, box.BoxStyle with { Size = size });
+    }
 
     /// <summary>Leaves one annotation out of the rendered page, for example while an editor shows it instead.
     /// Lasts until the next edit of the page, undo or reload, or <see cref="ShowAnnotations"/>.</summary>

@@ -161,6 +161,17 @@ internal static class TestPdf
         return writer.Finish(6);
     }
 
+    /// <summary>One empty page, turned by <paramref name="rotate"/> degrees, with an annotation such as a text box.</summary>
+    public static byte[] CreateWithAnnotation(string annotation, int rotate = 0)
+    {
+        var writer = new Writer(null);
+        writer.Add(1, "<< /Type /Catalog /Pages 2 0 R >>");
+        writer.Add(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+        writer.Add(3, $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Rotate {rotate} /Resources << >> /Annots [4 0 R] >>");
+        writer.Add(4, annotation);
+        return writer.Finish(5);
+    }
+
     private sealed class Writer
     {
         private readonly MemoryStream _out = new();

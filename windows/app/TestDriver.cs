@@ -25,7 +25,13 @@ namespace Waddle;
 ///   clicks PAGE X Y N    N quick clicks, such as 2 for a double click
 ///   names PAGE           replies with the names of the visible buttons and menu items, in the window and its popups
 ///   invoke PAGE NAME     presses the button or menu item with that name. invoke-menu only looks in menus that are open
+///   focus PAGE NAME      gives the control with that name the focus
+///   pick PAGE NAME TEXT  picks an entry of the list with that name, or sets a number box to it
+///   save-file PAGE       saves the document
 ///   zoom PAGE FACTOR     dark PAGE 1|0    rotate PAGE DEGREES    undo PAGE    redo PAGE
+///   box PAGE             replies with the open text box: its rectangle in points, caret and style, then its frame in the view
+///   dragview PAGE X0 Y0 X1 Y1   like drag, with positions in the view
+///   style PAGE FONT SIZE COLOR  changes the open or selected text box
 ///   idle PAGE            replies with idle, or with busy while a page image is being rendered or drawn
 ///   visible PAGE         replies with the part of the page that is in view: X0 Y0 X1 Y1
 ///   draws PAGE           replies with how often the pages were drawn and the largest part of the ink canvas drawn at
@@ -87,13 +93,16 @@ internal static class TestDriver
     private static string Name(FrameworkElement control) =>
         AutomationProperties.GetName(control) is { Length: > 0 } name ? name : (control as MenuFlyoutItem)?.Text ?? "";
 
+    private static Control Named(XamlRoot root, string name) =>
+        Controls(root).FirstOrDefault(control => Name(control) == name) ?? throw new InvalidOperationException("no " + name);
+
     private static IEnumerable<Control> Controls(XamlRoot root) =>
         VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Select(popup => popup.Child).Prepend(root.Content).SelectMany(Inside);
 
     private static IEnumerable<Control> Inside(DependencyObject? parent)
     {
         if (parent is null or UIElement { Visibility: Visibility.Collapsed }) yield break;
-        if (parent is ButtonBase or MenuFlyoutItem && Name((Control)parent).Length > 0) yield return (Control)parent;
+        if (parent is ButtonBase or MenuFlyoutItem or ComboBox or NumberBox or ListView && Name((Control)parent).Length > 0) yield return (Control)parent;
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); ++i)
             foreach (var control in Inside(VisualTreeHelper.GetChild(parent, i))) yield return control;
     }
@@ -146,6 +155,31 @@ internal static class TestDriver
             else if (peer.GetPattern(PatternInterface.Toggle) is IToggleProvider toggle) toggle.Toggle();
             break;
         }
+        case "box":
+            return $"{view.TestBox} frame={view.TestBoxFrame}";
+        case "dragview": {
+            var (from, to) = (new Point(Number(2), Number(3)), new Point(Number(4), Number(5)));
+            view.Press(from, false, Pressure);
+            for (var i = 1; i <= DragSteps; ++i)
+                view.Move(new Point(from.X + (to.X - from.X) * i / DragSteps, from.Y + (to.Y - from.Y) * i / DragSteps), Pressure);
+            view.Release(to);
+            break;
+        }
+        case "style":
+            view.SetBoxStyle(new Waddle.Engine.TextStyle(parts[2], Number(3), parts[4]));
+            break;
+        case "focus":
+            Named(view.XamlRoot, string.Join(' ', parts[2..])).Focus(FocusState.Programmatic);
+            break;
+        case "pick":
+            switch (Named(view.XamlRoot, parts[2].Replace('_', ' '))) {
+            case ComboBox list: list.SelectedItem = list.Items.OfType<ComboBoxItem>().First(item => (string)item.Content == parts[3]); break;
+            case NumberBox box: box.Value = Number(3); break;
+            }
+            break;
+        case "save-file":
+            window.TestSave();
+            break;
         case "idle":
             return view.TestIsIdle ? "idle" : "busy";
         case "visible":
@@ -155,7 +189,7 @@ internal static class TestDriver
             (view.TestPageDraws, view.TestLargestInkShare) = (0, 0);
             return draws;
         case "press":
-            view.Focus(FocusState.Pointer);
+            view.TestFocus(view.ViewPosition(page, Number(2), Number(3)));
             view.Press(view.ViewPosition(page, Number(2), Number(3)), false, Pressure);
             break;
         case "release":
@@ -165,8 +199,8 @@ internal static class TestDriver
             view.ShowContextMenu(view.ViewPosition(page, Number(2), Number(3)));
             break;
         case "click": {
-            view.Focus(FocusState.Pointer);   // as a real press does
             var at = view.ViewPosition(page, Number(2), Number(3));
+            view.TestFocus(at);   // as a real press does
             view.Press(at, false, Pressure);
             view.Release(at);
             break;
@@ -175,8 +209,8 @@ internal static class TestDriver
             view.Move(view.ViewPosition(page, Number(2), Number(3)), Pressure);
             break;
         case "drag": {
-            view.Focus(FocusState.Pointer);
             var from = view.ViewPosition(page, Number(2), Number(3));
+            view.TestFocus(from);
             var to = view.ViewPosition(page, Number(4), Number(5));
             view.Press(from, false, Pressure);
             for (var i = 1; i <= DragSteps; ++i)
@@ -201,9 +235,9 @@ internal static class TestDriver
         case "state": {
             var focused = FocusManager.GetFocusedElement(view.XamlRoot)?.GetType().Name ?? "nothing";
             var annotations = view.Document.GetAnnotations(page, withText: true);
-            var typed = view.TestEditorText?.Replace('\r', '/');   // a reply must stay on one line
+            var typed = view.TestEditorText?.Replace('\r', '/').Replace('\n', '/');   // a reply must stay on one line
             return $"focus={focused} tool={view.Tool} editing={view.IsEditingTextBox} typed='{typed}' " +
-                   $"annotations={annotations.Length} color={annotations.LastOrDefault()?.Color} quoted='{annotations.LastOrDefault()?.Quoted.Replace('\n', '/')}' " +
+                   $"busy={view.IsBusy} undo={window.TestCanUndo} annotations={annotations.Length} color={annotations.LastOrDefault()?.Color} quoted='{annotations.LastOrDefault()?.Quoted.Replace('\n', '/')}' " +
                    $"selected='{view.TestSelectedText.Replace('\n', '/')}' last='{annotations.LastOrDefault()?.Contents.Replace('\r', '/').Replace('\n', '/')}'";
         }
         case "print":

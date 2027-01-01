@@ -6,9 +6,9 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 
 ### Added
 
-- Linux: text boxes have handles to resize them and a frame to move them, while you type or when they're selected.
-- Linux: the toolbar shows the font, colour and size of the text box you're typing in or have selected, and changes it right away. Helvetica, Times and Courier are available, and sizes go up to 96 pt.
-- Linux: bold, italic, underlined text, and bulleted and numbered lists in text boxes. Their buttons are in the toolbar while a text box is open or selected, and `Ctrl+B`, `Ctrl+I` and `Ctrl+U` work while you type.
+- Linux, Windows: text boxes have handles to resize them and a frame to move them, while you type or when they're selected.
+- Linux, Windows: the toolbar shows the font, colour and size of the text box you're typing in or have selected, and changes it right away. Helvetica, Times and Courier are available, and sizes go up to 96 pt.
+- Linux, Windows: bold, italic, underlined text, and bulleted and numbered lists in text boxes. Their buttons are in the toolbar while a text box is open or selected, and `Ctrl+B`, `Ctrl+I` and `Ctrl+U` work while you type.
 - Linux, Windows: click a highlight, underline or strike-out to remove it or change its color, with the tool that made it or in Select mode.
 - Linux, Windows: select text in Select mode and right-click to highlight, underline or strike it out.
 - Linux, Windows: scanned pages can be highlighted, underlined and struck out. Waddle finds the lines in the picture. Their text still can't be copied or searched.
@@ -17,10 +17,10 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 
 - Windows: text under a highlight, underline or strike-out can be selected by dragging over it. To move the mark itself, click it first.
 - Windows: with the highlight, underline and strike-out tools, a double click marks the word and a triple click the line.
-- Linux: clicking an existing text box with the text box tool edits it in place instead of making a new one. Double-clicking one in Select mode does too.
-- Linux: text looks the same while you type as it does on the page afterwards, and the box grows with it, so no text is cut off.
-- Linux: an open text box stays open when you switch to another window, and a click beside it finishes it without starting a new one.
-- Linux: in a narrow window, the toolbar hides buttons that are also in the menus while a text box is open, so that the text controls stay in view.
+- Linux, Windows: clicking an existing text box with the text box tool edits it in place instead of making a new one. Double-clicking one in Select mode does too.
+- Linux, Windows: text looks the same while you type as it does on the page afterwards, and the box grows with it, so no text is cut off.
+- Linux, Windows: an open text box stays open when you switch to another window, and a click beside it finishes it without starting a new one.
+- Linux, Windows: in a narrow window, the toolbar hides buttons that are also in the menus while a text box is open, so that the text controls stay in view.
 - Linux, Windows: drawing is smooth. The page no longer blurs for a moment after each pen stroke, highlight, underline or strike-out.
 - Linux: a page's thumbnail no longer blinks when something is drawn on it.
 - Linux, Windows: pen lines are rounder and steadier, and a line keeps its shape when you lift the pen.
