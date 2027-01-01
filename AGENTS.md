@@ -6,6 +6,8 @@ Waddle is a PDF reader built as separate native apps. They share no code, only t
 
 Check which OS you're on first, then read that platform's doc before changing its code.
 
+**Only change the app for the OS of the machine you're on.** On Windows that is `windows/`, on a Mac `macos/`, and on Linux the Linux app at the repository root. Don't edit the code or tests of the other two, not even for a small or obvious change. If they're missing something, add it to their sections in [TODO.md](TODO.md) instead. The shared docs can be changed from any machine.
+
 | Platform | Code | Stack | Status | Read first |
 |---|---|---|---|---|
 | Linux | Repository root: `src/`, `tests/`, `data/`, `packaging/`, `CMakeLists.txt` | C++20, Qt 6 Widgets, MuPDF 1.26 | In daily use | [docs/linux.md](docs/linux.md) |
@@ -18,16 +20,16 @@ Check which OS you're on first, then read that platform's doc before changing it
 
 ## Adding a feature
 
-**A feature request applies to all three apps unless the user names a platform.** If it's unclear whether a feature belongs in all of them (it only makes sense on one OS, or the request hints at one platform), ask the user before you start.
+**Build a feature only in the app for this machine's OS,** and add it to `TODO.md` for each of the other apps that should have it. If it's unclear whether a feature belongs in all of them (it only makes sense on one OS, or the request hints at one platform), ask the user before you start.
 
-1. **Build it in each app,** using that app's own conventions and frameworks. The apps share behaviour, not code: follow `docs/shared-spec.md`, and read each platform doc before changing its code.
-2. **Push back only if the feature won't work on a platform.** Being harder, slower or more code isn't a reason. If it really can't work there, explain why and suggest the closest alternative.
+1. **Build it with that app's own conventions and frameworks.** The apps share behaviour, not code: follow `docs/shared-spec.md`.
+2. **Push back only if the feature won't work on this platform.** Being harder, slower or more code isn't a reason. If it really can't work, explain why and suggest the closest alternative.
 3. **Update the docs in the same change:**
    - `docs/shared-spec.md`: the feature table, plus any change to the format, shortcuts or defaults. A feature an app doesn't have shows as No for it.
    - Each platform doc whose architecture, layout, commands or pitfalls changed.
    - `README.md`, if users will notice the change.
 
-Each app only builds on its own OS. Build and test the app for this machine's OS as its definition of done says. For the others, still write the code, then say plainly that it wasn't built or tested here. CI compiles and tests every app a push changes (see below), so offer to push a branch to check them. Never report unbuilt code as verified.
+Build and test the app as its definition of done says. Never report unbuilt code as verified.
 
 ## Tracking unfinished work (`TODO.md`)
 

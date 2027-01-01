@@ -269,7 +269,7 @@ public sealed partial class MainWindow : Window
 
     private void BuildToolbar()
     {
-        foreach (var (tool, name, glyph, key) in ToolModes.All.Where(tool => tool.Tool.IsInToolbar())) {
+        foreach (var (tool, name, glyph, key) in ToolModes.All) {
             _toolButtons[tool] = AddToolButton(
                 new ToggleButton { Content = Icon(glyph) },
                 name, key.Length > 0 ? $"{name} ({key})" : name, () => SetTool(tool));
@@ -385,7 +385,7 @@ public sealed partial class MainWindow : Window
     private void MakeRoomInToolbar()
     {
         var others = new List<UIElement> { _optionsButton, _presentButton };
-        others.AddRange(ToolModes.All.Reverse().Where(tool => tool.Tool.IsInToolbar() && tool.Tool != _tool).Select(tool => _toolButtons[tool.Tool]));
+        others.AddRange(ToolModes.All.Reverse().Where(tool => tool.Tool != _tool).Select(tool => _toolButtons[tool.Tool]));
         foreach (var button in others) button.Visibility = Visibility.Visible;
         if (_formatTools.Visibility == Visibility.Collapsed) return;
         var room = Root.ActualWidth;
@@ -979,12 +979,11 @@ public sealed partial class MainWindow : Window
         _darkItem.IsChecked = view?.DarkPages ?? App.Settings.DarkPages;
         _sidebarItem.IsChecked = tab?.SidebarVisible ?? false;
 
-        foreach (var (tool, item) in _toolItems) {
-            item.IsChecked = tool == _tool;
-            item.IsEnabled = pdf || !tool.NeedsPdf();
-            if (!_toolButtons.TryGetValue(tool, out var button)) continue;
-            button.IsChecked = item.IsChecked;
-            button.IsEnabled = item.IsEnabled;
+        foreach (var (tool, button) in _toolButtons) {
+            button.IsChecked = tool == _tool;
+            button.IsEnabled = pdf || !tool.NeedsPdf();
+            _toolItems[tool].IsChecked = tool == _tool;
+            _toolItems[tool].IsEnabled = button.IsEnabled;
         }
         _presentButton.IsEnabled = view != null;
         if (_textToolsFor == (view, _tool)) return;   // this runs while scrolling

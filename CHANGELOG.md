@@ -20,7 +20,6 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 
 ### Changed
 
-- Windows: the tool that underlines text in the PDF is no longer in the toolbar, where it looked the same as the underline button for text boxes. It is still in the Tools menu, on the `U` key and in the right-click menu of selected text.
 - Windows: text under a highlight, underline or strike-out can be selected by dragging over it. To move the mark itself, click it first.
 - Windows: with the highlight, underline and strike-out tools, a double click marks the word and a triple click the line.
 - Linux, Windows: clicking an existing text box with the text box tool edits it in place instead of making a new one. Double-clicking one in Select mode does too.
