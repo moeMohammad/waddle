@@ -129,22 +129,44 @@ QColor annotColor(fz_context* ctx, pdf_annot* a)
     return QColor(Qt::black);
 }
 
-float annotFontSize(fz_context* ctx, pdf_annot* a)
+// What is particular to text boxes, and the color and contents.
+AnnotInfo textBoxInfo(fz_context* ctx, pdf_annot* a)
 {
+    AnnotInfo info;
     const char* font = nullptr;
-    float size = 0, color[4];
+    float color[4];
     int n = 0;
-    pdf_annot_default_appearance(ctx, a, &font, &size, &n, color);
-    return size;
+    pdf_annot_default_appearance(ctx, a, &font, &info.fontSize, &n, color);
+    info.font = QString::fromLatin1(font);
+    info.color = annotColor(ctx, a);
+    info.contents = QString::fromUtf8(pdf_annot_contents(ctx, a));
+    info.xhtml = QString::fromUtf8(pdf_dict_get_text_string(ctx, pdf_annot_obj(ctx, a), PDF_NAME(RC)));
+    info.xhtmlStyle = QString::fromUtf8(pdf_dict_get_text_string(ctx, pdf_annot_obj(ctx, a), PDF_NAME(DS)));
+    info.box = toQ(pdf_annot_rect(ctx, a));
+    return info;
 }
 
-QString annotFont(fz_context* ctx, pdf_annot* a)
+void setFreeText(fz_context* ctx, pdf_annot* a, const RichText& text, const TextStyle& style)
 {
-    const char* font = nullptr;
-    float size = 0, color[4];
-    int n = 0;
-    pdf_annot_default_appearance(ctx, a, &font, &size, &n, color);
-    return QString::fromLatin1(font);
+    const QByteArray plain = text.plain().toUtf8(), font = style.font.toLatin1();
+    float rgb[3];
+    colorToFloats(style.color, rgb);
+    pdf_set_annot_default_appearance(ctx, a, font.constData(), float(style.size), 3, rgb);   // also removes /RC and /DS
+    if (!text.isFormatted()) {
+        if (RichText(QString::fromUtf8(pdf_annot_contents(ctx, a))) != text) pdf_set_annot_contents(ctx, a, plain.constData());
+        return;
+    }
+    const QByteArray xhtml = text.xhtml(style).toUtf8(), css = RichText::defaultStyle(style).toUtf8();
+    pdf_set_annot_rich_defaults(ctx, a, css.constData());
+    pdf_set_annot_rich_contents(ctx, a, plain.constData(), xhtml.constData());
+}
+
+// MuPDF remembers the fonts it embedded for formatted text boxes, even after an undo removed
+// them. The next box would use whatever has their object numbers by then.
+void forgetEmbeddedFonts(fz_context* ctx, pdf_document* pdf)
+{
+    pdf_drop_resource_tables(ctx, pdf);
+    pdf->resources.fonts = pdf->resources.colorspaces = nullptr;
 }
 
 // Like fz_new_display_list_from_page, without one annotation.
@@ -803,6 +825,7 @@ void Document::step(void (*fn)(fz_context*, pdf_document*), const char* name)
         m_needsFullSave = true;
         fz_try(ctx) { fn(ctx, m_pdf); }
         fz_catch(ctx) { qWarning("%s failed: %s", name, fz_caught_message(ctx)); }
+        forgetEmbeddedFonts(ctx, m_pdf);
         dropCachesLocked();   // we don't know which page changed
         m_hiddenPage = m_hiddenAnnot = -1;
     }
@@ -833,8 +856,11 @@ bool Document::edit(int pageNo, const char* opName, const std::function<void(fz_
         fz_always(ctx) { fz_drop_page(ctx, fp); }
         fz_catch(ctx)
         {
-            if (began) pdf_abandon_operation(ctx, m_pdf);
             m_lastError = QString::fromUtf8(fz_caught_message(ctx));
+            if (began) {
+                pdf_abandon_operation(ctx, m_pdf);
+                forgetEmbeddedFonts(ctx, m_pdf);
+            }
             ok = false;
         }
         // The page's display list, text and links are stale now.
@@ -902,27 +928,20 @@ bool Document::addNote(int page, QPointF pos, const QString& text, const QColor&
     });
 }
 
-bool Document::addFreeText(int page, const QRectF& rect, const QString& text, const TextStyle& style)
+bool Document::addFreeText(int page, const QRectF& rect, const RichText& text, const TextStyle& style)
 {
-    const QByteArray t = text.toUtf8(), font = style.font.toLatin1();
-    float rgb[3];
-    colorToFloats(style.color, rgb);
     const fz_rect r = toFz(rect);
     return edit(page, "Text box", [&](fz_context* ctx, pdf_page* pp) {
         pdf_annot* an = pdf_create_annot(ctx, pp, PDF_ANNOT_FREE_TEXT);
         pdf_set_annot_rect(ctx, an, r);
-        pdf_set_annot_contents(ctx, an, t.constData());
-        pdf_set_annot_default_appearance(ctx, an, font.constData(), float(style.size), 3, rgb);
+        setFreeText(ctx, an, text, style);
         pdf_update_annot(ctx, an);
         pdf_drop_annot(ctx, an);
     });
 }
 
-bool Document::editFreeText(int page, int index, const QRectF& rect, const QString& text, const TextStyle& style)
+bool Document::editFreeText(int page, int index, const QRectF& rect, const RichText& text, const TextStyle& style)
 {
-    const QByteArray t = text.toUtf8(), font = style.font.toLatin1();
-    float rgb[3];
-    colorToFloats(style.color, rgb);
     const fz_rect r = toFz(rect);
     return edit(page, "Edit text box", [&](fz_context* ctx, pdf_page* pp) {
         pdf_annot* a = nthAnnot(ctx, pp, index);
@@ -930,63 +949,10 @@ bool Document::editFreeText(int page, int index, const QRectF& rect, const QStri
         const fz_rect old = pdf_annot_rect(ctx, a);
         if (std::abs(old.x0 - r.x0) + std::abs(old.y0 - r.y0) + std::abs(old.x1 - r.x1) + std::abs(old.y1 - r.y1) > 0.01f)
             pdf_set_annot_rect(ctx, a, r);
-        if (t != pdf_annot_contents(ctx, a)) pdf_set_annot_contents(ctx, a, t.constData());
-        const char* oldFont = nullptr;
-        float oldSize = 0, oldColor[4];
-        int n = 0;
-        pdf_annot_default_appearance(ctx, a, &oldFont, &oldSize, &n, oldColor);
-        if (font != oldFont || oldSize != float(style.size) || annotColor(ctx, a) != style.color)
-            pdf_set_annot_default_appearance(ctx, a, font.constData(), float(style.size), 3, rgb);
+        const AnnotInfo now = textBoxInfo(ctx, a);
+        if (text != now.text() || style != now.style()) setFreeText(ctx, a, text, style);
         pdf_update_annot(ctx, a);
     });
-}
-
-// Follows break_string() and write_variable_text() in MuPDF's pdf-appearance.c:
-// lines break only at spaces and are 1.2 times the font size apart.
-QSizeF Document::textBoxSize(const QString& text, const TextStyle& style, double width)
-{
-    fz_context* ctx = MuContext::get();
-    const QList<uint> chars = text.toUcs4();
-    std::vector<double> advances(chars.size());
-    const char* name = style.font == QLatin1String("TiRo") ? "Times-Roman"
-                     : style.font == QLatin1String("Cour") ? "Courier" : "Helvetica";
-    fz_font* volatile font = nullptr;
-    fz_try(ctx)
-    {
-        font = fz_new_base14_font(ctx, name);
-        for (qsizetype i = 0; i < chars.size(); ++i) {
-            const int glyph = fz_encode_character(ctx, font, int(chars[i]));
-            advances[i] = style.size * (glyph ? fz_advance_glyph(ctx, font, glyph, 0) : chars[i] >= 0x2E80 ? 1.0 : 0.6);
-        }
-    }
-    fz_always(ctx) { fz_drop_font(ctx, font); }
-    fz_catch(ctx) { fz_report_error(ctx); }
-
-    int lines = 1;
-    double x = 0, word = 0, longest = 0;   // word: since the last space
-    bool canBreak = false;                 // the line has a space
-    for (qsizetype i = 0; i < chars.size(); ++i) {
-        if (chars[i] == '\n') {
-            ++lines;
-            x = word = 0;
-            canBreak = false;
-            continue;
-        }
-        x += advances[i];
-        if (chars[i] == ' ') {
-            word = 0;
-            canBreak = true;
-        } else {
-            word += advances[i];
-            longest = std::max(longest, word);
-        }
-        if (canBreak && x > width) {
-            if (chars[i] != ' ' || i + 1 < chars.size()) ++lines;   // a space at the very end starts no line
-            x = word;
-            canBreak = false;
-        }
-    }
-    return {longest, lines * style.size * 1.2};
 }
 
 void Document::hideAnnot(int page, int index)
@@ -1044,7 +1010,7 @@ QVector<AnnotInfo> Document::annotations(int page, bool withText)
         // MuPDF leaves links, popups and form fields out of this list.
         for (pdf_annot* a = pdf_first_annot(ctx, pp); a; a = pdf_next_annot(ctx, a), ++i) {
             const int type = pdf_annot_type(ctx, a);
-            out.append(AnnotInfo{});
+            out.append(type == PDF_ANNOT_FREE_TEXT ? textBoxInfo(ctx, a) : AnnotInfo{});
             out.last().index = i;
             out.last().type = type;
             out.last().rect = toQ(pdf_bound_annot(ctx, a));
@@ -1052,11 +1018,6 @@ QVector<AnnotInfo> Document::annotations(int page, bool withText)
             out.last().movable = isMovable(type);
             out.last().color = annotColor(ctx, a);
             if (pdf_annot_has_ink_list(ctx, a)) out.last().lineWidth = pdf_annot_border_width(ctx, a);
-            if (type == PDF_ANNOT_FREE_TEXT) {
-                out.last().fontSize = annotFontSize(ctx, a);
-                out.last().font = annotFont(ctx, a);
-                out.last().box = toQ(pdf_annot_rect(ctx, a));
-            }
             if (withText && isTextMarkup(type)) {
                 if (!st) st = textPageLocked(ctx, page);
                 if (char* text = markupText(ctx, st, a)) {
@@ -1154,11 +1115,10 @@ bool Document::setAnnotColor(int page, int index, const QColor& color)
         pdf_annot* a = nthAnnot(ctx, pp, index);
         if (!a) return;
         if (pdf_annot_type(ctx, a) == PDF_ANNOT_FREE_TEXT) {   // /C is the box; the text color is in /DA
-            const char* font = nullptr;
-            float size = 0, old[4];
-            int n = 0;
-            pdf_annot_default_appearance(ctx, a, &font, &size, &n, old);
-            pdf_set_annot_default_appearance(ctx, a, font, size, 3, rgb);
+            const AnnotInfo now = textBoxInfo(ctx, a);
+            TextStyle style = now.style();
+            style.color = color;
+            setFreeText(ctx, a, now.text(), style);
         } else {
             pdf_set_annot_color(ctx, a, 3, rgb);
         }
@@ -1181,11 +1141,10 @@ bool Document::setAnnotFontSize(int page, int index, float size)
     return edit(page, "Change font size", [&](fz_context* ctx, pdf_page* pp) {
         pdf_annot* a = nthAnnot(ctx, pp, index);
         if (!a) return;
-        const char* font = nullptr;
-        float old = 0, color[4] = {0, 0, 0, 0};
-        int n = 0;
-        pdf_annot_default_appearance(ctx, a, &font, &old, &n, color);
-        pdf_set_annot_default_appearance(ctx, a, font, size, n, color);
+        const AnnotInfo now = textBoxInfo(ctx, a);
+        TextStyle style = now.style();
+        style.size = size;
+        setFreeText(ctx, a, now.text(), style);
         pdf_update_annot(ctx, a);
     });
 }

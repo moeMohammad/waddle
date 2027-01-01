@@ -14,6 +14,7 @@ Differences between the apps are listed in [docs/shared-spec.md](docs/shared-spe
   - Moving the box while it's open, by its frame and a tab above it, and dragging a closed one with the text box tool.
   - Font, size and colour of the open or selected box in the toolbar, without closing the box. A change also becomes the default for new boxes.
   - Times and Courier besides Helvetica (`/TiRo` and `/Cour` in `/DA`), and keeping the font of boxes made on Linux.
+  - Bold, italic, underline, bulleted and numbered lists, with toolbar buttons that only show while a box is open or selected, and `⌘B`, `⌘I`, `⌘U`. They go in `/RC` and `/DS` as the spec says (`RichText` on Linux reads and writes them). Until then, check that changing a formatted box from Linux doesn't leave an old `/RC` behind, and that one that is only moved keeps it.
   - One undo step for everything changed while the box was open.
   - Keeping the box open during a zoom, when another window comes to the front, and letting a click beside it only finish it.
 
@@ -21,8 +22,8 @@ Differences between the apps are listed in [docs/shared-spec.md](docs/shared-spe
 
 - A reload collapses outline entries that were expanded.
 - Text boxes, check by hand: typing with an input method, and the color dialog and font list on Wayland while a box is open.
-- In a window too narrow for the whole toolbar, the text box controls end up in its » menu.
-- Text boxes: the editor also breaks lines after hyphens, while MuPDF breaks only at spaces.
+- In a window narrower than about 920 px, the last text box controls still end up in the toolbar's » menu.
+- Text boxes without formatting: the editor also breaks lines after hyphens, while MuPDF breaks only at spaces.
 - Check by hand: smooth scrolling on Wayland, printing to a real printer, cancelling a print, Pages in the system print dialog, leaving full screen from a maximized window, and the prompt for a file changed on disk.
 
 ## Windows
@@ -30,10 +31,11 @@ Differences between the apps are listed in [docs/shared-spec.md](docs/shared-spe
 - Check on a Windows PC: the print dialog's preview, cancelling during it, a print and one that fails partway, which changed and can't run in CI. Then `install.ps1`, and dropping a mail attachment or a zip entry on the window.
 - Text boxes as on Linux (see [Text boxes](docs/shared-spec.md#text-boxes)):
   - Clicking an existing box with the text box tool opens it in place, with the caret there, instead of making a new one. Double-clicking one with the select tool does too, and the "Edit text box" dialog goes away. The page must not draw the box meanwhile (`Document::hideAnnot` on Linux).
-  - Eight resize handles on the open or selected box, never smaller than its text (`Document::textBoxSize` on Linux measures it).
+  - Eight resize handles on the open or selected box, never smaller than its text (`RichText::size` on Linux measures it).
   - Moving the box while it's open, by its frame and a tab above it, and dragging a closed one with the text box tool.
   - Font, size and colour of the open or selected box in the toolbar, without closing the box. A change also becomes the default for new boxes.
   - Times and Courier besides Helvetica (`TiRo` and `Cour` in `/DA`), and sizes up to 96 pt.
+  - Bold, italic, underline, bulleted and numbered lists, with toolbar buttons that only show while a box is open or selected, and `Ctrl+B`, `Ctrl+I`, `Ctrl+U` while typing. They go in `/RC` and `/DS` as the spec says (`RichText` on Linux reads, writes and measures them). Until then, changing the text, color or size of a formatted box from Linux removes its formatting, because MuPDF's setters delete `/RC`. After an undo, MuPDF's font cache must be cleared (`forgetEmbeddedFonts` on Linux), or the next formatted box is garbled.
   - One undo step for everything changed while the box was open. Removing all the text deletes the box.
   - Text that looks the same while typing as on the page, in a box that grows with it. A click beside the box only finishes it.
 - Polish: a resizable sidebar, remembering the window size, hiding the cursor during presentations, and a way to cancel a print.

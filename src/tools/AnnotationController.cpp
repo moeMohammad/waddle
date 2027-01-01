@@ -1,5 +1,6 @@
 #include "AnnotationController.h"
 
+#include "TextBoxEditor.h"
 #include "view/DocumentView.h"
 
 #include <QApplication>
@@ -14,9 +15,6 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollBar>
-#include <QTextBlock>
-#include <QTextEdit>
-#include <QTextFrame>
 #include <QVBoxLayout>
 
 #include <cmath>
@@ -106,29 +104,9 @@ void AnnotationController::editSelectedNote()
 namespace {
 constexpr double kFrameGap = 4;      // logical px between the text and the frame
 constexpr double kHandleSize = 8;
-constexpr int kCaretRoom = 2;
 constexpr double kGrabDistance = 7;  // from the middle of a handle or the frame
 
-// How MuPDF places text in a box: lines are 1.2 font sizes apart, and the first
-// baseline is 0.8 font sizes from the top.
-constexpr double kLineHeight = 1.2;
-constexpr double kFirstBaseline = 0.8;
-// Qt puts the baseline of a fixed-height line at 4/5 of its height.
-constexpr double kEditorShift = kLineHeight * 4 / 5 - kFirstBaseline;
-
-QFont editorFont(const TextStyle& style, double scale)
-{
-    // These names resolve to fonts with the same metrics as the PDF ones.
-    const bool times = style.font == QLatin1String("TiRo"), courier = style.font == QLatin1String("Cour");
-    QFont f(times ? QStringLiteral("Times") : courier ? QStringLiteral("Courier") : QStringLiteral("Helvetica"));
-    f.setStyleHint(times ? QFont::Serif : courier ? QFont::TypeWriter : QFont::SansSerif);
-    f.setHintingPreference(QFont::PreferNoHinting);
-    // Qt rounds the size to whole pixels. The spacing makes up for it, so lines break where they will on the page.
-    const double wanted = style.size * scale;
-    f.setPixelSize(std::max(1, qRound(wanted)));
-    f.setLetterSpacing(QFont::PercentageSpacing, 100 * wanted / f.pixelSize());
-    return f;
-}
+constexpr double kLineHeight = 1.2;  // font sizes, as MuPDF
 
 // As fz_invert_pixmap_luminance does to the page.
 QColor onDarkPage(const QColor& c)
@@ -187,7 +165,7 @@ void AnnotationController::endTextBox()
         r = QRectF(m_boxStart - QPointF(0, line / 2), QSizeF(std::min(m_boxStyle.size * 16, page.width()), line));
     m_boxRect = onPage(r, page);
     m_boxMinHeight = r.height();
-    openEditor(QString());
+    openEditor({});
 }
 
 bool AnnotationController::isTextBox(int page, int index) const
@@ -220,34 +198,18 @@ void AnnotationController::openExisting(int page, int index, const std::optional
     m_moving = false;
     m_boxPage = page;
     m_boxOriginal = box;
-    m_boxOriginalStyle = {box.font, box.fontSize > 0 ? box.fontSize : 12.0, box.color};
+    m_boxOriginalStyle = box.style();
     m_boxStyle = style.value_or(m_boxOriginalStyle);
     m_boxRect = box.box;
     m_boxMinHeight = box.box.height();
     m_doc->hideAnnot(page, index);
-    openEditor(box.contents);
-    m_boxOriginalText = m_editor->toPlainText();   // the editor turns \r into \n, for one
+    openEditor(box.text());
+    m_boxOriginalText = m_editor->text();
 }
 
-void AnnotationController::openEditor(const QString& text)
+void AnnotationController::openEditor(const RichText& text)
 {
-    auto* ed = new QTextEdit(m_view->viewport());
-    // See-through, so that the page looks as it will with the text on it.
-    ed->setFrameShape(QFrame::NoFrame);
-    ed->viewport()->setAutoFillBackground(false);
-    ed->setAcceptRichText(false);
-    ed->setWordWrapMode(QTextOption::WordWrap);
-    ed->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    ed->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    ed->document()->setDocumentMargin(0);
-    ed->document()->setUseDesignMetrics(true);
-    ed->setPlaceholderText(tr("Type here"));
-    ed->setPlainText(text);
-    // Keeps the text as wide as the box, while the editor has room for the caret.
-    QTextFrameFormat frame = ed->document()->rootFrame()->frameFormat();
-    frame.setRightMargin(kCaretRoom + 0.5);   // on average, the width is rounded up by half a pixel
-    ed->document()->rootFrame()->setFrameFormat(frame);
-    ed->moveCursor(QTextCursor::End);
+    auto* ed = new TextBoxEditor(text, m_view->viewport());
     ed->installEventFilter(this);
     m_editor = ed;
     positionEditor();
@@ -256,6 +218,7 @@ void AnnotationController::openEditor(const QString& text)
         positionEditor();
         emit changed();
     });
+    connect(ed, &TextBoxEditor::formatChanged, this, &AnnotationController::textFormatChanged);
     connect(qApp, &QApplication::focusChanged, this, &AnnotationController::onFocusChanged);
     // Qt would otherwise move the focus to the view before it sees a press on the frame.
     m_view->setFocusPolicy(Qt::TabFocus);
@@ -273,17 +236,17 @@ void AnnotationController::focusEditor()
 
 bool AnnotationController::isTextBoxBlank() const
 {
-    return m_editor && m_editor->toPlainText().trimmed().isEmpty();
+    return m_editor && m_editor->text().isBlank();
 }
 
 // Makes the box big enough for its text, which would be cut off otherwise.
 void AnnotationController::fitBox()
 {
     const QRectF page = m_doc->pageBounds(m_boxPage);
-    const QString text = m_editor->toPlainText();
-    const double longestWord = Document::textBoxSize(text, m_boxStyle, page.width()).width();
+    const RichText text = m_editor->text();
+    const double longestWord = text.size(m_boxStyle, page.width()).width();
     m_boxRect.setWidth(std::max(m_boxRect.width(), std::min(longestWord, page.width())));
-    m_boxRect.setHeight(std::max(m_boxMinHeight, Document::textBoxSize(text, m_boxStyle, m_boxRect.width()).height()));
+    m_boxRect.setHeight(std::max(m_boxMinHeight, text.size(m_boxStyle, m_boxRect.width()).height()));
     m_boxRect = onPage(m_boxRect, page);
 }
 
@@ -291,25 +254,14 @@ void AnnotationController::positionEditor()
 {
     if (!m_editor) return;
     const double scale = m_view->logicalScale();
-    const QFont f = editorFont(m_boxStyle, scale);
-    if (m_editor->font() != f) m_editor->setFont(f);
-    const QColor color = m_view->darkMode() ? onDarkPage(m_boxStyle.color) : m_boxStyle.color;
-    QPalette pal = m_editor->palette();
-    if (pal.color(QPalette::Text) != color) {
-        pal.setColor(QPalette::Text, color);
-        QColor faint = color;
-        faint.setAlpha(110);
-        pal.setColor(QPalette::PlaceholderText, faint);
-        m_editor->setPalette(pal);
-    }
-    applyLineHeight();
+    m_editor->setLook(m_boxStyle, scale, m_view->darkMode() ? onDarkPage(m_boxStyle.color) : m_boxStyle.color);
 
     // Upright and at its real size even on a rotated page, where the box itself is sideways.
     QRectF r(QPointF(), m_boxRect.size() * scale);
     r.moveCenter(m_view->pageRectToView(m_boxPage, m_boxRect).center());
-    const int shift = qRound(kEditorShift * m_boxStyle.size * scale);
+    const int shift = m_editor->topShift();
     const QPoint topLeft(qRound(r.left()), qRound(r.top()) - shift);
-    const int width = qCeil(r.width()) + kCaretRoom;
+    const int width = qCeil(r.width()) + TextBoxEditor::kCaretRoom;
     m_editor->resize(width, m_editor->height());   // the text height depends on it
     const int height = std::max(qCeil(r.height()) + shift, qCeil(m_editor->document()->size().height()));
     m_editor->setGeometry(QRect(topLeft, QSize(width, height)));
@@ -317,37 +269,22 @@ void AnnotationController::positionEditor()
     m_editor->setMask(QRegion(0, shift, width, height - shift));
 }
 
-void AnnotationController::applyLineHeight()
-{
-    QTextDocument* doc = m_editor->document();
-    const double height = m_boxStyle.size * m_view->logicalScale() * kLineHeight;
-    const QTextBlockFormat now = doc->firstBlock().blockFormat();
-    if (now.lineHeightType() == QTextBlockFormat::FixedHeight && qFuzzyCompare(now.lineHeight(), height)) return;
-    QTextBlockFormat format;
-    format.setLineHeight(height, QTextBlockFormat::FixedHeight);
-    const QSignalBlocker blocker(m_editor);   // the text stays the same
-    QTextCursor all(doc);
-    all.select(QTextCursor::Document);
-    all.mergeBlockFormat(format);
-    doc->clearUndoRedoStacks();   // or Ctrl+Z would undo the line height, not the typing
-}
-
 void AnnotationController::commitTextBox()
 {
     if (!m_editor) return;
-    const QString text = m_editor->toPlainText();
-    const bool blank = text.trimmed().isEmpty();
+    const RichText text = m_editor->text();
+    const bool blank = text.isBlank();
     const int index = m_boxOriginal.index;
     closeEditor();
     bool ok = true;
     if (index < 0) {
         if (!blank) ok = m_doc->addFreeText(m_boxPage, m_boxRect, text, m_boxStyle);
-    } else if (blank && !m_boxOriginalText.trimmed().isEmpty()) {
+    } else if (blank && !m_boxOriginalText.isBlank()) {
         ok = m_doc->deleteAnnot(m_boxPage, index);
     } else {
         const bool sameText = text == m_boxOriginalText;
         if (!sameText || m_boxRect != m_boxOriginal.box || m_boxStyle != m_boxOriginalStyle)
-            ok = m_doc->editFreeText(m_boxPage, index, m_boxRect, sameText ? m_boxOriginal.contents : text, m_boxStyle);
+            ok = m_doc->editFreeText(m_boxPage, index, m_boxRect, sameText ? m_boxOriginal.text() : text, m_boxStyle);
     }
     m_doc->showAnnots();   // after the edit, or the old text would flash up
     if (!ok) reportFailure(m_view, m_doc.get());
@@ -362,7 +299,7 @@ void AnnotationController::cancelTextBox()
 
 void AnnotationController::closeEditor()
 {
-    QTextEdit* ed = m_editor;
+    TextBoxEditor* ed = m_editor;
     m_editor.clear();   // guard against re-entry via focus changes
     m_boxDrag.active = false;
     ed->disconnect(this);
@@ -412,8 +349,7 @@ bool AnnotationController::eventFilter(QObject* watched, QEvent* event)
 std::optional<TextStyle> AnnotationController::textStyle() const
 {
     if (m_editor) return m_boxStyle;
-    if (m_selInfo.type == PDF_ANNOT_FREE_TEXT)
-        return TextStyle{m_selInfo.font, m_selInfo.fontSize > 0 ? m_selInfo.fontSize : 12.0, m_selInfo.color};
+    if (m_selInfo.type == PDF_ANNOT_FREE_TEXT) return m_selInfo.style();
     return {};
 }
 
@@ -430,6 +366,19 @@ void AnnotationController::setTextStyle(const TextStyle& style)
     fitBox();
     positionEditor();
     emit changed();
+}
+
+bool AnnotationController::hasTextFormat(TextFormat format) const
+{
+    if (m_editor) return m_editor->has(format);
+    return m_selInfo.type == PDF_ANNOT_FREE_TEXT && m_selInfo.text().has(format);
+}
+
+void AnnotationController::toggleTextFormat(TextFormat format)
+{
+    const bool closed = !m_editor;
+    if (closed && m_selInfo.type == PDF_ANNOT_FREE_TEXT) openExisting(m_selPage, m_selInfo.index, {});
+    if (m_editor) m_editor->toggle(format, closed);
 }
 
 // ---------------------------------------------------------------- text box frame
@@ -526,15 +475,15 @@ void AnnotationController::updateBoxDrag(QPointF pos)
         m_boxRect = onPage(r.translated(d), page);
     } else {
         // No smaller than its text.
-        const QString text = m_editor->toPlainText();
+        const RichText text = m_editor->text();
         const double line = m_boxStyle.size * kLineHeight;
-        const double minWidth = std::max(line, Document::textBoxSize(text, m_boxStyle, page.width()).width());
+        const double minWidth = std::max(line, text.size(m_boxStyle, page.width()).width());
         if (h.x() < 0) r.setLeft(std::min(std::max(r.left() + d.x(), page.left()), r.right() - minWidth));
         if (h.x() > 0) r.setRight(std::max(std::min(r.right() + d.x(), page.right()), r.left() + minWidth));
         if (h.y() < 0) r.setTop(std::min(std::max(r.top() + d.y(), page.top()), r.bottom() - line));
         if (h.y() > 0) r.setBottom(std::max(std::min(r.bottom() + d.y(), page.bottom()), r.top() + line));
         if (h.y()) m_boxMinHeight = r.height();
-        const double height = std::max(m_boxMinHeight, Document::textBoxSize(text, m_boxStyle, r.width()).height());
+        const double height = std::max(m_boxMinHeight, text.size(m_boxStyle, r.width()).height());
         if (h.y() < 0) r.setTop(r.bottom() - height);   // the other side stays where it is
         else r.setHeight(height);
         m_boxRect = onPage(r, page);

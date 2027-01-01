@@ -11,7 +11,7 @@
 
 class DocumentView;
 class QPainter;
-class QTextEdit;
+class TextBoxEditor;
 
 // Creates, selects, moves and deletes annotations for one view. Strokes and
 // drags are previewed in Qt and committed to MuPDF once, on release.
@@ -51,6 +51,9 @@ public:
     // The open or selected text box. Changing a selected one opens it.
     std::optional<TextStyle> textStyle() const;
     void setTextStyle(const TextStyle& style);
+    // Bold, lists and so on: of what is selected in the open box, or of all of a selected box.
+    bool hasTextFormat(TextFormat format) const;
+    void toggleTextFormat(TextFormat format);
     // Widgets with this property (and their popups) can take the focus without closing the editor.
     static constexpr const char* kKeepsTextBoxOpen = "keepsTextBoxOpen";
 
@@ -90,15 +93,15 @@ signals:
     void changed();
     void textBoxEditingChanged();   // an overlay editor opened or closed
     void textStyleChanged();        // textStyle() is another box's now, or nobody's
+    void textFormatChanged();       // hasTextFormat() may return something else
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    void openEditor(const QString& text);
+    void openEditor(const RichText& text);
     void openExisting(int page, int index, const std::optional<TextStyle>& style);
     void closeEditor();
-    void applyLineHeight();
     void fitBox();
     void onFocusChanged(QWidget* old, QWidget* now);
     void paintBoxFrame(QPainter& p);
@@ -124,9 +127,9 @@ private:
     QRectF m_boxRect;
     double m_boxMinHeight = 0;      // as the user made it; the text can need more
     TextStyle m_boxStyle;
-    QPointer<QTextEdit> m_editor;
+    QPointer<TextBoxEditor> m_editor;
     AnnotInfo m_boxOriginal;        // index -1 for a new box
-    QString m_boxOriginalText;      // as the editor shows it
+    RichText m_boxOriginalText;     // as the editor shows it
     TextStyle m_boxOriginalStyle;
     struct {
         bool active = false;

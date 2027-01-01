@@ -21,6 +21,7 @@ class QLabel;
 class QLineEdit;
 class QMenu;
 class QTabWidget;
+class QToolBar;
 class QToolButton;
 
 class MainWindow : public QMainWindow {
@@ -51,6 +52,7 @@ protected:
     void closeEvent(QCloseEvent* e) override;
     void dragEnterEvent(QDragEnterEvent* e) override;
     void dropEvent(QDropEvent* e) override;
+    void resizeEvent(QResizeEvent* e) override;
 
 private:
     void createActions();
@@ -79,6 +81,8 @@ private:
     void changeTextStyle(const std::function<void(TextStyle&)>& change);
     void setTextColor(const QColor& color);
     void focusTextBox();
+    void updateTextFormatButtons();
+    void makeRoomInToolBar();
     void startPresentation(bool fromCurrent);
     void toggleFullScreen();
     void openDialog();
@@ -98,9 +102,12 @@ private:
     QComboBox* m_zoomBox;
     QComboBox* m_fontBox;
     QAction* m_fontAction;
+    QHash<TextFormat, QAction*> m_formatActions;   // bold, lists and so on
     QToolButton* m_colorButton;
     QMenu* m_textColorMenu;
     QDoubleSpinBox* m_widthBox;
+    QToolBar* m_toolBar;
+    QList<QAction*> m_toolBarActions;              // all of them, in order
     QLabel* m_permanentStatus;
 
     // actions

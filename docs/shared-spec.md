@@ -40,6 +40,7 @@ Waddle is one product built as separate native apps that share no code. This fil
 | Resize a text box with handles, and move it while typing | Yes | No, moving only, with the select tool | No, moving only, with the select tool |
 | Font, size and colour of the open text box in the toolbar | Yes | No | No |
 | Text box font: Helvetica, Times or Courier | Yes | No, always Helvetica | No, always Helvetica |
+| Bold, italic, underline, bulleted and numbered lists in text boxes | Yes | No | No |
 | Undo and redo for annotations | Yes | Yes | Yes |
 | Export annotations to Markdown | Yes | Yes | Yes |
 | Save, Save As, unsaved-changes prompts | Yes | Yes | Yes |
@@ -83,6 +84,12 @@ This is the contract that lets a file annotated in one app open correctly in ano
 - The types Waddle creates are `Highlight`, `Underline`, `StrikeOut`, `Text` (sticky note), `FreeText` (text box) and `Ink` (pen).
 - Text markup must include **QuadPoints**, or other readers won't show it.
 - Text boxes use a standard PDF font so they look the same everywhere. `/DA` holds the font, size and colour, such as `/Helv 12 Tf 0 0 0 rg`. The font is `Helv` (Helvetica, the default), `TiRo` (Times) or `Cour` (Courier), the only text fonts MuPDF draws from `/DA`.
+- A text box with bold, italic or underlined text or a list also has the PDF standard's rich text. A box without any has neither of these keys:
+  - `/RC` is XHTML: a `<body>` with one `<p>` per line and `<span style="…">` around text with `font-weight:bold`, `font-style:italic` or `text-decoration:underline`. An empty line is `<p>&#160;</p>`.
+  - `/DS` is the style of the whole box, such as `font-family:Helvetica;font-size:12.00pt;color:#000000`, with the family `Helvetica`, `Times` or `Courier`. It says the same as `/DA`, and the `<body>` repeats it.
+  - A list item has its marker as text, `• ` or `1. `, and a hanging indent: `<p style="margin-left:18.00pt;text-indent:-7.56pt">• item</p>`. The negative `text-indent` is the marker's width, and is how an app recognises an item. All items of a box have the same `margin-left`: 1.5 font sizes, or the widest marker if that is more.
+  - `/Contents` always has the same text without formatting, with the markers and one line per paragraph. If the two differ, `/Contents` wins: another program changed it.
+  - Moving or resizing a box from another program leaves its `/RC` and `/DS` alone.
 - Line breaks in annotation text are stored as `\n`.
 - Annotation geometry is stored in PDF page space, in points.
 - Links, form widgets and popups are never erased, moved or deleted. macOS edits only the six types above, while Linux and Windows also edit types such as squares, stamps and carets that other tools created.
@@ -130,6 +137,9 @@ How they work, currently on Linux only where the feature table says so:
 - An open box has a frame with eight resize handles and a tab to move it by; dragging the frame moves it as well. A box that is only selected has the same handles.
 - A box never gets smaller than its text or leaves the page, and it grows while the user types.
 - While a box is open or selected, the toolbar shows its font, size and colour. A change applies to that box and becomes the default for new ones.
+- Buttons for bold, italic, underline, bulleted list and numbered list are in the toolbar only while a box is open or selected. They show what the selection or the caret has. Bold, italic and underline apply to the selection, otherwise to the word around the caret, otherwise to what is typed next. Lists apply to the selected lines. For a box that is only selected, everything applies to all of its text.
+- `Ctrl+B`, `Ctrl+I` and `Ctrl+U` (`⌘B`, `⌘I`, `⌘U`) do the same while typing in a box. Elsewhere `Ctrl+B` stays the bookmark.
+- Enter continues a list, and Enter on an empty item ends it. Backspace at the start of an item takes it out of the list. Numbers follow from the order, and go on after a line in between that is no item.
 - A click beside the box or `Ctrl+Enter` (`⌘Return`) finishes it, and Esc gives the changes up. All changes made while it was open are one undo step. Removing all the text deletes the box.
 
 Default colours have drifted between the apps and should be aligned. Windows uses the Linux values:
@@ -160,7 +170,7 @@ Each app follows its platform's conventions, so these differ on purpose. Windows
 | Rotate right / left | `Ctrl+R` / `Ctrl+Shift+R` | `⌘R` / `⌘L` |
 | Go to page | `Ctrl+G` | `⌥⌘G` |
 | Back / forward | `Alt+Left` / `Alt+Right` | `⌘[` / `⌘]` |
-| Bookmark | `Ctrl+B` | `⌘D` |
+| Bookmark | `Ctrl+B` (bold while typing in a text box on Linux) | `⌘D` |
 | Dark pages | `Ctrl+D` | `⇧⌘D` |
 | Sidebar | `F4` | `⌃⌘S` |
 | Full screen | `F11` | `⌃⌘F` |

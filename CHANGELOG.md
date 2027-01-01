@@ -8,12 +8,14 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 
 - Linux: text boxes have handles to resize them and a frame to move them, while you type or when they're selected.
 - Linux: the toolbar shows the font, colour and size of the text box you're typing in or have selected, and changes it right away. Helvetica, Times and Courier are available, and sizes go up to 96 pt.
+- Linux: bold, italic, underlined text, and bulleted and numbered lists in text boxes. Their buttons are in the toolbar while a text box is open or selected, and `Ctrl+B`, `Ctrl+I` and `Ctrl+U` work while you type.
 
 ### Changed
 
 - Linux: clicking an existing text box with the text box tool edits it in place instead of making a new one. Double-clicking one in Select mode does too.
 - Linux: text looks the same while you type as it does on the page afterwards, and the box grows with it, so no text is cut off.
 - Linux: an open text box stays open when you switch to another window, and a click beside it finishes it without starting a new one.
+- Linux: in a narrow window, the toolbar hides buttons that are also in the menus while a text box is open, so that the text controls stay in view.
 
 ## [0.2.3] - 2026-12-26
 

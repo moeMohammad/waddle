@@ -365,7 +365,7 @@ void MainWindow::createMenus()
 
 void MainWindow::createToolBar()
 {
-    QToolBar* tb = addToolBar(tr("Main"));
+    QToolBar* tb = m_toolBar = addToolBar(tr("Main"));
     tb->setObjectName("mainToolbar");
     tb->setMovable(false);
     tb->setIconSize(QSize(20, 20));
@@ -484,6 +484,26 @@ void MainWindow::createToolBar()
         m_textColorMenu->addAction(QIcon(colorDot(color)), name, this, [this, color = color] { setTextColor(color); });
     m_textColorMenu->addSeparator();
     m_textColorMenu->addAction(tr("More Colors…"), this, &MainWindow::chooseToolColor);
+
+    // Only there while a text box is open or selected.
+    const auto addFormat = [this, tb](TextFormat format, const char* icon, const QString& text, QKeySequence::StandardKey key) {
+        QAction* a = tb->addAction(themeIcon({icon}), text, this, [this, format] {
+            if (auto* t = currentTab()) t->view()->annotations()->toggleTextFormat(format);
+            updateTextFormatButtons();
+            focusTextBox();
+        });
+        a->setCheckable(true);
+        // The editor handles the keys: outside of it they mean something else, such as Ctrl+B.
+        if (key != QKeySequence::UnknownKey)
+            a->setToolTip(QStringLiteral("%1 (%2)").arg(text, QKeySequence(key).toString(QKeySequence::NativeText)));
+        m_formatActions.insert(format, a);
+    };
+    addFormat(TextFormat::Bold, "format-text-bold", tr("Bold"), QKeySequence::Bold);
+    addFormat(TextFormat::Italic, "format-text-italic", tr("Italic"), QKeySequence::Italic);
+    addFormat(TextFormat::Underline, "format-text-underline", tr("Underline"), QKeySequence::Underline);
+    addFormat(TextFormat::BulletedList, "format-list-unordered", tr("Bulleted List"), QKeySequence::UnknownKey);
+    addFormat(TextFormat::NumberedList, "format-list-ordered", tr("Numbered List"), QKeySequence::UnknownKey);
+
     // Choosing a font, size or color leaves the text box open.
     for (QWidget* w : std::initializer_list<QWidget*>{m_fontBox, m_colorButton, m_widthBox})
         w->setProperty(AnnotationController::kKeepsTextBoxOpen, true);
@@ -493,7 +513,54 @@ void MainWindow::createToolBar()
     tb->addSeparator();
     tb->addAction(m_find);
     tb->addAction(m_presentStart);
+    m_toolBarActions = tb->actions();
     updateColorButton();
+}
+
+// Keeps the text box controls out of the toolbar's overflow menu, where choosing something
+// would close the box. What makes room for them is in the menus too.
+void MainWindow::makeRoomInToolBar()
+{
+    const QList<QAction*> shown = m_toolBar->actions();
+    QList<QAction*> wanted = m_toolBarActions;
+    if (textBoxStyle()) {
+        const auto widthOf = [this](QAction* a) {
+            const QWidget* w = m_toolBar->widgetForAction(a);
+            return w && a->isVisible() ? std::min(w->sizeHint().width(), w->maximumWidth()) : 0;
+        };
+        // Those that were taken out have no widget to measure. They are all buttons with an icon.
+        const int button = widthOf(m_undo);
+        const QAction* last = m_formatActions.value(TextFormat::NumberedList);
+        int needed = m_toolBar->style()->pixelMetric(QStyle::PM_ToolBarExtensionExtent) + 2 * button / 3;
+        for (QAction* a : std::as_const(m_toolBarActions)) {
+            needed += shown.contains(a) ? widthOf(a) : button;
+            if (a == last) break;
+        }
+        for (QAction* a : {m_rotateCcw, m_rotateCw, m_print, m_goBack, m_goForward, m_zoomOut, m_zoomIn, m_sidebar, m_open}) {
+            if (needed <= width()) break;
+            needed -= shown.contains(a) ? widthOf(a) : button;
+            wanted.removeOne(a);
+        }
+        for (qsizetype i = wanted.size() - 1; i >= 0; --i)   // no separators without buttons between them
+            if (wanted[i]->isSeparator() && (i == 0 || wanted[i - 1]->isSeparator())) wanted.removeAt(i);
+    }
+    if (wanted == shown) return;
+    QAction* next = nullptr;
+    for (qsizetype i = m_toolBarActions.size() - 1; i >= 0; --i) {
+        QAction* a = m_toolBarActions[i];
+        if (!wanted.contains(a)) {
+            m_toolBar->removeAction(a);
+            continue;
+        }
+        if (!shown.contains(a)) m_toolBar->insertAction(next, a);
+        next = a;
+    }
+}
+
+void MainWindow::resizeEvent(QResizeEvent* e)
+{
+    QMainWindow::resizeEvent(e);
+    makeRoomInToolBar();
 }
 
 // ---------------------------------------------------------------- tabs
@@ -574,6 +641,9 @@ bool MainWindow::openFile(const QString& path, const Settings::FileState& state)
     });
     connect(v->annotations(), &AnnotationController::textStyleChanged, this, [this, tab] {
         if (tab == currentTab()) updateColorButton();
+    });
+    connect(v->annotations(), &AnnotationController::textFormatChanged, this, [this, tab] {
+        if (tab == currentTab()) updateTextFormatButtons();
     });
     connect(tab->document(), &Document::undoStateChanged, this, [this, tab] {
         if (tab == currentTab()) updateActions();
@@ -790,6 +860,17 @@ void MainWindow::updateColorButton()
     m_widthBox->setSingleStep(text ? 1 : 0.5);
     const double value = text ? style.size : ToolOptions::instance().penWidth;
     if (m_widthBox->value() != value) m_widthBox->setValue(value);   // it would rewrite a number being typed
+
+    for (QAction* a : std::as_const(m_formatActions)) a->setVisible(textBoxStyle().has_value());
+    updateTextFormatButtons();
+    makeRoomInToolBar();
+}
+
+void MainWindow::updateTextFormatButtons()
+{
+    const auto* t = currentTab();
+    for (auto it = m_formatActions.cbegin(); it != m_formatActions.cend(); ++it)
+        it.value()->setChecked(t && t->view()->annotations()->hasTextFormat(it.key()));
 }
 
 // For the open or selected text box, and for new ones.

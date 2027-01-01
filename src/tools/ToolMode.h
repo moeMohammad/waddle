@@ -40,6 +40,9 @@ struct TextStyle {
     bool operator==(const TextStyle&) const = default;
 };
 
+// What parts of a text box can have.
+enum class TextFormat { Bold, Italic, Underline, BulletedList, NumberedList };
+
 // Options shared by every view (one set per application).
 struct ToolOptions {
     QHash<int, QColor> colors{
