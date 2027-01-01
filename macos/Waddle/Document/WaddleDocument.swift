@@ -77,11 +77,16 @@ final class WaddleDocument: NSDocument {
             defer { Self.rotate(pdf, by: viewRotation) }
             let keeps = savingKeepsProtection
             if usesAES256Reencryption, let enc = aes256Encryption, let fek = aes256FEK {
-                guard let raw = pdf.dataRepresentation(),
-                      let encrypted = PDFClassicReencryptor.reencrypt(
-                          pdfKitData: raw, encryption: enc, fileEncryptionKey: fek, unlockPassword: password ?? ""
-                      ) else { return nil }
+                guard let raw = pdf.dataRepresentation() else { return nil }
+                let patched = PDFFreeTextPatcher.patch(pdfKitData: raw, for: pdf)
+                guard let encrypted = PDFClassicReencryptor.reencrypt(
+                    pdfKitData: patched, encryption: enc, fileEncryptionKey: fek, unlockPassword: password ?? ""
+                ) else { return nil }
                 return .some(encrypted)
+            }
+            if !pdf.isEncrypted, PDFFreeTextPatcher.hasFreeText(in: pdf),
+               let patched = PDFFreeTextPatcher.dataRepresentation(of: pdf) {
+                return .some(patched)
             }
             return pdf.write(to: url, withOptions: keeps ? nil : replacementProtection) ? .some(nil) : nil
         }

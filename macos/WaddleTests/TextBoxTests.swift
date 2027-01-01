@@ -130,7 +130,7 @@ final class TextBoxTests: XCTestCase {
 
         let url = TestPDF.tempURL("textbox-roundtrip")
         defer { try? FileManager.default.removeItem(at: url) }
-        XCTAssertTrue(loaded.write(to: url))
+        XCTAssertTrue(PDFFreeTextPatcher.write(loaded, to: url))
 
         let back = try XCTUnwrap(PDFDocument(data: try Data(contentsOf: url)))
         FreeTextAnnotation.installDelegate(on: back)
@@ -219,7 +219,7 @@ final class TextBoxTests: XCTestCase {
         let ds = "font-family:Times;font-size:12.00pt;color:#000000"
         let rc = "<?xml version=\"1.0\"?><body xmlns=\"http://www.w3.org/1999/xhtml\" xfa:APIVersion=\"Acrobat:11.0.0\"><p><span style=\"font-weight:bold\">Keep</span></p></body>"
         let pdf = rawPDFWithFreeText(contents: "Keep", da: "/TiRo 12 Tf 0 0 0 rg", ds: ds, rc: rc)
-        let (doc, view, _) = try open(pdf)
+        let (doc, view, url) = try open(pdf)
         let (page, box) = try firstAnnotation(doc.pdf)
 
         // 1. Move while open via drag tab: must preserve exact /RC and /DS.
@@ -232,7 +232,8 @@ final class TextBoxTests: XCTestCase {
         view.endEditing()
         XCTAssertGreaterThan(box.bounds.minX, 95)
 
-        let afterMove = try TestPDF.roundTrip(try XCTUnwrap(doc.pdf))
+        try doc.write(to: url, ofType: "com.adobe.pdf")
+        let afterMove = try XCTUnwrap(PDFDocument(data: try Data(contentsOf: url)))
         FreeTextAnnotation.installDelegate(on: afterMove)
         let movedAnnot = try firstAnnotation(afterMove).annotation
         XCTAssertEqual(AnnotationFactory.rawRC(of: movedAnnot), rc)
@@ -242,12 +243,29 @@ final class TextBoxTests: XCTestCase {
         view.selected = (box, page)
         view.toggleTextBoxFormat(.bold)
         view.endEditing()
-        let afterPlain = try TestPDF.roundTrip(try XCTUnwrap(doc.pdf))
+        try doc.write(to: url, ofType: "com.adobe.pdf")
+        let afterPlain = try XCTUnwrap(PDFDocument(data: try Data(contentsOf: url)))
         FreeTextAnnotation.installDelegate(on: afterPlain)
         let plainAnnot = try firstAnnotation(afterPlain).annotation
         XCTAssertNil(AnnotationFactory.rawRC(of: plainAnnot), "editing to plain must remove /RC")
         XCTAssertNil(AnnotationFactory.rawDS(of: plainAnnot), "editing to plain must remove /DS")
         XCTAssertEqual(AnnotationFactory.textBoxStyle(of: plainAnnot).font, .times)
+
+        // 3. Direct patcher check: restores /TiRo, /DS and Unicode /RC even when PDFKit wrote /Helvetica and omitted them.
+        let mangled = TestPDF.withTextBox(defaultAppearance: "/Helvetica 16 Tf 1 0 0 rg")
+        let mangledData = try XCTUnwrap(mangled.dataRepresentation())
+        let unicodeRC = "<?xml version=\"1.0\"?><body xmlns=\"http://www.w3.org/1999/xhtml\"><p>\u{2022} Caf\u{00E9}</p></body>"
+        let repaired = PDFFreeTextPatcher.apply([
+            PDFFreeTextPatcher.Patch(pageIndex: 0, rect: NSRect(x: 72, y: 500, width: 200, height: 40),
+                                     contents: "Text", da: "1.000 0.000 0.000 rg /TiRo 16 Tf",
+                                     ds: "font-family:Times;font-size:16.00pt;color:#ff0000", rc: unicodeRC),
+        ], to: mangledData)
+        let repairedDoc = try XCTUnwrap(PDFDocument(data: repaired))
+        FreeTextAnnotation.installDelegate(on: repairedDoc)
+        let repairedBox = try firstAnnotation(repairedDoc).annotation
+        XCTAssertEqual(AnnotationFactory.textBoxStyle(of: repairedBox).font, .times)
+        XCTAssertEqual(AnnotationFactory.rawDS(of: repairedBox), "font-family:Times;font-size:16.00pt;color:#ff0000")
+        XCTAssertEqual(AnnotationFactory.rawRC(of: repairedBox), unicodeRC)
     }
 
     private func rawPDFWithFreeText(contents: String, da: String, ds: String, rc: String) -> PDFDocument {

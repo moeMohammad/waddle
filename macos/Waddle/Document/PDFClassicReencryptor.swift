@@ -3,7 +3,7 @@ import Foundation
 /// Re-encrypts PDFKit's classic-xref output with AES-256-CBC while preserving the original `/Encrypt`
 /// dictionary verbatim, keeping both user and owner passwords and all permissions intact.
 nonisolated enum PDFClassicReencryptor {
-    private struct ParsedClassicPDF {
+    struct ParsedClassicPDF {
         let objects: [Int: PDFScanner.XRefEntry]
         let trailerEntries: [PDFScanner.DictEntry]
     }
@@ -237,7 +237,7 @@ nonisolated enum PDFClassicReencryptor {
         return PDFScanner.slice(data, start..<end)
     }
 
-    private static func readIndirectInt(in data: Data, at offset: Int, objNum: Int, genNum: Int) -> Int? {
+    static func readIndirectInt(in data: Data, at offset: Int, objNum: Int, genNum: Int) -> Int? {
         var scanner = PDFScanner(data: data, pos: offset)
         scanner.skipWhitespaceAndComments()
         guard let header = scanner.parseIndirectHeader(),
@@ -251,7 +251,7 @@ nonisolated enum PDFClassicReencryptor {
         return Int(value)
     }
 
-    private static func parseClassicPDF(_ data: Data) -> ParsedClassicPDF? {
+    static func parseClassicPDF(_ data: Data) -> ParsedClassicPDF? {
         guard var xrefOffset = PDFScanner.lastStartXRefOffset(in: data) else { return nil }
         var visited: Set<Int> = []
         var objects: [Int: PDFScanner.XRefEntry] = [:]
@@ -276,7 +276,7 @@ nonisolated enum PDFClassicReencryptor {
         return ParsedClassicPDF(objects: objects, trailerEntries: trailerEntries)
     }
 
-    private static func buildHeader(from source: Data) -> Data {
+    static func buildHeader(from source: Data) -> Data {
         var header = "%PDF-1.7"
         if source.count >= 8,
            let line = String(data: source.prefix(8), encoding: .ascii),
@@ -291,7 +291,7 @@ nonisolated enum PDFClassicReencryptor {
         return out
     }
 
-    private static func appendXRefTable(to out: inout Data, size: Int, offsets: [Int: (offset: Int, gen: Int)]) {
+    static func appendXRefTable(to out: inout Data, size: Int, offsets: [Int: (offset: Int, gen: Int)]) {
         let freeNums = (1..<size).filter { offsets[$0] == nil }
         var nextFree: [Int: Int] = [0: freeNums.first ?? 0]
         for (idx, num) in freeNums.enumerated() {

@@ -1048,11 +1048,12 @@ final class FeatureTests: XCTestCase {
         let clipView = scrollView.contentView
         let maxX = max(0, (view.documentView?.frame.width ?? 0) - clipView.bounds.width)
         let maxY = max(0, (view.documentView?.frame.height ?? 0) - clipView.bounds.height)
-        let midOrigin = NSPoint(x: maxX / 2, y: maxY / 2)
+        let midOrigin = NSPoint(x: (maxX / 2).rounded(), y: (maxY / 2).rounded())
 
-        func resetToMiddle() {
+        func resetToMiddle() -> NSPoint {
             clipView.scroll(to: midOrigin)
             scrollView.reflectScrolledClipView(clipView)
+            return clipView.bounds.origin
         }
 
         func wheel(dy: Int32, dx: Int32 = 0, units: CGScrollEventUnit = .line, flags: CGEventFlags = []) throws -> NSEvent {
@@ -1068,10 +1069,10 @@ final class FeatureTests: XCTestCase {
         XCTAssertFalse(view.handleScrollWheel(try wheel(dy: -2)))
 
         // Measure native AppKit scroll direction for wheel down (dy = -2).
-        resetToMiddle()
+        let nativeStart = resetToMiddle()
         scrollView.scrollWheel(with: try wheel(dy: -2))
-        let nativeDownSign = (clipView.bounds.origin.y - midOrigin.y) > 0 ? 1.0 : -1.0
-        XCTAssertNotEqual(clipView.bounds.origin.y, midOrigin.y)
+        let nativeDownSign = (clipView.bounds.origin.y - nativeStart.y) > 0 ? 1.0 : -1.0
+        XCTAssertNotEqual(clipView.bounds.origin.y, nativeStart.y)
 
         // Trackpad / precision scrolling is NEVER intercepted, even at 300% or 25%.
         for pct in [25, 300] {
@@ -1084,11 +1085,11 @@ final class FeatureTests: XCTestCase {
         // Discrete wheel scales proportionally across 50%, 200%, 300% and matches native direction.
         func measureVerticalDelta(percent: Int, dy: Int32) throws -> CGFloat {
             Preferences.wheelSpeedPercent = percent
-            resetToMiddle()
+            let start = resetToMiddle()
             let event = try wheel(dy: dy)
             XCTAssertFalse(event.hasPreciseScrollingDeltas)
             XCTAssertTrue(view.handleScrollWheel(event))
-            return clipView.bounds.origin.y - midOrigin.y
+            return clipView.bounds.origin.y - start.y
         }
 
         let down50 = try measureVerticalDelta(percent: 50, dy: -2)
@@ -1103,10 +1104,10 @@ final class FeatureTests: XCTestCase {
 
         // Shift+wheel scrolls horizontally.
         Preferences.wheelSpeedPercent = 200
-        resetToMiddle()
+        let shiftStart = resetToMiddle()
         XCTAssertTrue(view.handleScrollWheel(try wheel(dy: -2, flags: .maskShift)))
-        XCTAssertEqual(clipView.bounds.origin.y, midOrigin.y, accuracy: 0.01)
-        XCTAssertGreaterThan(clipView.bounds.origin.x, midOrigin.x)
+        XCTAssertEqual(clipView.bounds.origin.y, shiftStart.y, accuracy: 0.01)
+        XCTAssertGreaterThan(clipView.bounds.origin.x, shiftStart.x)
 
         // ⌘+wheel still zooms rather than scrolling when wheel speed != 100%.
         let beforeZoom = view.scaleFactor

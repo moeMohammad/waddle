@@ -83,6 +83,23 @@ enum AnnotationFactory {
 
     // MARK: FreeText & RichText
 
+    private final class AppliedBoxMetadata {
+        let da: String
+        let ds: String?
+        let rc: String?
+
+        init(da: String, ds: String?, rc: String?) {
+            self.da = da
+            self.ds = ds
+            self.rc = rc
+        }
+    }
+
+    /// Authoritative `/DA`, `/DS`, `/RC` after `AnnotationFactory.apply` runs on any `PDFAnnotation`
+    /// (including plain `PDFAnnotation` instances not backed by `FreeTextAnnotation`, so `rawDA/DS/RC`
+    /// never fall back to a stale `CGPDFPage` dictionary after an edit).
+    private static let appliedOverrides = NSMapTable<PDFAnnotation, AppliedBoxMetadata>.weakToStrongObjects()
+
     static let textFontName = "Helvetica"
     static let textFontSize: CGFloat = 12
 
@@ -106,10 +123,11 @@ enum AnnotationFactory {
         a.font = style.font.nsFont(size: style.size)
         a.fontColor = style.nsColor
         // Put the colour operator first so PDFKit never writes /DA as a PDF name.
-        a.setValue(style.defaultAppearanceString as NSString, forAnnotationKey: .defaultAppearance)
-        if richText.isFormatted {
-            let ds = style.defaultStyleString
-            let rc = richText.xhtml(style: style)
+        let da = style.defaultAppearanceString
+        let ds = richText.isFormatted ? style.defaultStyleString : nil
+        let rc = richText.isFormatted ? richText.xhtml(style: style) : nil
+        a.setValue(da as NSString, forAnnotationKey: .defaultAppearance)
+        if let ds, let rc {
             a.setValue(ds as NSString, forAnnotationKey: FreeTextAnnotation.dsKey)
             a.setValue(rc as NSString, forAnnotationKey: FreeTextAnnotation.rcKey)
         } else {
@@ -117,11 +135,12 @@ enum AnnotationFactory {
             a.removeValue(forAnnotationKey: FreeTextAnnotation.dsKey)
         }
         a.removeValue(forAnnotationKey: .appearanceDictionary)
+        appliedOverrides.setObject(AppliedBoxMetadata(da: da, ds: ds, rc: rc), forKey: a)
         if let ft = a as? FreeTextAnnotation {
             ft.hydratedFromPDF = true
-            ft.originalRawDA = style.defaultAppearanceString
-            ft.originalRawDS = richText.isFormatted ? style.defaultStyleString : nil
-            ft.originalRawRC = richText.isFormatted ? richText.xhtml(style: style) : nil
+            ft.originalRawDA = da
+            ft.originalRawDS = ds
+            ft.originalRawRC = rc
             ft.hasOriginalAppearance = false
             ft.setCustomRendering(richText: richText, style: style, enabled: true)
         }
@@ -147,9 +166,10 @@ enum AnnotationFactory {
                 a.removeValue(forAnnotationKey: FreeTextAnnotation.rcKey)
             }
             a.removeValue(forAnnotationKey: .appearanceDictionary)
+            appliedOverrides.setObject(AppliedBoxMetadata(da: da, ds: snapshot.rawDS, rc: snapshot.rawRC), forKey: a)
             if let ft = a as? FreeTextAnnotation {
                 ft.hydratedFromPDF = true
-                ft.originalRawDA = snapshot.rawDA
+                ft.originalRawDA = da
                 ft.originalRawDS = snapshot.rawDS
                 ft.originalRawRC = snapshot.rawRC
                 ft.setCustomRendering(richText: snapshot.richText, style: snapshot.style, enabled: true)
@@ -161,6 +181,7 @@ enum AnnotationFactory {
 
     static func rawRC(of a: PDFAnnotation) -> String? {
         ensureHydrated(a)
+        if let ov = appliedOverrides.object(forKey: a) { return ov.rc }
         if let v = a.value(forAnnotationKey: FreeTextAnnotation.rcKey) as? String, !v.isEmpty { return v }
         if let ft = a as? FreeTextAnnotation { return ft.originalRawRC }
         return cgPDFEntry(for: a)?.rc
@@ -168,6 +189,7 @@ enum AnnotationFactory {
 
     static func rawDS(of a: PDFAnnotation) -> String? {
         ensureHydrated(a)
+        if let ov = appliedOverrides.object(forKey: a) { return ov.ds }
         if let v = a.value(forAnnotationKey: FreeTextAnnotation.dsKey) as? String, !v.isEmpty { return v }
         if let ft = a as? FreeTextAnnotation { return ft.originalRawDS }
         return cgPDFEntry(for: a)?.ds
@@ -175,6 +197,7 @@ enum AnnotationFactory {
 
     static func rawDA(of a: PDFAnnotation) -> String? {
         ensureHydrated(a)
+        if let ov = appliedOverrides.object(forKey: a) { return ov.da }
         if let ft = a as? FreeTextAnnotation, let da = ft.originalRawDA, !da.isEmpty { return da }
         if let entryDA = cgPDFEntry(for: a)?.da, !entryDA.isEmpty { return entryDA }
         return a.value(forAnnotationKey: .defaultAppearance) as? String
