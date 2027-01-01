@@ -21,7 +21,6 @@ Differences between the apps are listed in [docs/shared-spec.md](docs/shared-spe
   - Marking lines on scanned pages, also those turned by 90° inside the page (`PageText` finds them on Linux). Check first whether macOS's own text recognition already makes them selectable.
   - **Highlight**, **Underline** and **Strike Out** in the context menu of text selected with the select tool. `pageMenu` in `WaddlePDFView` is the place, and `commitMarkup` already marks the current selection.
   - A click on a highlight, underline or strike-out opens a bar with colours and Remove, with their tools too. Now that takes the select tool and Delete.
-- Asking before a link opens anything but a web or mail address, as on Linux and Windows.
 - A hand (pan) tool.
 - Restoring the open tabs on launch. Check first what macOS already restores by itself.
 - A setting for the scroll speed of the mouse wheel, as on Linux (25 to 300%).

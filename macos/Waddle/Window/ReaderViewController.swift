@@ -40,6 +40,7 @@ final class ReaderViewController: NSViewController {
         guard let document, let pdf = document.pdf else { return }
         loadViewIfNeeded()          // loadView starts listening for page changes
         pdfView.undoManagerForEdits = document.undoManager
+        pdfView.documentFileURL = document.fileURL
         pdfView.document = pdf
         pdfView.documentChanged()
         pdfView.minScaleFactor = 0.1                 // setting the document resets the limits

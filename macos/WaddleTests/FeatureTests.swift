@@ -732,6 +732,167 @@ final class FeatureTests: XCTestCase {
         landscapeOp.printInfo.orientation = .portrait
         XCTAssertNotEqual(field.stringValue, landscapeFit)
     }
+
+    // MARK: Link confirmation
+
+    @MainActor func testExternalLinkSchemes() throws {
+        for uri in ["http://example.com", "https://example.com/a?b=c", "HTTPS://EXAMPLE.COM",
+                    "mailto:duck@example.com", "MAILTO:duck@example.com"] {
+            let url = try XCTUnwrap(URL(string: uri))
+            XCTAssertTrue(WaddlePDFView.isSafeExternalLink(url), uri)
+        }
+        for uri in ["file:///etc/passwd", "smb://host/share", "ftp://example.com", "javascript:alert(1)",
+                    "custom-handler:run", "other.pdf"] {
+            let url = try XCTUnwrap(URL(string: uri))
+            XCTAssertFalse(WaddlePDFView.isSafeExternalLink(url), uri)
+        }
+    }
+
+    @MainActor func testNonWebOrMailLinksAskBeforeOpening() throws {
+        let pdf = TestPDF.blank(pages: 2)
+        let page0 = try XCTUnwrap(pdf.page(at: 0))
+        let page1 = try XCTUnwrap(pdf.page(at: 1))
+
+        func addURILink(_ uri: String, rect: NSRect) {
+            let a = PDFAnnotation(bounds: rect, forType: .link, withProperties: nil)
+            a.action = PDFActionURL(url: URL(string: uri)!)
+            page0.addAnnotation(a)
+        }
+        let webRect = NSRect(x: 72, y: 650, width: 200, height: 30)
+        let mailRect = NSRect(x: 72, y: 600, width: 200, height: 30)
+        let fileRect = NSRect(x: 72, y: 550, width: 200, height: 30)
+        let customRect = NSRect(x: 72, y: 500, width: 200, height: 30)
+        let internalRect = NSRect(x: 72, y: 450, width: 200, height: 30)
+        let remoteRect = NSRect(x: 72, y: 400, width: 200, height: 30)
+
+        addURILink("https://example.com", rect: webRect)
+        addURILink("mailto:duck@example.com", rect: mailRect)
+        addURILink("file:///etc/passwd", rect: fileRect)
+        addURILink("custom-handler:run", rect: customRect)
+
+        let internalLink = PDFAnnotation(bounds: internalRect, forType: .link, withProperties: nil)
+        internalLink.action = PDFActionGoTo(destination: PDFDestination(page: page1, at: NSPoint(x: 0, y: 792)))
+        page0.addAnnotation(internalLink)
+
+        let remoteTarget = URL(fileURLWithPath: "/tmp/other.pdf")
+        let remoteLink = PDFAnnotation(bounds: remoteRect, forType: .link, withProperties: nil)
+        remoteLink.action = PDFActionRemoteGoTo(pageIndex: 0, at: .zero, fileURL: remoteTarget)
+        page0.addAnnotation(remoteLink)
+
+        let relativeRemoteRect = NSRect(x: 72, y: 350, width: 200, height: 30)
+        let relativeRemoteLink = PDFAnnotation(bounds: relativeRemoteRect, forType: .link, withProperties: nil)
+        relativeRemoteLink.action = PDFActionRemoteGoTo(pageIndex: 0, at: .zero, fileURL: URL(string: "relative.pdf")!)
+        page0.addAnnotation(relativeRemoteLink)
+
+        let (doc, view, url) = try open(pdf)
+        let docPage0 = try XCTUnwrap(doc.pdf?.page(at: 0))
+        let docPage1 = try XCTUnwrap(doc.pdf?.page(at: 1))
+        view.zoomMode = .actualSize
+        view.layoutSubtreeIfNeeded()
+        view.go(to: docPage0)
+
+        var prompts: [String] = []
+        var allowPrompt = false
+        var opened: [URL] = []
+        view.confirmOpenLink = { target, reply in
+            prompts.append(target)
+            reply(allowPrompt)
+        }
+        view.openExternalURL = { opened.append($0) }
+
+        func center(_ r: NSRect) -> NSPoint {
+            view.convert(NSPoint(x: r.midX, y: r.midY), from: docPage0)
+        }
+
+        // Web and mail links open directly without asking.
+        XCTAssertTrue(view.followLink(at: center(webRect)))
+        XCTAssertTrue(view.followLink(at: center(mailRect)))
+        XCTAssertEqual(prompts, [])
+        XCTAssertEqual(opened.map(\.absoluteString), ["https://example.com", "mailto:duck@example.com"])
+
+        // File and custom-scheme links ask first; Cancel does not open them.
+        opened = []
+        allowPrompt = false
+        XCTAssertTrue(view.followLink(at: center(fileRect)))
+        XCTAssertTrue(view.followLink(at: center(customRect)))
+        XCTAssertEqual(prompts, ["file:///etc/passwd", "custom-handler:run"])
+        XCTAssertEqual(opened, [])
+
+        // Accepting the prompt opens the link.
+        prompts = []
+        allowPrompt = true
+        XCTAssertTrue(view.followLink(at: center(fileRect)))
+        XCTAssertEqual(prompts, ["file:///etc/passwd"])
+        XCTAssertEqual(opened.map(\.absoluteString), ["file:///etc/passwd"])
+
+        // Remote PDF GoTo asks first (resolving relative paths against the document folder);
+        // round-tripped GoToR from Data with a nil URL does not crash.
+        prompts = []
+        opened = []
+        allowPrompt = false
+        view.perform(PDFActionRemoteGoTo(pageIndex: 0, at: .zero, fileURL: remoteTarget))
+        XCTAssertEqual(prompts, [remoteTarget.absoluteString])
+        XCTAssertEqual(opened, [])
+
+        prompts = []
+        allowPrompt = true
+        view.perform(PDFActionRemoteGoTo(pageIndex: 0, at: .zero, fileURL: remoteTarget))
+        XCTAssertEqual(prompts, [remoteTarget.absoluteString])
+        XCTAssertEqual(opened, [remoteTarget])
+
+        prompts = []
+        opened = []
+        view.perform(PDFActionRemoteGoTo(pageIndex: 0, at: .zero, fileURL: URL(string: "other.pdf")!))
+        let expectedRelative = URL(fileURLWithPath: "other.pdf", relativeTo: url.deletingLastPathComponent()).standardizedFileURL
+        XCTAssertEqual(prompts, [expectedRelative.absoluteString])
+        XCTAssertEqual(opened, [expectedRelative])
+
+        prompts = []
+        opened = []
+        XCTAssertTrue(view.followLink(at: center(relativeRemoteRect)))
+        XCTAssertEqual(opened, [])
+
+        // Internal links jump directly without asking or opening externally.
+        prompts = []
+        opened = []
+        XCTAssertTrue(view.followLink(at: center(internalRect)))
+        XCTAssertEqual(prompts, [])
+        XCTAssertEqual(opened, [])
+        XCTAssertTrue(view.currentPage === docPage1)
+
+        // Direct PDFView.perform(PDFActionURL) dispatches through PDFViewDelegate and prompts.
+        prompts = []
+        opened = []
+        allowPrompt = false
+        view.perform(PDFActionURL(url: URL(string: "smb://host/share")!))
+        XCTAssertEqual(prompts, ["smb://host/share"])
+        XCTAssertEqual(opened, [])
+
+        prompts = []
+        allowPrompt = true
+        view.perform(PDFActionURL(url: URL(string: "smb://host/share")!))
+        XCTAssertEqual(prompts, ["smb://host/share"])
+        XCTAssertEqual(opened.map(\.absoluteString), ["smb://host/share"])
+
+        // Context menu "Open Link" on an unsafe link routes through confirmation too.
+        view.go(to: docPage0)
+        prompts = []
+        opened = []
+        allowPrompt = false
+        let rightClick = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .rightMouseDown, location: view.convert(center(fileRect), to: nil), modifierFlags: [],
+            timestamp: 0, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0,
+            clickCount: 1, pressure: 1))
+        if let menu = view.menu(for: rightClick) {
+            for item in menu.items where item.title.localizedCaseInsensitiveContains("open") && item.action != nil {
+                XCTAssertEqual(item.action, #selector(WaddlePDFView.openContextMenuLink(_:)),
+                               "context menu item '\(item.title)' must route through openContextMenuLink")
+                _ = view.perform(item.action!, with: item)
+                XCTAssertEqual(prompts, ["file:///etc/passwd"])
+                XCTAssertEqual(opened, [])
+            }
+        }
+    }
 }
 
 /// Observes key paths given by name, the way NSPrintPanel does.

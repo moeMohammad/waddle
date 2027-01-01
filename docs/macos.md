@@ -61,6 +61,7 @@ macos/
     PDF/
       WaddlePDFView.swift             PDFView subclass: routes mouse input to PDFKit or the current tool
       WaddlePDFView+Tools.swift       tool handlers: markup, notes, text boxes, pen, eraser, moving
+      WaddlePDFView+Links.swift       link click and context-menu confirmation for non-web/mail links
       AnnotationFactory.swift         pure functions that build annotations
       AnnotationEditor.swift          every annotation change: refreshes the view and registers undo
       AnnotationIndex.swift           lists annotations for the sidebar and Markdown export

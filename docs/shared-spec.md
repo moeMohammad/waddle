@@ -25,7 +25,7 @@ Waddle is one product built as separate native apps that share no code. This fil
 | Sidebar: thumbnails, outline, bookmarks, annotations | Yes | Yes | Yes |
 | Printed page numbers | Yes | Yes | Yes |
 | Links | Yes | Yes | Yes |
-| Ask before opening links that aren't web or mail addresses | Yes | No | Yes |
+| Ask before opening links that aren't web or mail addresses | Yes | Yes | Yes |
 | Back and forward after jumps | Yes | Yes | Yes |
 | Bookmarks per file | Yes | Yes | Yes |
 | Go to page | Yes | Yes | Yes |
@@ -69,7 +69,7 @@ Non-goals in every app: editing a PDF's existing text or images, filling forms, 
 
 ### Open parity gaps
 
-These rows differ between apps. The hand tool, the link prompt and session restore are candidates to close. The rows about marking text and text boxes are to be brought to macOS (see [TODO.md](../TODO.md)). The EPUB row exists because PDFKit only reads PDF.
+These rows differ between apps. The hand tool and session restore are candidates to close. The rows about marking text and text boxes are to be brought to macOS (see [TODO.md](../TODO.md)). The EPUB row exists because PDFKit only reads PDF.
 
 ## Updates
 

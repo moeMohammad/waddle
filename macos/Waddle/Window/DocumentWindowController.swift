@@ -62,6 +62,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
     /// NSDocument calls this whenever the URL changes, which is how Save As reaches the watcher.
     override func synchronizeWindowTitleWithDocumentName() {
         super.synchronizeWindowTitleWithDocumentName()
+        pdfView.documentFileURL = waddleDocument.fileURL
         waddleDocument.watchCurrentFile()
         split.sidebar.reloadBookmarks()
     }

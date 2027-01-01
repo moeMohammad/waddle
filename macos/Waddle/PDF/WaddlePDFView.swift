@@ -27,6 +27,25 @@ final class WaddlePDFView: PDFView {
     var onAnnotationsChanged: ((PDFPage) -> Void)?
     /// The selected annotation, the tool or the document changed.
     var onSelectionChanged: (() -> Void)?
+    /// The file URL of the current document, used to resolve relative remote-PDF links.
+    var documentFileURL: URL?
+
+    /// Asks before opening a link that isn't http, https or mailto. Tests replace it.
+    lazy var confirmOpenLink: (String, @escaping (Bool) -> Void) -> Void = { [weak self] target, reply in
+        guard let window = self?.window else { reply(false); return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Open Link?"
+        alert.informativeText = "This document wants to open:\n\n\(target)\n\nOnly continue if you trust it."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Open")
+        alert.beginSheetModal(for: window) { reply($0 == .alertSecondButtonReturn) }
+    }
+
+    /// Opens an external URL after any confirmation. Tests replace it.
+    lazy var openExternalURL: (URL) -> Void = { url in
+        NSWorkspace.shared.open(url)
+    }
 
     var commentingAllowed: Bool { document?.allowsCommenting ?? false }
 
@@ -75,11 +94,15 @@ final class WaddlePDFView: PDFView {
 
     private var applyingZoom = false
     private var zoomingScrollGesture = false
+    private var linkDelegate: PDFViewLinkDelegate?
     nonisolated(unsafe) private var scrollMonitor: Any?
     private weak var observedClipView: NSClipView?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        let linkDelegate = PDFViewLinkDelegate(view: self)
+        self.linkDelegate = linkDelegate
+        delegate = linkDelegate
         overlay.autoresizingMask = [.width, .height]
         overlay.frame = bounds
         addSubview(overlay)
@@ -437,21 +460,28 @@ final class WaddlePDFView: PDFView {
     override func menu(for event: NSEvent) -> NSMenu? {
         let p = convert(event.locationInWindow, from: nil)
         guard tool == .select, commentingAllowed, let hit = editableAnnotation(at: p) else {
-            return pageMenu(super.menu(for: event))
+            return pageMenu(super.menu(for: event), at: p)
         }
         selected = hit
         return annotationMenu(for: hit.annotation)
     }
 
     /// PDFKit's menu for a page sets its own zoom and layout, behind `zoomMode` and `twoUp`. The items the app
-    /// has too call the app's own actions, and the layouts it doesn't have go.
-    private func pageMenu(_ menu: NSMenu?) -> NSMenu? {
+    /// has too call the app's own actions, and the layouts it doesn't have go. Link items route through `openLink`.
+    private func pageMenu(_ menu: NSMenu?, at point: NSPoint) -> NSMenu? {
+        let linkURL = linkAnnotation(at: point)?.url ?? (linkAnnotation(at: point)?.action as? PDFActionURL)?.url
         for item in menu?.items ?? [] {
             switch item.action.map(NSStringFromSelector) {
             case "_setAutoSize:": item.action = #selector(DocumentWindowController.zoomFitWidth(_:))
             case "_setActualSize:": item.action = #selector(DocumentWindowController.zoomActualSize(_:))
             case "_setDoublePageScrolling:": item.action = #selector(DocumentWindowController.toggleTwoPages(_:))
             case "_setSinglePage:", "_setSinglePageScrolling:", "_setDoublePage:": menu?.removeItem(item); continue
+            case let sel? where sel.localizedCaseInsensitiveContains("open") && sel.localizedCaseInsensitiveContains("link"):
+                guard let url = linkURL else { continue }
+                item.action = #selector(openContextMenuLink(_:))
+                item.target = self
+                item.representedObject = url
+                continue
             default: continue
             }
             item.target = nil
