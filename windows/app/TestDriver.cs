@@ -32,6 +32,7 @@ namespace Waddle;
 ///   box PAGE             replies with the open text box: its rectangle in points, caret and style, then its frame in the view
 ///   dragview PAGE X0 Y0 X1 Y1   like drag, with positions in the view
 ///   style PAGE FONT SIZE COLOR  changes the open or selected text box
+///   status PAGE          replies with the message and the print progress in the status bar, and the text of an open dialog
 ///   sidebar PAGE         replies with its width
 ///   origin PAGE          replies with where the view starts in the window, in DIPs
 ///   widths PAGE          replies with the line widths of the page's annotations
@@ -171,6 +172,8 @@ internal static class TestDriver
         case "style":
             view.SetBoxStyle(new Waddle.Engine.TextStyle(parts[2], Number(3), parts[4]));
             break;
+        case "status":
+            return window.TestStatus;
         case "sidebar":
             return Waddle.App.Settings.SidebarWidth.ToString(System.Globalization.CultureInfo.InvariantCulture);
         case "origin":

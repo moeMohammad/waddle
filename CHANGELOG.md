@@ -34,6 +34,7 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 
 - Linux, Windows: in many PDFs, highlighting or selecting a few words took text from all over the page, because the file stores its text in another order than it shows it. Now you get the text you drag over, in columns and tables too.
 - Linux, Windows: a highlight no longer covers the lines around it, or shrinks to a thin line, in PDFs whose fonts state a wrong height. Very small text is no longer skipped.
+- Windows: after printing, Waddle says again whether it worked and which pages failed, and you can print another time without restarting it.
 - Windows: searching or selecting text no longer crashes in some PDFs that store replacement text for what they draw, as LaTeX can.
 - Windows: search matches, selections and frames sit exactly on the page at every zoom, instead of up to half a pixel beside it.
 - Linux, Windows: the sidebar and the Markdown export show the text that is really under a highlight.

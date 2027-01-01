@@ -86,6 +86,9 @@ public sealed partial class MainWindow : Window
     internal DocumentView? ActiveView => CurrentView;
     internal void TestPrint() => _ = PrintAsync();
     internal void TestTool(ToolMode tool) => SetTool(tool);
+    internal string TestStatus => $"{MessageText.Text} | {(PrintPanel.Visibility == Visibility.Visible ? PrintText.Text : "")} | " + string.Join(' ',
+        VisualTreeHelper.GetOpenPopupsForXamlRoot(Root.XamlRoot).Select(popup => popup.Child).OfType<ContentDialog>()
+                        .Select(dialog => $"{dialog.Title}: {dialog.Content as string}")).ReplaceLineEndings(" ");
     internal void TestSave() => _ = CurrentTab?.SaveAsync();
     internal bool TestCanUndo => CurrentTab?.CanUndo == true;
     internal void TestUndo(bool redo)

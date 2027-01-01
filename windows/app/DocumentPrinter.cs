@@ -101,7 +101,9 @@ internal sealed class DocumentPrinter : IDisposable
         if (_disposed) return;
         _showPrinting(null, null);
         if (session.IsCancelled) {
-            _showMessage($"Cancelled printing {session.Title}");
+            _showMessage(session.IsTakenBack
+                ? $"Cancelled printing {session.Title}"
+                : $"Stopped printing {session.Title}. The pages sent before may still come out.");
             return;
         }
 
@@ -168,6 +170,9 @@ internal sealed class DocumentPrinter : IDisposable
 
         /// <summary>The user doesn't want it any more. The page that is being rendered is the last one.</summary>
         public bool IsCancelled { get; private set; }
+
+        /// <summary>The cancelled job was still in the printer's queue, and is gone from it.</summary>
+        public bool IsTakenBack { get; private set; }
         private readonly Action _cancel;
 
         private void OnPrintTaskOptionsChanged(CanvasPrintDocument sender, CanvasPrintTaskOptionsChangedEventArgs args)
@@ -239,7 +244,7 @@ internal sealed class DocumentPrinter : IDisposable
                     }
                 }
                 // Before the job is complete, because what has been sent would be printed.
-                if (IsCancelled) await Task.Run(() => Spooler.Delete(Title, _started));
+                if (IsCancelled) IsTakenBack = await Task.Run(() => Spooler.Delete(Title, _started)) > 0;
                 if (failed > 0)
                     Error = $"{failed} of {pageIndices.Length} pages couldn't be printed. The first was {firstFailure}";
             } catch (ObjectDisposedException) {
@@ -282,9 +287,13 @@ internal sealed class DocumentPrinter : IDisposable
         {
             if (_disposed) return;
             _disposed = true;
-            PrintDocument.PrintTaskOptionsChanged -= OnPrintTaskOptionsChanged;
-            PrintDocument.Preview -= OnPreview;
-            PrintDocument.Print -= OnPrint;
+            try {
+                PrintDocument.PrintTaskOptionsChanged -= OnPrintTaskOptionsChanged;
+                PrintDocument.Preview -= OnPreview;
+                PrintDocument.Print -= OnPrint;
+            } catch (ObjectDisposedException) {
+                return;   // Win2D closes it itself after a print, and then it doesn't take calls any more
+            }
             if (_running == 0) DisposePrintDocument();
         }
 
