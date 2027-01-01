@@ -9,17 +9,17 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 - Linux, Windows: text boxes have handles to resize them and a frame to move them, while you type or when they're selected.
 - Linux, Windows: the toolbar shows the font, colour and size of the text box you're typing in or have selected, and changes it right away. Helvetica, Times and Courier are available, and sizes go up to 96 pt.
 - Linux, Windows: bold, italic, underlined text, and bulleted and numbered lists in text boxes. Their buttons are in the toolbar while a text box is open or selected, and `Ctrl+B`, `Ctrl+I` and `Ctrl+U` work while you type.
-- Linux, Windows: click a highlight, underline or strike-out to remove it or change its color, with the tool that made it or in Select mode.
-- Linux, Windows: select text in Select mode and right-click to highlight, underline or strike it out.
+- Click a highlight, underline or strike-out to remove it or change its color, with the tool that made it or in Select mode.
+- Select text in Select mode and right-click to highlight, underline or strike it out.
 - Windows: the colour button offers black, red, blue, green, yellow and orange in one click. **More colours…** opens the full picker.
 - Windows: set how far the mouse wheel scrolls with **Mouse wheel speed** in **Edit → Preferences**, from 25% to 300%.
 - Windows: drag the edge of the sidebar to resize it. A double click gives it its usual width.
 - Windows: the window comes back where it was, with its size.
 - Windows: the status bar shows how far a print is, with a button to cancel it.
 - Windows: the mouse cursor hides during a presentation while the mouse isn't moving.
-- Linux, Windows: select, copy, highlight, underline and strike out text across pages in one drag. Undo removes all the marks from that drag together.
-- Linux, Windows: scanned pages can be highlighted, underlined and struck out. Waddle finds the lines in the picture. Their text still can't be copied or searched.
-- Linux, Windows: that also works on scans that are turned by 90° on the page.
+- Select, copy, highlight, underline and strike out text across pages in one drag. Undo removes all the marks from that drag together.
+- Scanned pages can be highlighted, underlined and struck out. Waddle finds the lines in the picture. Their text still can't be copied or searched.
+- That also works on scans that are turned by 90° on the page.
 - macOS: Waddle asks before opening links that aren't web or mail addresses.
 - macOS: reopen the previous tabs and active tab when starting without files (can be turned off in Settings ▸ General).
 - macOS: a Hand (pan) tool in the toolbar and Tools menu, plus middle-mouse drag panning.
@@ -35,17 +35,17 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 - Drawing is smooth. The page no longer blurs for a moment after each pen stroke, highlight, underline or strike-out.
 - Linux, macOS: a page's thumbnail no longer blinks when something is drawn on it.
 - Pen lines are rounder and steadier, and a line keeps its shape when you lift the pen.
-- Linux, Windows: while you drag over text to highlight, underline or strike it out, it already looks the way it will when you let go.
+- While you drag over text to highlight, underline or strike it out, it already looks the way it will when you let go.
 
 ### Fixed
 
-- Linux, Windows: in many PDFs, highlighting or selecting a few words took text from all over the page, because the file stores its text in another order than it shows it. Now you get the text you drag over, in columns and tables too.
-- Linux, Windows: a highlight no longer covers the lines around it, or shrinks to a thin line, in PDFs whose fonts state a wrong height. Very small text is no longer skipped.
+- In many PDFs, highlighting or selecting a few words took text from all over the page, because the file stores its text in another order than it shows it. Now you get the text you drag over, in columns and tables too.
+- A highlight no longer covers the lines around it, or shrinks to a thin line, in PDFs whose fonts state a wrong height. Very small text is no longer skipped.
 - Windows: after printing, Waddle says again whether it worked and which pages failed, and you can print another time without restarting it.
 - Linux, Windows: searching or selecting text no longer crashes in some PDFs that store replacement text for what they draw, as LaTeX can.
 - Windows: search matches, selections and frames sit exactly on the page at every zoom, instead of up to half a pixel beside it.
 - Linux: the outline stays as you opened it when a file changes on disk.
-- Linux, Windows: the sidebar and the Markdown export show the text that is really under a highlight.
+- The sidebar and the Markdown export show the text that is really under a highlight.
 - macOS: each document now keeps its own print setup instead of sharing one until Page Setup is used.
 - macOS: multi-line text boxes no longer show a stray character at line ends when opened on Linux, Windows or in MuPDF.
 

@@ -1,9 +1,17 @@
 import AppKit
 import PDFKit
 
-/// Transparent layer over the PDF view: live smoothed pen stroke, pending annotations while PDFKit
-/// renders them, text-box rubber band, and selected annotation outline. Never takes clicks.
+/// Transparent layer over the PDF view: live text selection / markup preview, live smoothed pen stroke,
+/// pending annotations while PDFKit renders them, text-box rubber band, and selected annotation outline.
+/// Never takes clicks.
 final class OverlayView: NSView {
+    enum SelectionStyle: Equatable {
+        case text
+        case highlight(NSColor)
+        case underline(NSColor)
+        case strikeOut(NSColor)
+    }
+
     struct Stroke {
         weak var page: PDFPage?
         var points: [NSPoint]       // PDF page space
@@ -48,6 +56,9 @@ final class OverlayView: NSView {
         }
     }
 
+    var selectionQuads: [PageQuad] = [] { didSet { if selectionQuads != oldValue { needsDisplay = true } } }
+    var selectionStyle: SelectionStyle = .text { didSet { if selectionStyle != oldValue { needsDisplay = true } } }
+
     private var pdfView: WaddlePDFView? { superview as? WaddlePDFView }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -58,6 +69,7 @@ final class OverlayView: NSView {
         clearStroke()
         rubberBand = nil
         selectionRect = nil
+        selectionQuads = []
     }
 
     /// Drops any pending marks (e.g. when a new document is loaded).
@@ -159,6 +171,7 @@ final class OverlayView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let pdfView else { return }
+        drawSelection(from: pdfView)
         for mark in pendingMarks {
             guard let page = mark.page,
                   let a = mark.annotation,
@@ -245,6 +258,52 @@ final class OverlayView: NSView {
         default:
             break
         }
+    }
+
+    private func drawSelection(from host: NSView) {
+        guard !selectionQuads.isEmpty else { return }
+        for raw in selectionQuads {
+            let q = raw.mapped { convert($0, from: host) }
+            switch selectionStyle {
+            case .text:
+                NSColor.selectedTextBackgroundColor.withAlphaComponent(0.45).setFill()
+                quadPath(q).fill()
+            case .highlight(let color):
+                color.withAlphaComponent(0.5).setFill()
+                quadPath(q).fill()
+            case .underline(let color):
+                color.withAlphaComponent(0.18).setFill()
+                quadPath(q).fill()
+                strokeMarkupLine(q, fractionUp: 1.0 / 7.0, color: color)
+            case .strikeOut(let color):
+                color.withAlphaComponent(0.18).setFill()
+                quadPath(q).fill()
+                strokeMarkupLine(q, fractionUp: 3.0 / 7.0, color: color)
+            }
+        }
+    }
+
+    private func quadPath(_ q: PageQuad) -> NSBezierPath {
+        let path = NSBezierPath()
+        path.move(to: q.ul)
+        path.line(to: q.ur)
+        path.line(to: q.lr)
+        path.line(to: q.ll)
+        path.close()
+        return path
+    }
+
+    private func strokeMarkupLine(_ q: PageQuad, fractionUp t: CGFloat, color: NSColor) {
+        let start = NSPoint(x: q.ll.x + (q.ul.x - q.ll.x) * t, y: q.ll.y + (q.ul.y - q.ll.y) * t)
+        let end = NSPoint(x: q.lr.x + (q.ur.x - q.lr.x) * t, y: q.lr.y + (q.ur.y - q.lr.y) * t)
+        let height = hypot(q.ul.x - q.ll.x, q.ul.y - q.ll.y)
+        let path = NSBezierPath()
+        path.move(to: start)
+        path.line(to: end)
+        path.lineWidth = max(1, height / 16)
+        path.lineCapStyle = .butt
+        color.setStroke()
+        path.stroke()
     }
 
     private func dashed(_ r: NSRect, color: NSColor) {

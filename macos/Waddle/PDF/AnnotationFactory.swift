@@ -4,6 +4,7 @@ import PDFKit
 /// Pure functions that build annotations. No view access, so they can be unit-tested.
 enum AnnotationFactory {
     static let editableTypes: Set<String> = ["Highlight", "Underline", "StrikeOut", "Text", "FreeText", "Ink"]
+    static let markupTypes: Set<String> = ["Highlight", "Underline", "StrikeOut"]
 
     /// `annotation.type` and `PDFAnnotationSubtype.rawValue` can differ by a leading slash.
     nonisolated static func subtype(_ a: PDFAnnotation) -> String {
@@ -12,6 +13,8 @@ enum AnnotationFactory {
 
     /// Only these may be erased, moved or deleted. Links, form widgets and popups never are.
     static func isEditable(_ a: PDFAnnotation) -> Bool { editableTypes.contains(subtype(a)) }
+
+    static func isMarkup(_ a: PDFAnnotation) -> Bool { markupTypes.contains(subtype(a)) }
 
     static func markupType(for tool: ToolMode) -> PDFAnnotationSubtype? {
         switch tool {
@@ -47,6 +50,23 @@ enum AnnotationFactory {
             NSValue(point: NSPoint(x: b.width, y: 0)),
         ]
         return a
+    }
+
+    static func markup(quads: [PageQuad], type: PDFAnnotationSubtype, color: NSColor) -> PDFAnnotation? {
+        let valid = quads.filter { $0.bounds.width > 0.01 || $0.bounds.height > 0.01 }
+        guard let first = valid.first else { return nil }
+        let bounds = valid.dropFirst().reduce(first.bounds) { $0.union($1.bounds) }
+        guard bounds.width > 0.01, bounds.height > 0.01 else { return nil }
+        let a = PDFAnnotation(bounds: bounds, forType: type, withProperties: nil)
+        setColor(color, on: a)
+        a.quadrilateralPoints = valid.flatMap { $0.toQuadPoints(relativeTo: bounds.origin) }
+        return a
+    }
+
+    static func markupHit(_ a: PDFAnnotation, at p: NSPoint, tolerance: CGFloat) -> Bool {
+        let quads = PageQuad.fromAnnotation(a)
+        if quads.isEmpty { return a.bounds.insetBy(dx: -tolerance, dy: -tolerance).contains(p) }
+        return quads.contains { $0.contains(p, tolerance: tolerance) }
     }
 
     static let noteSize: CGFloat = 20

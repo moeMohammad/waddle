@@ -67,8 +67,9 @@ extension WaddlePDFView {
         let slop = 3 / scaleFactor
         for a in page.annotations.reversed() where AnnotationFactory.isEditable(a) {
             guard a.bounds.insetBy(dx: -slop, dy: -slop).contains(pp) else { continue }
-            if AnnotationFactory.subtype(a) == "Ink",
-               !AnnotationFactory.inkHit(a, at: pp, tolerance: inkTolerance(a)) { continue }
+            let kind = AnnotationFactory.subtype(a)
+            if kind == "Ink", !AnnotationFactory.inkHit(a, at: pp, tolerance: inkTolerance(a)) { continue }
+            if AnnotationFactory.isMarkup(a), !AnnotationFactory.markupHit(a, at: pp, tolerance: slop) { continue }
             return (a, page)
         }
         return nil
@@ -84,6 +85,7 @@ extension WaddlePDFView {
     func beginAnnotationDrag(at p: NSPoint, event e: NSEvent) -> Bool {
         // ⌥ forces text selection, even on top of a highlight.
         guard !e.modifierFlags.contains(.option), let hit = editableAnnotation(at: p) else { return false }
+        hideMarkupBar()
         selected = hit
         if e.clickCount == 2, AnnotationFactory.subtype(hit.annotation) == "FreeText", commentingAllowed {
             drag = nil
@@ -101,6 +103,7 @@ extension WaddlePDFView {
         if !d.moved, hypot(dx, dy) * scaleFactor < 3 { return }
         d.moved = true
         drag = d
+        hideMarkupBar()
         // Live preview without undo; the move is registered once on mouse-up.
         s.annotation.bounds = d.original.offsetBy(dx: dx, dy: dy)
         annotationsChanged(on: s.page)
@@ -114,6 +117,8 @@ extension WaddlePDFView {
             registerMove()
         } else if AnnotationFactory.subtype(s.annotation) == "Text" {
             noteEditor.show(s.annotation, on: s.page, isNew: false)
+        } else if AnnotationFactory.isMarkup(s.annotation), commentingAllowed {
+            openMarkupBar(for: s.annotation, on: s.page, at: d.start)
         }
     }
 
@@ -230,22 +235,8 @@ extension WaddlePDFView {
     // MARK: Highlight, underline, strike-out
 
     func commitMarkup() {
-        guard markupPending else { return }
-        markupPending = false
-        guard let sel = currentSelection, let type = AnnotationFactory.markupType(for: tool) else { return }
-        let color = Preferences.color(for: tool)
-        let items = AnnotationFactory.markup(for: sel, type: type, color: color)
-        guard !items.isEmpty else { return }
-        // Keep the new markup visible in the overlay until PDFKit creates its layer on the next turn.
-        var pendingIDs: [UUID] = []
-        // groupsByEvent: all lines of one selection undo as one step.
-        for (page, a) in items {
-            pendingIDs.append(overlay.addPendingMarkup(bounds: a.bounds, type: type, color: color,
-                                                       page: page, annotation: a))
-            editor.add(a, to: page, name: tool.title)
-        }
-        clearSelection()
-        for id in pendingIDs { schedulePendingRemoval(id: id, waitForRasterization: false) }
+        commitTextMarkup(mode: tool)
+        clearTextSelection()
     }
 
     // MARK: Notes
@@ -382,7 +373,7 @@ extension WaddlePDFView {
 
     /// PDFKit adds annotation effect layers asynchronously on the next main-queue turn, and
     /// rasterizes ink layers during the Core Animation commit that follows.
-    private func schedulePendingRemoval(id: UUID, waitForRasterization: Bool) {
+    func schedulePendingRemoval(id: UUID, waitForRasterization: Bool) {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             if !waitForRasterization {

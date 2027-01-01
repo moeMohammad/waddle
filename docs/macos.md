@@ -63,6 +63,12 @@ macos/
       WaddlePDFView.swift             PDFView subclass: routes mouse input to PDFKit or the current tool
       WaddlePDFView+Tools.swift       tool handlers: markup, notes, text boxes, pen, eraser, moving
       WaddlePDFView+Links.swift       link click and context-menu confirmation for non-web/mail links
+      WaddlePDFView+Markup.swift      spatial text selection, live markup preview, context-menu markup and MarkupBar
+      PageQuad.swift                  oriented quad geometry for text and markup
+      PageText.swift, PageText+Extract.swift, PageText+Layout.swift  spatial text extraction, column and reading order, bad font height normalization
+      ScannedPageText.swift           pixel-based line detection for scanned and 90°-rotated pages
+      TextSelectionController.swift   single- and cross-page text selection state
+      MarkupBar.swift                 floating colour and remove bar for highlights, underlines and strike-outs
       AnnotationFactory.swift         pure functions that build annotations
       AnnotationEditor.swift          every annotation change: refreshes the view and registers undo
       AnnotationIndex.swift           lists annotations for the sidebar and Markdown export
@@ -102,6 +108,7 @@ macos/
     AnnotationRoundTripTests.swift, FeatureTests.swift, ViewThreadingTests.swift
     SavingTests.swift                 documents in a window: notes still open, changes on disk, bookmarks, encryption, signature warning
     EditingTests.swift                annotation changes made with the mouse, keys and menus; text boxes; toolbar
+    MarkupTests.swift                 spatial selection, bad font heights, cross-page & scanned markup, context menu, MarkupBar
     PenDrawingTests.swift             pen smoothing, live overlay, dirty rects, pending handoff, thumbnails
     PresentationTests.swift           typing a page number
     SessionRestoreTests.swift         session persistence, launch decision, missing-file filtering and tab ordering
@@ -163,7 +170,7 @@ Tests cover these, except where it says so: the first four in `AnnotationRoundTr
 - `PDFThumbnailView` ignores `/Rotate`, so the sidebar draws its own thumbnails (`ThumbnailViewController`). An edit redraws only its page's thumbnail: `AnnotationEditor.onChange` passes the page, so every change must go through the editor.
 - `fontColor` returns the sRGB numbers of a `/DA` labelled as Generic RGB. Read it through `AnnotationFactory.color(of:)`, because converting it shifts the colour a little more with every change.
 - An ink annotation is clipped to its bounds, so a wider line needs larger bounds (`AnnotationFactory.inkBounds`).
-- PDFView's context menu changes the zoom and layout behind `zoomMode` and `twoUp`, so `WaddlePDFView.pageMenu` points its items at the app's own actions.
+- PDFView's context menu changes the zoom and layout behind `zoomMode` and `twoUp`, so `WaddlePDFView.enrichPageMenu` points its items at the app's own actions.
 
 ### No sandbox, and the settings migration
 - The app has no entitlements file. Don't add `com.apple.security.app-sandbox` back: a sandboxed app can't replace its own bundle, and everything it downloads is quarantined, so every update would hit Gatekeeper's Open Anyway block. Don't set `LSFileQuarantineEnabled` in the Info.plist properties (`project.yml`) for the same reason.

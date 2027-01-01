@@ -15,12 +15,6 @@ Differences between the apps are listed in [docs/shared-spec.md](docs/shared-spe
   - Bold, italic, underline, bulleted and numbered lists, with toolbar buttons that only show while a box is open or selected, and `⌘B`, `⌘I`, `⌘U`. They go in `/RC` and `/DS` as the spec says (`RichText` on Linux reads and writes them). Until then, check that changing a formatted box from Linux doesn't leave an old `/RC` behind, and that one that is only moved keeps it.
   - One undo step for everything changed while the box was open.
   - Keeping the box open during a zoom, when another window comes to the front, and letting a click beside it only finish it.
-- Marking text as on Linux (see [Marking text](docs/shared-spec.md#marking-text)):
-  - Check PDFs that store their text in another order than they show it, two columns, and fonts with a wrong height. PDFKit chooses the text and the height of the marks there. If it gets them wrong, choose by position, as `PageText` does on Linux.
-  - The selection in the tool's colour while dragging. PDFKit shows it in the system's selection colour.
-  - Marking lines on scanned pages, also those turned by 90° inside the page (`PageText` finds them on Linux). Check first whether macOS's own text recognition already makes them selectable.
-  - **Highlight**, **Underline** and **Strike Out** in the context menu of text selected with the select tool. `pageMenu` in `WaddlePDFView` is the place, and `commitMarkup` already marks the current selection.
-  - A click on a highlight, underline or strike-out opens a bar with colours and Remove, with their tools too. Now that takes the select tool and Delete.
 - A setting for the scroll speed of the mouse wheel, as on Linux (25 to 300%).
 
 ## Linux

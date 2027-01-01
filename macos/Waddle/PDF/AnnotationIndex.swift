@@ -22,32 +22,27 @@ enum AnnotationIndex {
         var out: [AnnotationItem] = []
         for i in 0..<doc.pageCount {
             guard let page = doc.page(at: i) else { continue }
+            var pageText: PageText?
             for a in page.annotations where AnnotationFactory.isEditable(a) {
-                out.append(item(a, on: page, index: i))
+                let subtype = AnnotationFactory.subtype(a)
+                let quoted: String
+                if AnnotationFactory.isMarkup(a) {
+                    let pt = pageText ?? {
+                        let built = PageText(page: page)
+                        pageText = built
+                        return built
+                    }()
+                    quoted = pt.textUnder(PageQuad.fromAnnotation(a))
+                } else {
+                    quoted = ""
+                }
+                out.append(AnnotationItem(annotation: a, page: page, pageIndex: i,
+                                          pageName: PageLabels.name(of: page, index: i),
+                                          kind: kinds[subtype] ?? subtype,
+                                          quoted: clean(quoted), note: clean(a.contents ?? "")))
             }
         }
         return out
-    }
-
-    private static func item(_ a: PDFAnnotation, on page: PDFPage, index: Int) -> AnnotationItem {
-        let subtype = AnnotationFactory.subtype(a)
-        let isMarkup = ["Highlight", "Underline", "StrikeOut"].contains(subtype)
-        let quoted = isMarkup ? markedText(a, on: page) : ""
-        return AnnotationItem(annotation: a, page: page, pageIndex: index,
-                              pageName: PageLabels.name(of: page, index: index), kind: kinds[subtype] ?? subtype,
-                              quoted: clean(quoted), note: clean(a.contents ?? ""))
-    }
-
-    /// The Linux and Windows apps mark several lines with one annotation that has a quad per line. Its bounds also
-    /// hold text the user didn't mark, before the start of the first line and after the end of the last one.
-    private static func markedText(_ a: PDFAnnotation, on page: PDFPage) -> String {
-        let points = (a.quadrilateralPoints ?? []).map(\.pointValue)
-        guard points.count > 4 else { return page.selection(for: a.bounds)?.string ?? "" }
-        return stride(from: 0, to: points.count - 3, by: 4).compactMap { i in
-            let xs = points[i..<i + 4].map(\.x), ys = points[i..<i + 4].map(\.y)
-            let quad = NSRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
-            return page.selection(for: quad.offsetBy(dx: a.bounds.minX, dy: a.bounds.minY))?.string
-        }.joined(separator: " ")
     }
 
     private static func clean(_ s: String) -> String {

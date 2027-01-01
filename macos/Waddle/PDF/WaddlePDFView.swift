@@ -3,7 +3,7 @@ import PDFKit
 
 /// PDFView with Waddle's tools. Mouse input goes to PDFKit (text selection, links) unless the
 /// current tool needs it. The tool handlers live in WaddlePDFView+Tools.swift.
-final class WaddlePDFView: PDFView {
+final class WaddlePDFView: PDFView, NSMenuItemValidation {
     enum ZoomMode: String { case fitWidth, fitPage, actualSize, custom }
 
     var tool: ToolMode = .select {
@@ -19,6 +19,9 @@ final class WaddlePDFView: PDFView {
             stroke = nil
             band = nil
             pan = nil
+            textDrag = nil
+            lastWordMarkup = nil
+            clearTextSelection()
             overlay.reset()
             selected = nil
             window?.invalidateCursorRects(for: self)
@@ -57,6 +60,7 @@ final class WaddlePDFView: PDFView {
             editor = AnnotationEditor(pdfView: self, undoManager: undoManagerForEdits)
             editor.onChange = { [weak self] page in
                 self?.overlay.prunePending(for: page)
+                if self?.selected?.page === page { self?.syncMarkupBar() }
                 self?.onAnnotationsChanged?(page)
             }
             for name in [NSNotification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
@@ -68,12 +72,19 @@ final class WaddlePDFView: PDFView {
     private(set) var editor = AnnotationEditor(pdfView: nil, undoManager: nil)
 
     let overlay = OverlayView()
+    let markupBar = MarkupBar()
+    let textSelection = TextSelectionController()
     lazy var noteEditor = NoteEditor(pdfView: self)
     var textBoxEditor: TextBoxEditor?
 
-    // Tool state (used by the extension).
+    // Tool state (used by the extensions).
     var selected: (annotation: PDFAnnotation, page: PDFPage)? {
         didSet {
+            if selected == nil || !AnnotationFactory.isMarkup(selected!.annotation) {
+                hideMarkupBar()
+            } else {
+                syncMarkupBar()
+            }
             refreshOverlay()
             onSelectionChanged?()
         }
@@ -92,7 +103,9 @@ final class WaddlePDFView: PDFView {
     var stroke: ActiveStroke?
     var band: (page: PDFPage, start: NSPoint)?
     var erased: [AnnotationEditor.Removed] = []
-    var markupPending = false
+    var markupBarAnchor: (page: PDFPage, point: NSPoint)?
+    var textDrag: TextDragState?
+    var lastWordMarkup: (page: PDFPage, annotations: [PDFAnnotation], viewPoint: NSPoint)?
 
     private var applyingZoom = false
     private var zoomingScrollGesture = false
@@ -108,6 +121,7 @@ final class WaddlePDFView: PDFView {
         overlay.autoresizingMask = [.width, .height]
         overlay.frame = bounds
         addSubview(overlay)
+        setupMarkupBar()
         NotificationCenter.default.addObserver(self, selector: #selector(scaleChanged(_:)),
                                                name: .PDFViewScaleChanged, object: self)
     }
@@ -132,16 +146,24 @@ final class WaddlePDFView: PDFView {
     func documentChanged() {
         overlay.clearPending()
         if !commentingAllowed { tool = .select }
+        textSelection.reset(document: document)
+        textDrag = nil
+        lastWordMarkup = nil
+        selected = nil
+        refreshOverlay()
         observeScrolling()
         applyDarkPages()
         onSelectionChanged?()
     }
 
-    // Keep the overlay above PDFKit's own subviews.
+    // Keep the overlay above PDFKit's own subviews, and the markup bar above the overlay.
     override func didAddSubview(_ subview: NSView) {
         super.didAddSubview(subview)
-        if subview !== overlay, overlay.superview === self {
+        if subview !== overlay, subview !== markupBar, overlay.superview === self {
             addSubview(overlay, positioned: .above, relativeTo: nil)
+        }
+        if subview !== markupBar, markupBar.superview === self {
+            addSubview(markupBar, positioned: .above, relativeTo: nil)
         }
     }
 
@@ -168,10 +190,12 @@ final class WaddlePDFView: PDFView {
         selected = s.page.annotations.contains { $0 === s.annotation } ? s : nil
     }
 
-    /// Recomputes the selection outline in view coordinates (after scrolling, zooming or moving).
+    /// Recomputes the overlay geometry in view coordinates (after scrolling, zooming or moving).
     func refreshOverlay() {
         overlay.selectionRect = selected.map { convert($0.annotation.bounds, from: $0.page) }
         if overlay.hasPageMarks { overlay.needsDisplay = true }
+        refreshSelectionOverlay()
+        positionMarkupBar()
     }
 
     // MARK: Zoom
@@ -353,7 +377,13 @@ final class WaddlePDFView: PDFView {
                     overlay.clearStroke()
                     return
                 }
-                if selected != nil { selected = nil } else { tool = .select }
+                if hasActiveTextSelection {
+                    clearTextSelection()
+                } else if selected != nil {
+                    selected = nil
+                } else {
+                    tool = .select
+                }
                 return
             }
             if e.specialKey == .delete || e.specialKey == .deleteForward {
@@ -365,6 +395,43 @@ final class WaddlePDFView: PDFView {
             }
         }
         super.keyDown(with: e)
+    }
+
+    override func copy(_ sender: Any?) {
+        if textSelection.hasSelection {
+            let text = textSelection.text()
+            guard !text.isEmpty else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            return
+        }
+        super.copy(sender)
+    }
+
+    override func selectAll(_ sender: Any?) {
+        guard let page = currentPage else { super.selectAll(sender); return }
+        selected = nil
+        textSelection.selectPage(page)
+        refreshSelectionOverlay()
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(copy(_:)):
+            return textSelection.hasSelection ? !textSelection.text().isEmpty : (currentSelection?.string?.isEmpty == false)
+        case #selector(selectAll(_:)):
+            return document != nil
+        case #selector(markSelectionFromMenu(_:)):
+            return commentingAllowed && hasActiveTextSelection
+        default:
+            // PDFView implements -validateMenuItem: in Objective-C without exposing it in Swift.
+            let sel = #selector(NSMenuItemValidation.validateMenuItem(_:))
+            if let imp = PDFView.instanceMethod(for: sel) {
+                typealias ValidateFn = @convention(c) (AnyObject, Selector, NSMenuItem) -> ObjCBool
+                return unsafeBitCast(imp, to: ValidateFn.self)(self, sel, menuItem).boolValue
+            }
+            return true
+        }
     }
 
     @discardableResult
@@ -410,15 +477,13 @@ final class WaddlePDFView: PDFView {
         case .hand:
             beginPan(at: p)
         case .select:
-            if !beginAnnotationDrag(at: p, event: e) {
-                selected = nil
-                super.mouseDown(with: e)
+            if beginAnnotationDrag(at: p, event: e) {
+                clearTextSelection()
+            } else {
+                beginTextInteraction(at: p, event: e)
             }
         case .highlight, .underline, .strikeOut:
-            markupPending = true
-            super.mouseDown(with: e)
-            // PDFKit may track the drag inside mouseDown; if the button is already up, commit now.
-            if NSEvent.pressedMouseButtons & 1 == 0 { commitMarkup() }
+            beginTextInteraction(at: p, event: e)
         case .note:
             placeOrEditNote(at: p)
         case .textBox:
@@ -437,9 +502,9 @@ final class WaddlePDFView: PDFView {
         case .hand:
             continuePan(to: p)
         case .select:
-            if drag != nil { continueAnnotationDrag(to: p) } else { super.mouseDragged(with: e) }
+            if drag != nil { continueAnnotationDrag(to: p) } else { continueTextInteraction(to: p, event: e) }
         case .highlight, .underline, .strikeOut:
-            super.mouseDragged(with: e)
+            continueTextInteraction(to: p, event: e)
         case .textBox:
             continueBand(to: p)
         case .pen:
@@ -457,10 +522,9 @@ final class WaddlePDFView: PDFView {
         case .hand:
             endPan(at: p, event: e)
         case .select:
-            if drag != nil { endAnnotationDrag() } else { super.mouseUp(with: e) }
+            if drag != nil { endAnnotationDrag() } else { endTextInteraction(at: p) }
         case .highlight, .underline, .strikeOut:
-            super.mouseUp(with: e)
-            commitMarkup()
+            endTextInteraction(at: p)
         case .textBox:
             endBand()
         case .pen:
@@ -490,34 +554,14 @@ final class WaddlePDFView: PDFView {
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let p = convert(event.locationInWindow, from: nil)
+        if tool == .select, hasActiveTextSelection {
+            return enrichPageMenu(super.menu(for: event), at: p)
+        }
         guard tool == .select, commentingAllowed, let hit = editableAnnotation(at: p) else {
-            return pageMenu(super.menu(for: event), at: p)
+            return enrichPageMenu(super.menu(for: event), at: p)
         }
         selected = hit
         return annotationMenu(for: hit.annotation)
-    }
-
-    /// PDFKit's menu for a page sets its own zoom and layout, behind `zoomMode` and `twoUp`. The items the app
-    /// has too call the app's own actions, and the layouts it doesn't have go. Link items route through `openLink`.
-    private func pageMenu(_ menu: NSMenu?, at point: NSPoint) -> NSMenu? {
-        let linkURL = linkAnnotation(at: point)?.url ?? (linkAnnotation(at: point)?.action as? PDFActionURL)?.url
-        for item in menu?.items ?? [] {
-            switch item.action.map(NSStringFromSelector) {
-            case "_setAutoSize:": item.action = #selector(DocumentWindowController.zoomFitWidth(_:))
-            case "_setActualSize:": item.action = #selector(DocumentWindowController.zoomActualSize(_:))
-            case "_setDoublePageScrolling:": item.action = #selector(DocumentWindowController.toggleTwoPages(_:))
-            case "_setSinglePage:", "_setSinglePageScrolling:", "_setDoublePage:": menu?.removeItem(item); continue
-            case let sel? where sel.localizedCaseInsensitiveContains("open") && sel.localizedCaseInsensitiveContains("link"):
-                guard let url = linkURL else { continue }
-                item.action = #selector(openContextMenuLink(_:))
-                item.target = self
-                item.representedObject = url
-                continue
-            default: continue
-            }
-            item.target = nil
-        }
-        return menu
     }
 
     /// A text box or note that is open has text that isn't in the document yet.

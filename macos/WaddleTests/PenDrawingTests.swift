@@ -231,7 +231,6 @@ final class PenDrawingTests: XCTestCase {
         view.layoutSubtreeIfNeeded()
         view.tool = .highlight
         view.currentSelection = try XCTUnwrap(doc.pdf?.findString("handoff", withOptions: []).first)
-        view.markupPending = true
 
         view.commitMarkup()
         XCTAssertEqual(page.annotations.count, 1)

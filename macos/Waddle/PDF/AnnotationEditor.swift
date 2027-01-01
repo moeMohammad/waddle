@@ -27,6 +27,12 @@ final class AnnotationEditor {
         attachAll([([a], page)], name: name)
     }
 
+    /// Adds annotations across one or more pages as a single undo step.
+    func add(_ items: [(PDFAnnotation, PDFPage)], name: String) {
+        guard !items.isEmpty else { return }
+        attachAll(items.map { ([$0.0], $0.1) }, name: name)
+    }
+
     /// Registers the undo for an annotation that is already on the page (added without undo).
     func registerAdded(_ a: PDFAnnotation, on page: PDFPage, name: String) {
         let item: Removed = ([a], page)

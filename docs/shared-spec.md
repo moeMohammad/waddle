@@ -32,11 +32,11 @@ Waddle is one product built as separate native apps that share no code. This fil
 | Select and copy text | Yes | Yes | Yes |
 | Search with all matches highlighted, match case, whole words | Yes | Yes | Yes |
 | Highlight, underline, strike-out | Yes | Yes | Yes |
-| Select and mark what is dragged over, whatever order the file stores it in (see [Marking text](#marking-text)) | Yes | PDFKit decides | Yes |
-| Select and mark text across pages | Yes | PDFKit decides | Yes |
-| Mark text on scanned pages | Yes | No | Yes |
-| Highlight, underline or strike out selected text from its context menu | Yes | No | Yes |
-| Click a highlight to remove it or change its colour | Yes | No, with Delete or the context menu | Yes |
+| Select and mark what is dragged over, whatever order the file stores it in (see [Marking text](#marking-text)) | Yes | Yes | Yes |
+| Select and mark text across pages | Yes | Yes | Yes |
+| Mark text on scanned pages | Yes | Yes | Yes |
+| Highlight, underline or strike out selected text from its context menu | Yes | Yes | Yes |
+| Click a highlight to remove it or change its colour | Yes | Yes | Yes |
 | Sticky notes, text boxes | Yes | Yes | Yes |
 | Pen with stylus pressure, eraser | Yes | Yes | Yes |
 | Pen line smoothed while drawing, no page flicker after a stroke (see [Pen](#pen)) | Yes | Yes | Yes |
@@ -69,7 +69,7 @@ Non-goals in every app: editing a PDF's existing text or images, filling forms, 
 
 ### Open parity gaps
 
-These rows differ between apps. The rows about marking text and text boxes are to be brought to macOS (see [TODO.md](../TODO.md)). The EPUB row exists because PDFKit only reads PDF.
+These rows differ between apps. The rows about text boxes are to be brought to macOS (see [TODO.md](../TODO.md)). The EPUB row exists because PDFKit only reads PDF.
 
 ## Updates
 
