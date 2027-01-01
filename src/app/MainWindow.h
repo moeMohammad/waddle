@@ -101,13 +101,14 @@ private:
     QLabel* m_pageCount;
     QComboBox* m_zoomBox;
     QComboBox* m_fontBox;
-    QAction* m_fontAction;
+    QAction *m_pageAction, *m_pageCountAction, *m_zoomAction, *m_fontAction;   // in the toolbar
     QHash<TextFormat, QAction*> m_formatActions;   // bold, lists and so on
     QToolButton* m_colorButton;
     QMenu* m_textColorMenu;
     QDoubleSpinBox* m_widthBox;
     QToolBar* m_toolBar;
     QList<QAction*> m_toolBarActions;              // all of them, in order
+    QHash<QAction*, int> m_toolBarWidths;          // of those that makeRoomInToolBar() has measured
     QLabel* m_permanentStatus;
 
     // actions

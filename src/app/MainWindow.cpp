@@ -32,6 +32,7 @@
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
+#include <QWidgetAction>
 #include <QWindow>
 
 #include <algorithm>
@@ -392,10 +393,10 @@ void MainWindow::createToolBar()
             updatePageWidgets();
         }
     });
-    tb->addWidget(m_pageEdit);
+    m_pageAction = tb->addWidget(m_pageEdit);
     m_pageCount = new QLabel(tb);
     m_pageCount->setContentsMargins(4, 0, 8, 0);
-    tb->addWidget(m_pageCount);
+    m_pageCountAction = tb->addWidget(m_pageCount);
     tb->addAction(m_zoomOut);
 
     m_zoomBox = new QComboBox(tb);
@@ -431,7 +432,7 @@ void MainWindow::createToolBar()
     };
     connect(m_zoomBox, &QComboBox::activated, this, applyZoom);
     connect(m_zoomBox->lineEdit(), &QLineEdit::returnPressed, this, applyZoom);
-    tb->addWidget(m_zoomBox);
+    m_zoomAction = tb->addWidget(m_zoomBox);
     tb->addAction(m_zoomIn);
     tb->addSeparator();
     tb->addAction(m_rotateCcw);
@@ -525,21 +526,26 @@ void MainWindow::makeRoomInToolBar()
     const QList<QAction*> shown = m_toolBar->actions();
     QList<QAction*> wanted = m_toolBarActions;
     if (textBoxStyle()) {
+        // Buttons that were taken out have no widget to measure, so their width is remembered.
         const auto widthOf = [this](QAction* a) {
-            const QWidget* w = m_toolBar->widgetForAction(a);
-            return w && a->isVisible() ? std::min(w->sizeHint().width(), w->maximumWidth()) : 0;
+            if (!a->isVisible()) return 0;
+            const auto* custom = qobject_cast<QWidgetAction*>(a);
+            const QWidget* w = custom ? custom->defaultWidget() : m_toolBar->widgetForAction(a);
+            return w ? m_toolBarWidths[a] = std::min(w->sizeHint().width(), w->maximumWidth()) : m_toolBarWidths.value(a);
         };
-        // Those that were taken out have no widget to measure. They are all buttons with an icon.
-        const int button = widthOf(m_undo);
         const QAction* last = m_formatActions.value(TextFormat::NumberedList);
-        int needed = m_toolBar->style()->pixelMetric(QStyle::PM_ToolBarExtensionExtent) + 2 * button / 3;
+        int needed = m_toolBar->style()->pixelMetric(QStyle::PM_ToolBarExtensionExtent) + 2 * widthOf(m_undo) / 3;
         for (QAction* a : std::as_const(m_toolBarActions)) {
-            needed += shown.contains(a) ? widthOf(a) : button;
+            needed += widthOf(a);
             if (a == last) break;
         }
-        for (QAction* a : {m_rotateCcw, m_rotateCw, m_print, m_goBack, m_goForward, m_zoomOut, m_zoomIn, m_sidebar, m_open}) {
+        const auto tool = [this](ToolMode mode) { return m_toolActions.value(int(mode)); };
+        for (QAction* a : {m_rotateCcw, m_rotateCw, m_print, m_goBack, m_goForward, m_zoomOut, m_zoomIn, m_sidebar, m_open,
+                           m_save, m_zoomAction, m_pageCountAction, m_pageAction, tool(ToolMode::Browse), tool(ToolMode::Eraser),
+                           tool(ToolMode::Note), tool(ToolMode::StrikeOut), tool(ToolMode::Underline), tool(ToolMode::Pen),
+                           tool(ToolMode::Highlight), tool(ToolMode::Select), tool(ToolMode::FreeText)}) {
             if (needed <= width()) break;
-            needed -= shown.contains(a) ? widthOf(a) : button;
+            needed -= widthOf(a);
             wanted.removeOne(a);
         }
         for (qsizetype i = wanted.size() - 1; i >= 0; --i)   // no separators without buttons between them

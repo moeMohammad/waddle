@@ -2444,9 +2444,43 @@ void WaddleTests::textBoxFormatButtons()
         QVERIFY(button->geometry().right() < bar->width());
     }
     QVERIFY(openTextBox(view));
+
+    // Down to the width of the text controls alone, and the same again on the way back.
+    const auto inView = [&](QAction* a) {
+        const QWidget* button = bar->widgetForAction(a);
+        return button && button->isVisible() && button->geometry().right() < bar->width();
+    };
+    QVector<QAction*> controls = formats;
+    for (QAction* a : all)
+        if (auto* box = bar->widgetForAction(a); box && box->property(AnnotationController::kKeepsTextBoxOpen).toBool()) controls.append(a);
+    QCOMPARE(controls.size(), 8);
+    int narrow = 80;
+    for (QAction* a : controls) narrow += bar->widgetForAction(a)->width();
+    QVERIFY(narrow < needed / 2);
+    QVector<QList<QAction*>> steps;
+    for (int width = needed; width >= narrow; width -= 90) {
+        w.resize(width, 800);
+        QTest::qWait(20);
+        QCOMPARE(w.width(), width);
+        QVERIFY(std::all_of(controls.begin(), controls.end(), inView));
+        steps.append(bar->actions());
+    }
+    w.resize(narrow, 800);
+    QTest::qWait(20);
+    QVERIFY(std::all_of(controls.begin(), controls.end(), inView));
+    for (int width = needed - 90 * int(steps.size() - 1); !steps.isEmpty(); width += 90) {
+        w.resize(width, 800);
+        QTest::qWait(20);
+        QCOMPARE(bar->actions(), steps.takeLast());
+    }
+    w.resize(narrow, 800);
+    QVERIFY(openTextBox(view));
     view.annotations()->commitTextBox();
     QCOMPARE(visible(), 0);
     QCOMPARE(bar->actions(), all);
+    w.resize(1900, 800);
+    QTest::qWait(20);
+    for (QWidget* box : QList<QWidget*>{bar->findChild<QLineEdit*>(), bar->findChild<QLabel*>()}) QVERIFY(box && box->isVisible());
     QCOMPARE(view.document()->annotations(0)[0].contents, QStringLiteral("\u2022 Buttons"));
     view.document()->undo();
 }
