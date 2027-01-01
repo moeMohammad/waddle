@@ -43,6 +43,7 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 - Windows: search matches, selections and frames sit exactly on the page at every zoom, instead of up to half a pixel beside it.
 - Linux: the outline stays as you opened it when a file changes on disk.
 - Linux, Windows: the sidebar and the Markdown export show the text that is really under a highlight.
+- macOS: each document now keeps its own print setup instead of sharing one until Page Setup is used.
 
 ## [0.2.3] - 2026-12-26
 

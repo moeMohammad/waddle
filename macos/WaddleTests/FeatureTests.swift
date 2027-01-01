@@ -492,10 +492,77 @@ final class FeatureTests: XCTestCase {
         XCTAssertEqual(try printToPDF(doc).string?.contains("Secret"), true)
     }
 
+    @MainActor func testDocumentsHaveIndependentPrintInfo() throws {
+        let shared = NSPrintInfo.shared
+        let savedOrientation = shared.orientation
+        let savedScale = shared.scalingFactor
+        let savedPaperSize = shared.paperSize
+        defer {
+            shared.orientation = savedOrientation
+            shared.scalingFactor = savedScale
+            shared.paperSize = savedPaperSize
+        }
+
+        // Plain WaddleDocument instances get independent copies without marking the document edited.
+        let first = WaddleDocument()
+        let second = WaddleDocument()
+        XCTAssertFalse(first.printInfo === shared)
+        XCTAssertFalse(second.printInfo === shared)
+        XCTAssertFalse(first.printInfo === second.printInfo)
+        XCTAssertFalse(first.isDocumentEdited)
+        XCTAssertEqual(first.undoManager?.canUndo, false)
+
+        // Documents opened via NSDocument(contentsOf:ofType:) also get independent copies.
+        let (openedA, _, _) = try open(TestPDF.blank(pages: 1))
+        let (openedB, _, _) = try open(TestPDF.blank(pages: 1))
+        XCTAssertFalse(openedA.printInfo === shared)
+        XCTAssertFalse(openedB.printInfo === shared)
+        XCTAssertFalse(openedA.printInfo === openedB.printInfo)
+        XCTAssertFalse(openedA.isDocumentEdited)
+
+        // Changing Page Setup / printInfo on one document leaves other documents and shared untouched.
+        openedA.printInfo.orientation = .landscape
+        openedA.printInfo.scalingFactor = 0.65
+        openedA.printInfo.paperSize = NSSize(width: 500, height: 700)
+        XCTAssertEqual(openedB.printInfo.orientation, savedOrientation)
+        XCTAssertEqual(openedB.printInfo.scalingFactor, savedScale, accuracy: 0.001)
+        XCTAssertEqual(openedB.printInfo.paperSize, savedPaperSize)
+        XCTAssertEqual(shared.orientation, savedOrientation)
+        XCTAssertEqual(shared.scalingFactor, savedScale, accuracy: 0.001)
+        XCTAssertEqual(shared.paperSize, savedPaperSize)
+
+        // Assigning a new printInfo (as Page Setup does) copies it without marking the PDF edited.
+        let custom = NSPrintInfo.shared.copy() as! NSPrintInfo
+        custom.scalingFactor = 0.75
+        openedA.printInfo = custom
+        custom.scalingFactor = 0.25
+        XCTAssertEqual(openedA.printInfo.scalingFactor, 0.75, accuracy: 0.001)
+        XCTAssertFalse(openedA.isDocumentEdited)
+        XCTAssertEqual(openedA.undoManager?.canUndo, false)
+
+        // Printing a landscape PDF configures only that document's printInfo, not shared or other docs.
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 960, height: 540)
+        let consumer = try XCTUnwrap(CGDataConsumer(data: data as CFMutableData))
+        let ctx = try XCTUnwrap(CGContext(consumer: consumer, mediaBox: &box, nil))
+        ctx.beginPDFPage(nil)
+        ctx.endPDFPage()
+        ctx.closePDF()
+
+        let landscapeDoc = WaddleDocument()
+        try landscapeDoc.read(from: data as Data, ofType: "com.adobe.pdf")
+        shared.orientation = .portrait
+        openedB.printInfo.orientation = .portrait
+        let op = try landscapeDoc.printOperation(withSettings: [:])
+        XCTAssertEqual(op.printInfo.orientation, .landscape)
+        XCTAssertEqual(landscapeDoc.printInfo.orientation, .landscape)
+        XCTAssertEqual(openedB.printInfo.orientation, .portrait)
+        XCTAssertEqual(shared.orientation, .portrait)
+    }
+
     @MainActor func testPageSetupScaleIsUsedForPrinting() throws {
         let doc = WaddleDocument()
         try doc.read(from: TestPDF.withText(["x"]).dataRepresentation()!, ofType: "com.adobe.pdf")
-        doc.printInfo = doc.printInfo.copy() as! NSPrintInfo    // it starts as the one all documents share
         doc.printInfo.scalingFactor = 0.5
         let info = try doc.printOperation(withSettings: [:]).printInfo
         XCTAssertEqual(info.scalingFactor, 1, "AppKit must not scale it again")

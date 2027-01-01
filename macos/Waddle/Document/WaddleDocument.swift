@@ -14,6 +14,14 @@ final class WaddleDocument: NSDocument {
     /// Degrees added to every page for viewing. The saved file keeps its own rotation.
     private(set) var viewRotation = 0
     private var watcher: FileWatcher?
+    /// Each document keeps its own copy instead of NSDocument's default NSPrintInfo.shared,
+    /// and changing Page Setup does not mark the PDF edited (print setup isn't saved in the file).
+    private var documentPrintInfo = NSPrintInfo.shared.copy() as! NSPrintInfo
+
+    override var printInfo: NSPrintInfo {
+        get { documentPrintInfo }
+        set { documentPrintInfo = newValue.copy() as! NSPrintInfo }
+    }
 
     private var windowController: DocumentWindowController? {
         windowControllers.first as? DocumentWindowController
