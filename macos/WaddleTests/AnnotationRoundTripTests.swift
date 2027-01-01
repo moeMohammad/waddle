@@ -166,7 +166,7 @@ final class AnnotationRoundTripTests: XCTestCase {
         let saved = try XCTUnwrap(reloaded.pdf?.page(at: 0)?.annotations.first)
         XCTAssertTrue(saved is FreeTextAnnotation)
         XCTAssertTrue(saved.hasAppearanceStream)
-        XCTAssertEqual(saved.contents, multiline)
+        XCTAssertEqual(saved.contents, multiline.replacingOccurrences(of: "\r\n", with: "\n"))
 
         try assertNoStrayBangInMuPDF(at: url, expectedSubstrings: ["Line one", "Line two", "Café", "Line five"])
     }

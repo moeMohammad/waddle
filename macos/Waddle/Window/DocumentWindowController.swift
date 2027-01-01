@@ -38,6 +38,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
         search.onStatusChanged = { [weak self] in self?.updateSubtitle() }
         reader.onPageChanged = { [weak self] in self?.updateSubtitle() }
         pdfView.onSelectionChanged = { [weak self] in self?.toolChanged() }
+        pdfView.keepsTextBoxOpen = { [weak self] responder in
+            self?.toolbarController.keepsTextBoxOpen(responder) ?? false
+        }
         split.sidebar.onExportAnnotations = { [weak self] in self?.exportAnnotations(nil) }
 
         if let pdf = document.pdf, pdf.isLocked {
@@ -121,16 +124,69 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
     }
 
     private func toolChanged() {
-        let selectedColor = pdfView.commentingAllowed ? pdfView.selected.map { AnnotationFactory.color(of: $0.annotation) } : nil
-        toolbarController.update(tool: pdfView.tool, commentingAllowed: pdfView.commentingAllowed,
-                                 selectedColor: selectedColor)
+        let activeStyle = pdfView.commentingAllowed ? pdfView.activeTextBoxStyle : nil
+        let toolbarStyle = activeStyle ?? (pdfView.tool == .textBox ? Preferences.textStyle : nil)
+        let selectedColor: NSColor? = if let activeStyle {
+            activeStyle.nsColor
+        } else if pdfView.commentingAllowed, let s = pdfView.selected {
+            AnnotationFactory.color(of: s.annotation)
+        } else {
+            nil
+        }
+        let formats = Set(TextFormat.allCases.filter { pdfView.hasTextBoxFormat($0) })
+        toolbarController.update(
+            tool: pdfView.tool,
+            commentingAllowed: pdfView.commentingAllowed,
+            selectedColor: selectedColor,
+            textStyle: toolbarStyle,
+            showsTextFormat: pdfView.hasOpenOrSelectedTextBox,
+            activeFormats: formats
+        )
     }
 
-    /// Returns false when no annotation is selected.
+    private func refreshAllToolbars() {
+        for case let controller as DocumentWindowController in
+            NSDocumentController.shared.documents.flatMap(\.windowControllers) {
+            controller.toolChanged()
+        }
+    }
+
+    /// Returns false when no annotation or open text box is active.
     func changeSelectedColor(_ color: NSColor) -> Bool {
-        guard pdfView.commentingAllowed, let s = pdfView.selected else { return false }
+        guard pdfView.commentingAllowed else { return false }
+        if pdfView.hasOpenOrSelectedTextBox {
+            Preferences.setColor(color, for: .textBox)
+            pdfView.applyTextBoxStyle { style in
+                let updated = TextBoxStyle(font: style.font, size: style.size, color: color)
+                style.red = updated.red; style.green = updated.green; style.blue = updated.blue
+            }
+            refreshAllToolbars()
+            return true
+        }
+        guard let s = pdfView.selected else { return false }
         pdfView.editor.setColor(s.annotation, color, on: s.page)
         return true
+    }
+
+    func changeTextFont(_ font: TextBoxFont) {
+        Preferences.textFont = font
+        pdfView.applyTextBoxStyle { $0.font = font }
+        refreshAllToolbars()
+    }
+
+    func changeTextSize(_ size: CGFloat) {
+        let clamped = min(max(size, 4), 96)
+        Preferences.textFontSize = clamped
+        pdfView.applyTextBoxStyle { $0.size = clamped }
+        refreshAllToolbars()
+    }
+
+    func toggleTextBoxFormat(_ format: TextFormat) {
+        pdfView.toggleTextBoxFormat(format)
+    }
+
+    func focusTextBox() {
+        pdfView.textBoxEditor?.focus()
     }
 
     // MARK: Actions
@@ -170,6 +226,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
         pdfView.layoutDocumentView()
         pdfView.applyZoom()
         if let page { pdfView.go(to: page) }
+        pdfView.textBoxEditor?.updateForLayoutChange()
+        pdfView.refreshOverlay()
         split.sidebar.reloadThumbnails()
         reader.saveState()
     }

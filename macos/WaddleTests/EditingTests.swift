@@ -26,15 +26,19 @@ final class EditingTests: XCTestCase {
                       "Found: \(TestPDF.defaultAppearances(in: raw))")
     }
 
-    @MainActor func testUndoOfAFontSizeBringsBackTheFont() throws {
+    @MainActor func testFontSizeKeepsTheFontAndUndoBringsBackPreviousFont() throws {
         let doc = TestPDF.withTextBox(defaultAppearance: "/Cour 14 Tf 0 0.5 0 rg")
         let (page, text) = try firstAnnotation(doc)
         let (undo, editor, step) = TestPDF.undoableEditor()
         step { editor.setFontSize(text, 18, on: page) }
-        XCTAssertEqual(text.font?.fontName, "Helvetica")
+        XCTAssertEqual(AnnotationFactory.textBoxStyle(of: text).font, .courier)
+        XCTAssertEqual(AnnotationFactory.fontSize(of: text), 18, accuracy: 0.01)
+        step { editor.setTextFont(text, .times, on: page) }
+        XCTAssertEqual(AnnotationFactory.textBoxStyle(of: text).font, .times)
+        undo.undo()
         undo.undo()
         let saved = try firstAnnotation(TestPDF.roundTrip(doc)).annotation
-        XCTAssertEqual(saved.font?.fontName, "Courier")
+        XCTAssertEqual(AnnotationFactory.textBoxStyle(of: saved).font, .courier)
         XCTAssertEqual(AnnotationFactory.fontSize(of: saved), 14, accuracy: 0.01)
         XCTAssertEqual(AnnotationFactory.color(of: saved).hexString, "#008000")
     }
@@ -80,13 +84,17 @@ final class EditingTests: XCTestCase {
         typing.insertText("1\n2\n3\n4\n5", replacementRange: typing.selectedRange())
     }
 
-    @MainActor func testZoomingWhileTypingKeepsTheHeightOfTheTextBox() throws {
+    @MainActor func testZoomingWhileTypingKeepsTheBoxOpenAndKeepsItsHeight() throws {
         let (_, view, _) = try open(TestPDF.blank(pages: 1))
         var heights: [CGFloat] = []
         for zoomed in [false, true] {
             view.zoomMode = .actualSize
             try typeFiveLines(into: view)
-            if zoomed { view.scaleFactor = 2 } else { view.endEditing() }
+            if zoomed {
+                view.scaleFactor = 2
+                XCTAssertNotNil(view.textBoxEditor, "zooming must keep the text box open")
+            }
+            view.endEditing()
             let (page, text) = try firstAnnotation(view.document)
             heights.append(text.bounds.height)
             page.removeAnnotation(text)

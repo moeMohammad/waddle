@@ -33,6 +33,8 @@ final class WaddlePDFView: PDFView, NSMenuItemValidation {
     var onSelectionChanged: (() -> Void)?
     /// The file URL of the current document, used to resolve relative remote-PDF links.
     var documentFileURL: URL?
+    /// Returns true when focus moved to a toolbar control that must keep the open text box alive.
+    var keepsTextBoxOpen: ((NSResponder?) -> Bool)?
 
     /// Asks before opening a link that isn't http, https or mailto. Tests replace it.
     lazy var confirmOpenLink: (String, @escaping (Bool) -> Void) -> Void = { [weak self] target, reply in
@@ -86,7 +88,7 @@ final class WaddlePDFView: PDFView, NSMenuItemValidation {
                 syncMarkupBar()
             }
             refreshOverlay()
-            onSelectionChanged?()
+            if !suppressSelectionNotify { onSelectionChanged?() }
         }
     }
     struct ActiveStroke {
@@ -98,7 +100,11 @@ final class WaddlePDFView: PDFView, NSMenuItemValidation {
         var color: NSColor
     }
 
+    private var suppressSelectionNotify = false
     var drag: (start: NSPoint, original: NSRect, moved: Bool)?
+    var boxDrag: BoxDragState?
+    var closedBoxDrag: ClosedBoxDragState?
+    var isBoxDragging: Bool { boxDrag != nil }
     var pan: (start: NSPoint, last: NSPoint, dragged: Bool)?
     var stroke: ActiveStroke?
     var band: (page: PDFPage, start: NSPoint)?
@@ -106,6 +112,14 @@ final class WaddlePDFView: PDFView, NSMenuItemValidation {
     var markupBarAnchor: (page: PDFPage, point: NSPoint)?
     var textDrag: TextDragState?
     var lastWordMarkup: (page: PDFPage, annotations: [PDFAnnotation], viewPoint: NSPoint)?
+
+    func selectedWithoutNotify() {
+        suppressSelectionNotify = true
+        selected = nil
+        suppressSelectionNotify = false
+    }
+
+    private var hoverTrackingArea: NSTrackingArea?
 
     private var applyingZoom = false
     private var zoomingScrollGesture = false
@@ -145,6 +159,7 @@ final class WaddlePDFView: PDFView, NSMenuItemValidation {
     /// background queue (form-field detection), where a main-actor override traps.
     func documentChanged() {
         overlay.clearPending()
+        if let doc = document { FreeTextAnnotation.hydrate(document: doc) }
         if !commentingAllowed { tool = .select }
         textSelection.reset(document: document)
         textDrag = nil
@@ -154,6 +169,15 @@ final class WaddlePDFView: PDFView, NSMenuItemValidation {
         observeScrolling()
         applyDarkPages()
         onSelectionChanged?()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = hoverTrackingArea { removeTrackingArea(existing) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        hoverTrackingArea = area
     }
 
     // Keep the overlay above PDFKit's own subviews, and the markup bar above the overlay.
@@ -192,7 +216,13 @@ final class WaddlePDFView: PDFView, NSMenuItemValidation {
 
     /// Recomputes the overlay geometry in view coordinates (after scrolling, zooming or moving).
     func refreshOverlay() {
-        overlay.selectionRect = selected.map { convert($0.annotation.bounds, from: $0.page) }
+        if let frameRect = currentTextBoxViewRect {
+            overlay.textBoxFrameRect = frameRect
+            overlay.selectionRect = nil
+        } else {
+            overlay.textBoxFrameRect = nil
+            overlay.selectionRect = selected.map { convert($0.annotation.bounds, from: $0.page) }
+        }
         if overlay.hasPageMarks { overlay.needsDisplay = true }
         refreshSelectionOverlay()
         positionMarkupBar()
@@ -351,7 +381,7 @@ final class WaddlePDFView: PDFView, NSMenuItemValidation {
     }
 
     @objc private func scaleChanged(_ note: Notification) {
-        textBoxEditor?.commit()
+        textBoxEditor?.updateForLayoutChange()
         refreshOverlay()
         // Pinch or ⌘-scroll: leave the fit modes.
         guard !applyingZoom else { return }
@@ -371,7 +401,12 @@ final class WaddlePDFView: PDFView, NSMenuItemValidation {
 
     // MARK: Dark pages
 
-    var darkPages = Preferences.darkPages { didSet { applyDarkPages() } }
+    var darkPages = Preferences.darkPages {
+        didSet {
+            applyDarkPages()
+            textBoxEditor?.updateForLayoutChange()
+        }
+    }
 
     private func applyDarkPages() {
         guard let pages = documentView else { return }
@@ -493,8 +528,13 @@ final class WaddlePDFView: PDFView, NSMenuItemValidation {
     }
 
     override func mouseMoved(with e: NSEvent) {
+        let p = convert(e.locationInWindow, from: nil)
+        if let part = boxPart(at: p) {
+            TextBoxFrame.cursor(for: part).set()
+            return
+        }
         if tool == .hand {
-            updateHandCursor(at: convert(e.locationInWindow, from: nil))
+            updateHandCursor(at: p)
             return
         }
         super.mouseMoved(with: e)
@@ -504,8 +544,18 @@ final class WaddlePDFView: PDFView, NSMenuItemValidation {
     // MARK: Mouse routing
 
     override func mouseDown(with e: NSEvent) {
-        window?.makeFirstResponder(self)
         let p = convert(e.locationInWindow, from: nil)
+        if let ed = textBoxEditor {
+            if beginBoxDrag(at: p) { return }
+            // Clicking beside an open text box finishes it without starting a new box.
+            ed.commit()
+            window?.makeFirstResponder(self)
+            return
+        }
+        if selectedFreeText != nil, beginBoxDrag(at: p) {
+            return
+        }
+        window?.makeFirstResponder(self)
         switch tool {
         case .hand:
             beginPan(at: p)
@@ -531,6 +581,10 @@ final class WaddlePDFView: PDFView, NSMenuItemValidation {
 
     override func mouseDragged(with e: NSEvent) {
         let p = convert(e.locationInWindow, from: nil)
+        if boxDrag != nil {
+            updateBoxDrag(to: p)
+            return
+        }
         switch tool {
         case .hand:
             continuePan(to: p)
@@ -539,7 +593,7 @@ final class WaddlePDFView: PDFView, NSMenuItemValidation {
         case .highlight, .underline, .strikeOut:
             continueTextInteraction(to: p, event: e)
         case .textBox:
-            continueBand(to: p)
+            continueTextBoxTool(to: p)
         case .pen:
             continueStroke(to: p, event: e)
         case .eraser:
@@ -551,6 +605,10 @@ final class WaddlePDFView: PDFView, NSMenuItemValidation {
 
     override func mouseUp(with e: NSEvent) {
         let p = convert(e.locationInWindow, from: nil)
+        if boxDrag != nil {
+            endBoxDrag()
+            return
+        }
         switch tool {
         case .hand:
             endPan(at: p, event: e)
@@ -559,7 +617,7 @@ final class WaddlePDFView: PDFView, NSMenuItemValidation {
         case .highlight, .underline, .strikeOut:
             endTextInteraction(at: p)
         case .textBox:
-            endBand()
+            endTextBoxTool(at: p)
         case .pen:
             endStroke()
         case .eraser:

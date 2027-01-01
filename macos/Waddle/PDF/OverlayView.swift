@@ -2,8 +2,8 @@ import AppKit
 import PDFKit
 
 /// Transparent layer over the PDF view: live text selection / markup preview, live smoothed pen stroke,
-/// pending annotations while PDFKit renders them, text-box rubber band, and selected annotation outline.
-/// Never takes clicks.
+/// pending annotations while PDFKit renders them, text-box rubber band, selected annotation outline,
+/// and the open/selected text box's frame, resize handles and move tab. Never takes clicks.
 final class OverlayView: NSView {
     enum SelectionStyle: Equatable {
         case text
@@ -58,6 +58,8 @@ final class OverlayView: NSView {
 
     var selectionQuads: [PageQuad] = [] { didSet { if selectionQuads != oldValue { needsDisplay = true } } }
     var selectionStyle: SelectionStyle = .text { didSet { if selectionStyle != oldValue { needsDisplay = true } } }
+    /// View-space rect of an open or selected text box (drawn with solid frame, 8 handles and drag tab).
+    var textBoxFrameRect: NSRect? { didSet { if textBoxFrameRect != oldValue { needsDisplay = true } } }
 
     private var pdfView: WaddlePDFView? { superview as? WaddlePDFView }
 
@@ -70,6 +72,7 @@ final class OverlayView: NSView {
         rubberBand = nil
         selectionRect = nil
         selectionQuads = []
+        textBoxFrameRect = nil
     }
 
     /// Drops any pending marks (e.g. when a new document is loaded).
@@ -192,6 +195,46 @@ final class OverlayView: NSView {
         }
         if let r = selectionRect {
             dashed(convert(r, from: pdfView).insetBy(dx: -3, dy: -3), color: .controlAccentColor)
+        }
+        if let r = textBoxFrameRect {
+            drawTextBoxFrame(convert(r, from: pdfView))
+        }
+    }
+
+    private func drawTextBoxFrame(_ rect: NSRect) {
+        let frame = TextBoxFrame.frame(for: rect)
+        let accent = NSColor.controlAccentColor
+
+        let border = NSBezierPath(rect: frame.integral.insetBy(dx: 0.5, dy: 0.5))
+        border.lineWidth = 1.5
+        accent.setStroke()
+        border.stroke()
+
+        // Eight resize handles.
+        let hs = TextBoxFrame.handleSize
+        for h in TextBoxFrame.handles(for: frame) {
+            let c = TextBoxFrame.handleCenter(h, in: frame)
+            let hr = NSRect(x: c.x - hs / 2, y: c.y - hs / 2, width: hs, height: hs)
+            NSColor.white.setFill()
+            accent.setStroke()
+            let box = NSBezierPath(rect: hr)
+            box.lineWidth = 1.5
+            box.fill()
+            box.stroke()
+        }
+
+        // Move tab (grip) above the frame (or below if no room above).
+        let grip = TextBoxFrame.gripRect(for: frame, in: bounds, isFlipped: isFlipped)
+        accent.setFill()
+        NSBezierPath(roundedRect: grip, xRadius: 3, yRadius: 3).fill()
+        NSColor.white.setFill()
+        for gx in -1...1 {
+            for gy in [-1, 1] {
+                let dot = NSRect(x: grip.midX + CGFloat(gx) * 6 - 1.3,
+                                 y: grip.midY + CGFloat(gy) * 2.5 - 1.3,
+                                 width: 2.6, height: 2.6)
+                NSBezierPath(ovalIn: dot).fill()
+            }
         }
     }
 

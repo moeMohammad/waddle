@@ -43,11 +43,11 @@ Waddle is one product built as separate native apps that share no code. This fil
 | Select, move and delete annotations | Yes | Yes | Yes |
 | Change colour, line width or font size of an existing annotation | Yes | Yes | Yes |
 | Edit an existing text box in place, by clicking it with the text box tool | Yes | Yes | Yes |
-| Resize a text box with handles, and move it while typing | Yes | No, moving only, with the select tool | Yes |
-| Font, size and colour of the open text box in the toolbar | Yes | No | Yes |
+| Resize a text box with handles, and move it while typing | Yes | Yes | Yes |
+| Font, size and colour of the open text box in the toolbar | Yes | Yes | Yes |
 | Basic colours one click away from the toolbar, besides the full picker | Yes for text boxes; a clicked mark has them next to it | No | Yes |
-| Text box font: Helvetica, Times or Courier | Yes | No, always Helvetica | Yes |
-| Bold, italic, underline, bulleted and numbered lists in text boxes | Yes | No | Yes |
+| Text box font: Helvetica, Times or Courier | Yes | Yes | Yes |
+| Bold, italic, underline, bulleted and numbered lists in text boxes | Yes | Yes | Yes |
 | Undo and redo for annotations | Yes | Yes | Yes |
 | Export annotations to Markdown | Yes | Yes | Yes |
 | Save, Save As, unsaved-changes prompts | Yes | Yes | Yes |
@@ -69,7 +69,7 @@ Non-goals in every app: editing a PDF's existing text or images, filling forms, 
 
 ### Open parity gaps
 
-These rows differ between apps. The rows about text boxes are to be brought to macOS (see [TODO.md](../TODO.md)). The EPUB row exists because PDFKit only reads PDF.
+These rows differ between apps. The EPUB row exists because PDFKit only reads PDF.
 
 ## Updates
 

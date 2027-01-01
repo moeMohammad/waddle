@@ -27,7 +27,6 @@ final class WaddleDocument: NSDocument {
     /// Degrees added to every page for viewing. The saved file keeps its own rotation.
     private(set) var viewRotation = 0
     private var watcher: FileWatcher?
-    private let pdfDelegate = FreeTextAnnotation.DocumentDelegate()
     /// Each document keeps its own copy instead of NSDocument's default NSPrintInfo.shared,
     /// and changing Page Setup does not mark the PDF edited (print setup isn't saved in the file).
     private var documentPrintInfo = NSPrintInfo.shared.copy() as! NSPrintInfo
@@ -52,7 +51,7 @@ final class WaddleDocument: NSDocument {
         let parsedAES256 = doc.isEncrypted ? PDFAES256Crypto.parseEncryption(from: data) : nil
         nonisolated(unsafe) let loaded = doc
         MainActor.assumeIsolated {
-            loaded.delegate = pdfDelegate
+            FreeTextAnnotation.installDelegate(on: loaded)
             // On a reload, the same password and view rotation still apply.
             if loaded.isLocked, let password { loaded.unlock(withPassword: password) }
             pdf = loaded
@@ -62,7 +61,10 @@ final class WaddleDocument: NSDocument {
             usesAES256Reencryption = false
             keepsProtection = nil
             acceptedWarnings.remove(.protection)
-            if !loaded.isLocked { Self.rotate(loaded, by: viewRotation) }
+            if !loaded.isLocked {
+                FreeTextAnnotation.hydrate(document: loaded)
+                Self.rotate(loaded, by: viewRotation)
+            }
         }
     }
 

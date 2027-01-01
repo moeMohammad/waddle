@@ -1,7 +1,7 @@
 import AppKit
 import PDFKit
 
-/// Pure functions that build annotations. No view access, so they can be unit-tested.
+/// Pure functions that build and inspect annotations. No view access, so they can be unit-tested.
 enum AnnotationFactory {
     static let editableTypes: Set<String> = ["Highlight", "Underline", "StrikeOut", "Text", "FreeText", "Ink"]
     static let markupTypes: Set<String> = ["Highlight", "Underline", "StrikeOut"]
@@ -81,40 +81,176 @@ enum AnnotationFactory {
         return a
     }
 
-    nonisolated static let textFontName = "Helvetica"
-    nonisolated static let textFontSize: CGFloat = 12
+    // MARK: FreeText & RichText
+
+    static let textFontName = "Helvetica"
+    static let textFontSize: CGFloat = 12
 
     static func freeText(_ text: String, in rect: NSRect, color: NSColor) -> PDFAnnotation {
+        freeText(RichText(plain: text), in: rect, style: TextBoxStyle(font: .helvetica, size: textFontSize, color: color))
+    }
+
+    static func freeText(_ richText: RichText, in rect: NSRect, style: TextBoxStyle) -> FreeTextAnnotation {
         let a = FreeTextAnnotation(bounds: rect, forType: .freeText, withProperties: nil)
-        a.contents = text
-        // A standard PDF font looks the same in every reader.
-        a.font = NSFont(name: textFontName, size: textFontSize)
-        a.fontColor = color
         a.color = .clear
         a.alignment = .left
         setLineWidth(0, on: a)
-        // In a document loaded from data, PDFKit writes its own /DA ("/Helvetica 12 Tf …") as a
-        // *name*, which MuPDF (Linux Waddle) can't parse when it regenerates the appearance. PDFKit
-        // treats any value starting with "/" as a name, so put the colour operator first.
-        // macOS 26 ignores this value and writes a proper string of its own instead
-        // ("/Helvetica 12 Tf 0 0 1 rg"), which MuPDF reads the same way.
-        setDefaultAppearance(color: color, on: a)
+        apply(richText: richText, style: style, to: a)
         return a
     }
 
-    /// Uses the annotation's font.
-    private static func setDefaultAppearance(color: NSColor, on a: PDFAnnotation) {
-        let c = color.usingColorSpace(.sRGB) ?? .black
-        let font = a.font.map(\.fontName) ?? textFontName
-        let value = String(format: "%.3f %.3f %.3f rg /%@ %g Tf", c.redComponent, c.greenComponent, c.blueComponent,
-                           font == textFontName ? "Helv" : font, fontSize(of: a))
-        a.setValue(value as NSString, forAnnotationKey: .defaultAppearance)
+    /// Writes `/Contents` (with `\n`), `/DA` (colour first, `/Helv`|`/TiRo`|`/Cour`), and either `/RC` + `/DS`
+    /// (when formatted) or removes both (when plain, so stale `/RC` is never left behind).
+    static func apply(richText: RichText, style: TextBoxStyle, to a: PDFAnnotation) {
+        a.contents = richText.plain
+        a.font = style.font.nsFont(size: style.size)
+        a.fontColor = style.nsColor
+        // Put the colour operator first so PDFKit never writes /DA as a PDF name.
+        a.setValue(style.defaultAppearanceString as NSString, forAnnotationKey: .defaultAppearance)
+        if richText.isFormatted {
+            let ds = style.defaultStyleString
+            let rc = richText.xhtml(style: style)
+            a.setValue(ds as NSString, forAnnotationKey: FreeTextAnnotation.dsKey)
+            a.setValue(rc as NSString, forAnnotationKey: FreeTextAnnotation.rcKey)
+        } else {
+            a.removeValue(forAnnotationKey: FreeTextAnnotation.rcKey)
+            a.removeValue(forAnnotationKey: FreeTextAnnotation.dsKey)
+        }
+        a.removeValue(forAnnotationKey: .appearanceDictionary)
+        if let ft = a as? FreeTextAnnotation {
+            ft.hydratedFromPDF = true
+            ft.originalRawDA = style.defaultAppearanceString
+            ft.originalRawDS = richText.isFormatted ? style.defaultStyleString : nil
+            ft.originalRawRC = richText.isFormatted ? richText.xhtml(style: style) : nil
+            ft.hasOriginalAppearance = false
+            ft.setCustomRendering(richText: richText, style: style, enabled: true)
+        }
+    }
+
+    /// Applies a full `FreeTextSnapshot` (used by single-step undo/redo and commit).
+    static func apply(snapshot: FreeTextSnapshot, to a: PDFAnnotation) {
+        a.bounds = snapshot.bounds
+        if snapshot.preserveOriginalRich {
+            a.contents = snapshot.richText.plain
+            a.font = snapshot.style.font.nsFont(size: snapshot.style.size)
+            a.fontColor = snapshot.style.nsColor
+            let da = snapshot.rawDA ?? snapshot.style.defaultAppearanceString
+            a.setValue(da as NSString, forAnnotationKey: .defaultAppearance)
+            if let ds = snapshot.rawDS {
+                a.setValue(ds as NSString, forAnnotationKey: FreeTextAnnotation.dsKey)
+            } else {
+                a.removeValue(forAnnotationKey: FreeTextAnnotation.dsKey)
+            }
+            if let rc = snapshot.rawRC {
+                a.setValue(rc as NSString, forAnnotationKey: FreeTextAnnotation.rcKey)
+            } else {
+                a.removeValue(forAnnotationKey: FreeTextAnnotation.rcKey)
+            }
+            a.removeValue(forAnnotationKey: .appearanceDictionary)
+            if let ft = a as? FreeTextAnnotation {
+                ft.hydratedFromPDF = true
+                ft.originalRawDA = snapshot.rawDA
+                ft.originalRawDS = snapshot.rawDS
+                ft.originalRawRC = snapshot.rawRC
+                ft.setCustomRendering(richText: snapshot.richText, style: snapshot.style, enabled: true)
+            }
+        } else {
+            apply(richText: snapshot.richText, style: snapshot.style, to: a)
+        }
+    }
+
+    static func rawRC(of a: PDFAnnotation) -> String? {
+        ensureHydrated(a)
+        if let v = a.value(forAnnotationKey: FreeTextAnnotation.rcKey) as? String, !v.isEmpty { return v }
+        if let ft = a as? FreeTextAnnotation { return ft.originalRawRC }
+        return cgPDFEntry(for: a)?.rc
+    }
+
+    static func rawDS(of a: PDFAnnotation) -> String? {
+        ensureHydrated(a)
+        if let v = a.value(forAnnotationKey: FreeTextAnnotation.dsKey) as? String, !v.isEmpty { return v }
+        if let ft = a as? FreeTextAnnotation { return ft.originalRawDS }
+        return cgPDFEntry(for: a)?.ds
+    }
+
+    static func rawDA(of a: PDFAnnotation) -> String? {
+        ensureHydrated(a)
+        if let ft = a as? FreeTextAnnotation, let da = ft.originalRawDA, !da.isEmpty { return da }
+        if let entryDA = cgPDFEntry(for: a)?.da, !entryDA.isEmpty { return entryDA }
+        return a.value(forAnnotationKey: .defaultAppearance) as? String
+    }
+
+    static func richText(of a: PDFAnnotation) -> RichText {
+        RichText.read(contents: a.contents ?? "", xhtml: rawRC(of: a), defaultStyle: rawDS(of: a))
+    }
+
+    static func textBoxStyle(of a: PDFAnnotation) -> TextBoxStyle {
+        let daParsed = rawDA(of: a).map(TextBoxStyle.parseDefaultAppearance)
+        let dsParsed = rawDS(of: a).map(TextBoxStyle.parseDefaultStyle)
+        let font = daParsed?.font ?? dsParsed?.font ?? a.font.map { TextBoxFont(pdfOrCSSName: $0.fontName) } ?? .helvetica
+        let size = daParsed?.size ?? dsParsed?.size ?? a.font?.pointSize ?? textFontSize
+        if let rgb = daParsed?.color ?? dsParsed?.color {
+            return TextBoxStyle(font: font, size: size, red: rgb.0, green: rgb.1, blue: rgb.2)
+        }
+        return TextBoxStyle(font: font, size: size, color: color(of: a))
+    }
+
+    static func snapshot(of a: PDFAnnotation) -> FreeTextSnapshot {
+        let rc = rawRC(of: a)
+        let ds = rawDS(of: a)
+        let da = rawDA(of: a)
+        return FreeTextSnapshot(
+            bounds: a.bounds,
+            richText: richText(of: a),
+            style: textBoxStyle(of: a),
+            rawRC: rc,
+            rawDS: ds,
+            rawDA: da,
+            preserveOriginalRich: rc != nil
+        )
+    }
+
+    private static func ensureHydrated(_ a: PDFAnnotation) {
+        if let ft = a as? FreeTextAnnotation, !ft.hydratedFromPDF, let page = ft.page {
+            FreeTextAnnotation.hydrate(page: page)
+        }
+    }
+
+    private static func cgPDFEntry(for a: PDFAnnotation) -> FreeTextAnnotation.RawEntry? {
+        guard let page = a.page else { return nil }
+        let entries = FreeTextAnnotation.rawFreeTextDictionaries(on: page)
+        guard !entries.isEmpty else { return nil }
+        let norm = (a.contents ?? "").replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        if let exact = entries.first(where: { entry in
+            guard let r = entry.rect else { return false }
+            let ec = (entry.contents ?? "").replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+            return abs(r.minX - a.bounds.minX) < 1 && abs(r.minY - a.bounds.minY) < 1
+                && abs(r.width - a.bounds.width) < 1 && abs(r.height - a.bounds.height) < 1
+                && ec == norm
+        }) {
+            return exact
+        }
+        if let byRect = entries.first(where: { entry in
+            guard let r = entry.rect else { return false }
+            return abs(r.minX - a.bounds.minX) < 1 && abs(r.minY - a.bounds.minY) < 1
+                && abs(r.width - a.bounds.width) < 1 && abs(r.height - a.bounds.height) < 1
+        }) {
+            return byRect
+        }
+        let freeTexts = page.annotations.filter { subtype($0) == "FreeText" }
+        if freeTexts.count == entries.count, let idx = freeTexts.firstIndex(where: { $0 === a }) {
+            return entries[idx]
+        }
+        return nil
     }
 
     // MARK: Editing existing annotations
 
-    nonisolated static func color(of a: PDFAnnotation) -> NSColor {
+    static func color(of a: PDFAnnotation) -> NSColor {
         guard subtype(a) == "FreeText" else { return a.color }
+        if let da = rawDA(of: a), let rgb = TextBoxStyle.parseDefaultAppearance(da).color {
+            return NSColor(srgbRed: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1)
+        }
         guard let color = a.fontColor else { return .black }
         // PDFKit returns the numbers in /DA as Generic RGB or grey. They are sRGB, so converting would shift them.
         var parts = [CGFloat](repeating: 0, count: color.numberOfComponents)
@@ -126,9 +262,10 @@ enum AnnotationFactory {
     static func setColor(_ color: NSColor, on a: PDFAnnotation) {
         switch subtype(a) {
         case "FreeText":
-            a.fontColor = color
-            setDefaultAppearance(color: color, on: a)
-            a.removeValue(forAnnotationKey: .appearanceDictionary)
+            var style = textBoxStyle(of: a)
+            let updated = TextBoxStyle(font: style.font, size: style.size, color: color)
+            style.red = updated.red; style.green = updated.green; style.blue = updated.blue
+            apply(richText: richText(of: a), style: style, to: a)
         case "Highlight":
             a.color = color.withAlphaComponent(0.5)
         default:
@@ -136,12 +273,17 @@ enum AnnotationFactory {
         }
     }
 
-    static func fontSize(of a: PDFAnnotation) -> CGFloat { a.font?.pointSize ?? textFontSize }
+    static func fontSize(of a: PDFAnnotation) -> CGFloat {
+        subtype(a) == "FreeText" ? textBoxStyle(of: a).size : (a.font?.pointSize ?? textFontSize)
+    }
 
     static func setFont(_ font: NSFont?, on a: PDFAnnotation) {
-        let color = color(of: a)
-        a.font = font
-        setColor(color, on: a)
+        var style = textBoxStyle(of: a)
+        if let font {
+            style.font = TextBoxFont(pdfOrCSSName: font.fontName)
+            style.size = font.pointSize
+        }
+        apply(richText: richText(of: a), style: style, to: a)
     }
 
     static func lineWidth(of a: PDFAnnotation) -> CGFloat { a.border?.lineWidth ?? 1 }

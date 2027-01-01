@@ -11,6 +11,8 @@ enum Preferences {
         static let noteColor = "noteColor"
         static let penColor = "penColor"
         static let textColor = "textColor"
+        static let textFont = "textFont"
+        static let textFontSize = "textFontSize"
         static let penWidth = "penWidth"
         static let rememberLastPage = "rememberLastPage"
         static let restoreSession = "restoreSession"
@@ -68,6 +70,8 @@ enum Preferences {
             Key.noteColor: "#FFCC00",
             Key.penColor: "#E5484D",
             Key.textColor: "#000000",
+            Key.textFont: TextBoxFont.helvetica.rawValue,
+            Key.textFontSize: 12.0,
             Key.penWidth: 2.0,
             Key.rememberLastPage: true,
             Key.restoreSession: true,
@@ -147,6 +151,29 @@ enum Preferences {
     static var penWidth: CGFloat {
         let w = defaults.double(forKey: Key.penWidth)
         return w > 0 ? CGFloat(w) : 2
+    }
+
+    static var textFont: TextBoxFont {
+        get { defaults.string(forKey: Key.textFont).flatMap(TextBoxFont.init(rawValue:)) ?? .helvetica }
+        set { defaults.set(newValue.rawValue, forKey: Key.textFont) }
+    }
+
+    static var textFontSize: CGFloat {
+        get {
+            let s = defaults.double(forKey: Key.textFontSize)
+            return s >= 4 ? CGFloat(min(s, 96)) : AnnotationFactory.textFontSize
+        }
+        set { defaults.set(Double(min(max(newValue, 4), 96)), forKey: Key.textFontSize) }
+    }
+
+    static var textStyle: TextBoxStyle {
+        TextBoxStyle(font: textFont, size: textFontSize, color: color(for: .textBox))
+    }
+
+    static func setTextStyle(_ style: TextBoxStyle) {
+        textFont = style.font
+        textFontSize = style.size
+        setColor(style.nsColor, for: .textBox)
     }
 
     static func colorKey(for tool: ToolMode) -> String? {

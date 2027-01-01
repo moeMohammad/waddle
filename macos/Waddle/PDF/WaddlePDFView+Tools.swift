@@ -89,7 +89,7 @@ extension WaddlePDFView {
         selected = hit
         if e.clickCount == 2, AnnotationFactory.subtype(hit.annotation) == "FreeText", commentingAllowed {
             drag = nil
-            editTextBox(hit.annotation, on: hit.page)
+            editTextBox(hit.annotation, on: hit.page, caretAt: p)
             return true
         }
         drag = (convert(p, to: hit.page), hit.annotation.bounds, false)
@@ -105,7 +105,11 @@ extension WaddlePDFView {
         drag = d
         hideMarkupBar()
         // Live preview without undo; the move is registered once on mouse-up.
-        s.annotation.bounds = d.original.offsetBy(dx: dx, dy: dy)
+        var moved = d.original.offsetBy(dx: dx, dy: dy)
+        if AnnotationFactory.subtype(s.annotation) == "FreeText" {
+            moved = TextBoxFrame.clampedToPage(moved, pageBounds: s.page.bounds(for: displayBox))
+        }
+        s.annotation.bounds = moved
         annotationsChanged(on: s.page)
         refreshOverlay()
     }
@@ -132,6 +136,8 @@ extension WaddlePDFView {
     /// A key can end a move or an erase before the mouse button is up. What it did so far becomes the undo step.
     func registerInterruptedGesture() {
         registerMove()
+        registerInterruptedClosedBoxDrag()
+        endBoxDrag()
         endErase()
     }
 
@@ -163,6 +169,14 @@ extension WaddlePDFView {
             addSubmenu("Line Width", widths, to: menu)
         }
         if subtype == "FreeText" {
+            let fonts = NSMenu()
+            let currentFont = AnnotationFactory.textBoxStyle(of: a).font
+            for f in TextBoxFont.allCases {
+                let item = action(f.displayName, #selector(setSelectedFont(_:)), value: f.rawValue)
+                item.state = f == currentFont ? .on : .off
+                fonts.addItem(item)
+            }
+            addSubmenu("Font", fonts, to: menu)
             let sizes = NSMenu()
             for s in [9.0, 10.0, 12.0, 14.0, 18.0, 24.0, 36.0] {
                 let item = action("\(s.formatted()) pt", #selector(setSelectedFontSize(_:)), value: s)
@@ -221,6 +235,14 @@ extension WaddlePDFView {
     @objc func setSelectedFontSize(_ sender: NSMenuItem) {
         guard let s = selected, let size = sender.representedObject as? Double else { return }
         editor.setFontSize(s.annotation, CGFloat(size), on: s.page)
+        onSelectionChanged?()
+    }
+
+    @objc func setSelectedFont(_ sender: NSMenuItem) {
+        guard let s = selected, let raw = sender.representedObject as? String,
+              let font = TextBoxFont(rawValue: raw) else { return }
+        editor.setTextFont(s.annotation, font, on: s.page)
+        onSelectionChanged?()
     }
 
     @objc func deleteFromMenu(_ sender: Any?) { deleteSelectedAnnotation() }
@@ -252,73 +274,6 @@ extension WaddlePDFView {
         page.addAnnotation(a)
         annotationsChanged(on: page)
         noteEditor.show(a, on: page, isNew: true)
-    }
-
-    // MARK: Text boxes
-
-    func beginTextBox(at p: NSPoint) {
-        if let hit = editableAnnotation(at: p), AnnotationFactory.subtype(hit.annotation) == "FreeText" {
-            editTextBox(hit.annotation, on: hit.page)
-            return
-        }
-        guard let page = page(for: p, nearest: true) else { return }
-        band = (page, p)
-        overlay.rubberBand = NSRect(origin: p, size: .zero)
-    }
-
-    func continueBand(to p: NSPoint) {
-        guard let b = band else { return }
-        overlay.rubberBand = NSRect(x: min(b.start.x, p.x), y: min(b.start.y, p.y),
-                                    width: abs(p.x - b.start.x), height: abs(p.y - b.start.y))
-    }
-
-    func endBand() {
-        guard let b = band else { return }
-        band = nil
-        let viewRect = overlay.rubberBand ?? .zero
-        overlay.rubberBand = nil
-        var rect: NSRect
-        if viewRect.width < 6 || viewRect.height < 6 {
-            // A plain click: a 200×40 pt box whose top-left corner is at the click.
-            let pp = convert(b.start, to: b.page)
-            rect = NSRect(x: pp.x, y: pp.y - 40, width: 200, height: 40)
-        } else {
-            rect = convert(viewRect, to: b.page)
-        }
-        rect = rect.intersection(b.page.bounds(for: displayBox))
-        guard !rect.isEmpty else { return }
-        openTextBoxEditor(rect: rect, page: b.page, existing: nil)
-    }
-
-    func editTextBox(_ a: PDFAnnotation, on page: PDFPage) {
-        openTextBoxEditor(rect: a.bounds, page: page, existing: a)
-    }
-
-    private func openTextBoxEditor(rect: NSRect, page: PDFPage, existing: PDFAnnotation?) {
-        textBoxEditor?.commit()
-        let color = existing.map(AnnotationFactory.color(of:)) ?? Preferences.color(for: .textBox)
-        let ed = TextBoxEditor(pdfView: self, page: page, rect: rect, text: existing?.contents ?? "",
-                               color: color,
-                               fontSize: existing.map(AnnotationFactory.fontSize(of:)) ?? AnnotationFactory.textFontSize)
-        ed.onFinish = { [weak self] text, finalRect in
-            guard let self else { return }
-            self.textBoxEditor = nil
-            guard let text else { return }                       // cancelled
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let a = existing {
-                if trimmed.isEmpty {
-                    self.selected = nil
-                    self.editor.remove(a, from: page, name: "Delete")
-                } else if text != (a.contents ?? "") {
-                    self.editor.setText(a, text, bounds: finalRect, on: page)
-                }
-            } else if !trimmed.isEmpty {
-                let a = AnnotationFactory.freeText(text, in: finalRect, color: color)
-                self.editor.add(a, to: page, name: "Text Box")
-            }
-        }
-        textBoxEditor = ed
-        ed.begin()
     }
 
     // MARK: Pen

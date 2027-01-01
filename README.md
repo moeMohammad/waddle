@@ -34,7 +34,7 @@ To build from source instead, see below. Maintainers: [docs/releasing.md](docs/r
 - **Mouse wheel speed on Linux.** Each notch scrolls the same distance, even during a fast roll. **Edit → Preferences → Mouse wheel speed** adjusts the distance per notch in all open tabs.
 - **Navigation.** Back and forward after following a link or jumping to a page, and bookmarks per file.
 - **Text.** Select, copy, and search with highlighted results, optionally matching case or whole words.
-- **Annotations.** Highlight, underline, strike-out, sticky notes, text boxes, freehand pen with stylus pressure and line smoothing, and an eraser, with undo/redo. Change the colour, line width or font size of existing ones from their context menu. On Linux and Windows you can also mark lines on scanned pages, even sideways ones, and click a highlight to remove it or change its colour. Text boxes can be edited, moved and resized in place, in Helvetica, Times or Courier, with bold, italic and underlined text and with lists (Linux for now). A sidebar lists them all and exports them to Markdown. They are saved as standard PDF annotations, so other readers show them too.
+- **Annotations.** Highlight, underline, strike-out, sticky notes, text boxes, freehand pen with stylus pressure and line smoothing, and an eraser, with undo/redo. Change the colour, line width or font size of existing ones from their context menu. You can also mark lines on scanned pages, even sideways ones, and click a highlight to remove it or change its colour. Text boxes can be edited, moved and resized in place, in Helvetica, Times or Courier, with bold, italic and underlined text and with lists. A sidebar lists them all and exports them to Markdown. They are saved as standard PDF annotations, so other readers show them too.
 - **Presentation mode** on a monitor you choose, with clicker support and black/white screen.
 - **Printing** with live print preview right in the print dialog (`Ctrl+P`), Save as PDF, custom page ranges, margins, scaling, grayscale, annotations, and background printer discovery so opening Print never stalls.
 - Also opens EPUB, XPS, CBZ and FB2 files, read-only.
@@ -102,7 +102,7 @@ To build the `.rpm` (and the `.deb`, if an `ubuntu-build` distrobox exists), run
 | Present from start / current page | `F5` / `Shift+F5` |
 | Tools: select, highlight, underline, strike, note, text, pen, eraser | `S` `H` `U` `K` `N` `T` `P` `E` |
 
-On Linux and Windows, drag across pages to select and copy text, highlight it, underline it or strike it out. Each page gets its own mark, and one undo removes them all. Click a mark to remove it or change its colour. You can also select text in Select mode and right-click it to mark it. In Select mode, click an annotation to select it. Drag it to move it, and press `Delete` to remove it. Click a sticky note to edit it.
+Drag across pages to select and copy text, highlight it, underline it or strike it out. Each page gets its own mark, and one undo removes them all. Click a mark to remove it or change its colour. You can also select text in Select mode and right-click it to mark it. In Select mode, click an annotation to select it. Drag it to move it, and press `Delete` to remove it. Click a sticky note to edit it.
 
 With the text box tool (`T`), click or drag to make a text box, or click an existing one to edit it. Drag its frame or the tab above it to move it, and the handles to resize it. While it's open or selected, the toolbar shows its font, colour and size, and buttons for bold, italic, underline, bulleted and numbered lists. They apply to the selected text, or to the whole box if it isn't open. While typing, use `Ctrl+B`, `Ctrl+I` and `Ctrl+U`. Enter starts the next list item, and Enter on an empty one ends the list. Click beside it or press `Ctrl+Enter` when you're done, or `Esc` to give the changes up. In Select mode, double-click a text box to edit it.
 
@@ -112,7 +112,7 @@ With the text box tool (`T`), click or drag to make a text box, or click an exis
 
 ## macOS
 
-`macos/` holds a separate native Mac app (Swift, AppKit, PDFKit) with most of the same features (see the table in [docs/shared-spec.md](docs/shared-spec.md)), the same annotation format and Mac shortcuts (⌘[ and ⌘] for back and forward, ⌘D for a bookmark, ⌘L and ⌘R to rotate, ⌘3 for two pages), so files annotated on one platform open correctly on the others. Build and install it on a Mac with Xcode and `xcodegen` (`brew install xcodegen`):
+`macos/` holds a separate native Mac app (Swift, AppKit, PDFKit) with the same PDF features (see the table in [docs/shared-spec.md](docs/shared-spec.md)), the same annotation format and Mac shortcuts (⌘[ and ⌘] for back and forward, ⌘D for a bookmark, ⌘L and ⌘R to rotate, ⌘3 for two pages), so files annotated on one platform open correctly on the others. Build and install it on a Mac with Xcode and `xcodegen` (`brew install xcodegen`):
 
 ```bash
 macos/scripts/install.sh

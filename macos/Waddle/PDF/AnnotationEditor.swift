@@ -48,6 +48,7 @@ final class AnnotationEditor {
     /// Takes an annotation off its page without registering undo; pass the result to `registerRemoved`.
     /// PDFKit removes the popup of a note it made itself, but not of one from another app (MuPDF).
     func detach(_ a: PDFAnnotation, from page: PDFPage) -> Removed {
+        FreeTextAnnotation.hydrate(page: page)
         var removed = [a]
         // The popup must go first: removed after its note, PDFKit still writes it to the file.
         if let popup = a.popup, page.annotations.contains(where: { $0 === popup }) {
@@ -92,9 +93,11 @@ final class AnnotationEditor {
 
     /// For an ink annotation read from a file, PDFKit moves /Rect but keeps the old /InkList and
     /// regenerates the appearance without a colour. Re-adding the paths and the colour makes it
-    /// write both again. (QuadPoints of markup follow the bounds on their own.)
+    /// write both again. (QuadPoints of markup follow the bounds on their own; FreeText must keep /RC and /DS.)
     static func refreshAfterMove(_ a: PDFAnnotation) {
-        if AnnotationFactory.subtype(a) == "Ink", let paths = a.paths {
+        let type = AnnotationFactory.subtype(a)
+        if type == "FreeText" { return }
+        if type == "Ink", let paths = a.paths {
             for p in paths { a.remove(p) }
             for p in paths { a.add(p) }
         }
@@ -111,18 +114,48 @@ final class AnnotationEditor {
         undoManager?.setActionName("Edit Note")
     }
 
-    /// Changes the text of a text box, and its bounds to fit the text.
-    func setText(_ a: PDFAnnotation, _ text: String, bounds: NSRect, on page: PDFPage) {
-        let old = (text: a.contents ?? "", bounds: a.bounds)
-        a.contents = text
-        a.bounds = bounds
-        a.removeValue(forAnnotationKey: .appearanceDictionary)
+    /// Updates a FreeText annotation in one undo step (text, formatting, font, size, colour, bounds).
+    /// When only bounds changed, leaves `/RC` and `/DS` untouched so boxes from other programs keep theirs.
+    func updateFreeText(_ a: PDFAnnotation, to new: FreeTextSnapshot, from old: FreeTextSnapshot,
+                        on page: PDFPage, name: String = "Edit Text") {
+        let onlyGeometry = new.richText == old.richText && new.style == old.style
+            && new.preserveOriginalRich == old.preserveOriginalRich
+        if onlyGeometry {
+            let sizeChanged = abs(new.bounds.width - old.bounds.width) > 0.01
+                || abs(new.bounds.height - old.bounds.height) > 0.01
+            a.bounds = new.bounds
+            if sizeChanged, let ft = a as? FreeTextAnnotation {
+                // Re-wrap text at the new box size without touching /RC or /DS.
+                ft.removeValue(forAnnotationKey: .appearanceDictionary)
+                ft.setCustomRendering(richText: new.richText, style: new.style, enabled: true)
+            }
+        } else {
+            AnnotationFactory.apply(snapshot: new, to: a)
+        }
         refresh(page)
-        undoManager?.registerUndo(withTarget: self) { $0.setText(a, old.text, bounds: old.bounds, on: page) }
-        undoManager?.setActionName("Edit Text")
+        undoManager?.registerUndo(withTarget: self) { $0.updateFreeText(a, to: old, from: new, on: page, name: name) }
+        undoManager?.setActionName(name)
+    }
+
+    /// Convenience for changing plain text and bounds of a text box.
+    func setText(_ a: PDFAnnotation, _ text: String, bounds: NSRect, on page: PDFPage) {
+        let old = AnnotationFactory.snapshot(of: a)
+        var new = old
+        new.bounds = bounds
+        new.richText = RichText(plain: text)
+        new.preserveOriginalRich = false
+        updateFreeText(a, to: new, from: old, on: page, name: "Edit Text")
     }
 
     func setColor(_ a: PDFAnnotation, _ color: NSColor, on page: PDFPage) {
+        if AnnotationFactory.subtype(a) == "FreeText" {
+            let old = AnnotationFactory.snapshot(of: a)
+            var new = old
+            new.style = TextBoxStyle(font: old.style.font, size: old.style.size, color: color)
+            new.preserveOriginalRich = false
+            updateFreeText(a, to: new, from: old, on: page, name: "Change Colour")
+            return
+        }
         let old = AnnotationFactory.color(of: a)
         AnnotationFactory.setColor(color, on: a)
         if AnnotationFactory.subtype(a) == "Ink" { Self.refreshAfterMove(a) }
@@ -146,14 +179,22 @@ final class AnnotationEditor {
     }
 
     func setFontSize(_ a: PDFAnnotation, _ size: CGFloat, on page: PDFPage) {
-        setFont(a, NSFont(name: AnnotationFactory.textFontName, size: size), on: page)
+        let old = AnnotationFactory.snapshot(of: a)
+        var new = old
+        new.style.size = size
+        new.bounds = TextBoxFrame.fitted(old.bounds, minHeight: old.bounds.height, richText: old.richText,
+                                         style: new.style, pageBounds: page.bounds(for: .cropBox))
+        new.preserveOriginalRich = false
+        updateFreeText(a, to: new, from: old, on: page, name: "Change Font Size")
     }
 
-    private func setFont(_ a: PDFAnnotation, _ font: NSFont?, on page: PDFPage) {
-        let old = a.font
-        AnnotationFactory.setFont(font, on: a)
-        refresh(page)
-        undoManager?.registerUndo(withTarget: self) { $0.setFont(a, old, on: page) }
-        undoManager?.setActionName("Change Font Size")
+    func setTextFont(_ a: PDFAnnotation, _ font: TextBoxFont, on page: PDFPage) {
+        let old = AnnotationFactory.snapshot(of: a)
+        var new = old
+        new.style.font = font
+        new.bounds = TextBoxFrame.fitted(old.bounds, minHeight: old.bounds.height, richText: old.richText,
+                                         style: new.style, pageBounds: page.bounds(for: .cropBox))
+        new.preserveOriginalRich = false
+        updateFreeText(a, to: new, from: old, on: page, name: "Change Font")
     }
 }
