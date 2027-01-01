@@ -4,6 +4,10 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+### Fixed
+
+- macOS: widened the toolbar text-box font, size, and formatting controls so font sizes like `12` or `96` aren't clipped.
+
 ## [0.3.0] - 2027-01-02
 
 ### Added

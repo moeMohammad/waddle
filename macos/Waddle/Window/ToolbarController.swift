@@ -26,8 +26,8 @@ final class ToolbarController: NSObject, NSToolbarDelegate, NSComboBoxDelegate {
     private weak var toolbar: NSToolbar?
     private var toolGroup: NSToolbarItemGroup?
     let colorWell = NSColorWell(style: .minimal)
-    let fontPopup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 96, height: 24), pullsDown: false)
-    let sizeCombo = NSComboBox(frame: NSRect(x: 0, y: 0, width: 54, height: 24))
+    let fontPopup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 112, height: 24), pullsDown: false)
+    let sizeCombo = NSComboBox(frame: NSRect(x: 0, y: 0, width: 78, height: 24))
     let formatControl: NSSegmentedControl
     let searchItem = NSSearchToolbarItem(itemIdentifier: ID.search)
     private var updatingControls = false
@@ -51,6 +51,8 @@ final class ToolbarController: NSObject, NSToolbarDelegate, NSComboBoxDelegate {
             fontPopup.addItem(withTitle: font.displayName)
             fontPopup.lastItem?.representedObject = font
         }
+        fontPopup.translatesAutoresizingMaskIntoConstraints = false
+        fontPopup.widthAnchor.constraint(greaterThanOrEqualToConstant: 112).isActive = true
         fontPopup.target = self
         fontPopup.action = #selector(fontChanged(_:))
         fontPopup.toolTip = "Text box font"
@@ -59,6 +61,9 @@ final class ToolbarController: NSObject, NSToolbarDelegate, NSComboBoxDelegate {
         sizeCombo.completes = false
         sizeCombo.usesDataSource = false
         sizeCombo.controlSize = .regular
+        sizeCombo.alignment = .center
+        sizeCombo.translatesAutoresizingMaskIntoConstraints = false
+        sizeCombo.widthAnchor.constraint(equalToConstant: 78).isActive = true
         sizeCombo.addItems(withObjectValues: Self.presetSizes.map { "\($0)" })
         sizeCombo.delegate = self
         sizeCombo.target = self
@@ -70,7 +75,7 @@ final class ToolbarController: NSObject, NSToolbarDelegate, NSComboBoxDelegate {
         formatControl.action = #selector(formatClicked(_:))
         for (i, spec) in Self.formatSpecs.enumerated() {
             formatControl.setToolTip(spec.tip, forSegment: i)
-            formatControl.setWidth(28, forSegment: i)
+            formatControl.setWidth(32, forSegment: i)
         }
 
         searchItem.searchField.placeholderString = "Search"
