@@ -2,6 +2,7 @@
 
 #include <QColor>
 #include <QHash>
+#include <QString>
 
 enum class ToolMode {
     Browse,      // drag to pan
@@ -30,6 +31,15 @@ inline bool toolMarksText(ToolMode m)
     return m == ToolMode::Highlight || m == ToolMode::Underline || m == ToolMode::StrikeOut;
 }
 
+// A text box's font is one of the standard PDF fonts, by its name in the annotation:
+// Helv (Helvetica), TiRo (Times) or Cour (Courier).
+struct TextStyle {
+    QString font = QStringLiteral("Helv");
+    double size = 12.0;   // points
+    QColor color = Qt::black;
+    bool operator==(const TextStyle&) const = default;
+};
+
 // Options shared by every view (one set per application).
 struct ToolOptions {
     QHash<int, QColor> colors{
@@ -42,8 +52,17 @@ struct ToolOptions {
     };
     double penWidth = 2.0;      // points
     double fontSize = 12.0;     // points
+    QString textFont = QStringLiteral("Helv");
 
     QColor color(ToolMode m) const { return colors.value(int(m), Qt::black); }
+
+    TextStyle textStyle() const { return {textFont, fontSize, color(ToolMode::FreeText)}; }
+    void setTextStyle(const TextStyle& s)
+    {
+        textFont = s.font;
+        fontSize = s.size;
+        colors[int(ToolMode::FreeText)] = s.color;
+    }
 
     static ToolOptions& instance()
     {

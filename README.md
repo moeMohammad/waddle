@@ -34,7 +34,7 @@ To build from source instead, see below. Maintainers: [docs/releasing.md](docs/r
 - **Mouse wheel speed on Linux.** Each notch scrolls the same distance, even during a fast roll. **Edit → Preferences → Mouse wheel speed** adjusts the distance per notch in all open tabs.
 - **Navigation.** Back and forward after following a link or jumping to a page, and bookmarks per file.
 - **Text.** Select, copy, and search with highlighted results, optionally matching case or whole words.
-- **Annotations.** Highlight, underline, strike-out, sticky notes, text boxes, freehand pen with stylus pressure, and an eraser, with undo/redo. Change the colour, line width or font size of existing ones from their context menu. A sidebar lists them all and exports them to Markdown. They are saved as standard PDF annotations, so other readers show them too.
+- **Annotations.** Highlight, underline, strike-out, sticky notes, text boxes, freehand pen with stylus pressure, and an eraser, with undo/redo. Change the colour, line width or font size of existing ones from their context menu. Text boxes can be edited, moved and resized in place, in Helvetica, Times or Courier (Linux for now). A sidebar lists them all and exports them to Markdown. They are saved as standard PDF annotations, so other readers show them too.
 - **Presentation mode** on a monitor you choose, with clicker support and black/white screen.
 - **Printing** with live print preview right in the print dialog (`Ctrl+P`), Save as PDF, custom page ranges, margins, scaling, grayscale, annotations, and background printer discovery so opening Print never stalls.
 - Also opens EPUB, XPS, CBZ and FB2 files, read-only.
@@ -103,6 +103,8 @@ To build the `.rpm` (and the `.deb`, if an `ubuntu-build` distrobox exists), run
 | Tools: select, highlight, underline, strike, note, text, pen, eraser | `S` `H` `U` `K` `N` `T` `P` `E` |
 
 In Select mode, click an annotation to select it. Drag it to move it, and press `Delete` to remove it. Click a sticky note to edit it.
+
+With the text box tool (`T`), click or drag to make a text box, or click an existing one to edit it. Drag its frame or the tab above it to move it, and the handles to resize it. The toolbar shows its font, colour and size while it's open. Click beside it or press `Ctrl+Enter` when you're done, or `Esc` to give the changes up. In Select mode, double-click a text box to edit it.
 
 ## Notes
 

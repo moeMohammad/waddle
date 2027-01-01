@@ -8,6 +8,9 @@
 #include <QPointer>
 #include <QVector>
 
+#include <functional>
+#include <optional>
+
 class DocumentTab;
 class PresentationWindow;
 class QAction;
@@ -70,6 +73,12 @@ private:
     void setTool(ToolMode tool);
     void chooseToolColor();
     void updateColorButton();
+    QPixmap colorDot(const QColor& color) const;
+    std::optional<TextStyle> textBoxStyle() const;   // of the open or selected text box
+    bool hasTextOptions() const;
+    void changeTextStyle(const std::function<void(TextStyle&)>& change);
+    void setTextColor(const QColor& color);
+    void focusTextBox();
     void startPresentation(bool fromCurrent);
     void toggleFullScreen();
     void openDialog();
@@ -87,7 +96,10 @@ private:
     QLineEdit* m_pageEdit;
     QLabel* m_pageCount;
     QComboBox* m_zoomBox;
+    QComboBox* m_fontBox;
+    QAction* m_fontAction;
     QToolButton* m_colorButton;
+    QMenu* m_textColorMenu;
     QDoubleSpinBox* m_widthBox;
     QLabel* m_permanentStatus;
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "tools/ToolMode.h"
+
 #include <mupdf/fitz.h>
 #include <mupdf/pdf.h>
 
@@ -47,6 +49,8 @@ struct AnnotInfo {
     QColor color;
     float lineWidth = 0;    // ink only
     float fontSize = 0;     // text boxes only
+    QString font;           // text boxes only: see TextStyle
+    QRectF box;             // text boxes only: where the text goes; rect also covers a callout line
     QString quoted;         // the page text under a markup; see annotations()
 };
 
@@ -112,7 +116,16 @@ public:
     // replaceLast: instead of the annotation that was added to the page last
     bool addMarkup(int page, MarkupKind kind, const QVector<QuadF>& quads, const QColor& color, bool replaceLast = false);
     bool addNote(int page, QPointF pos, const QString& text, const QColor& color);
-    bool addFreeText(int page, const QRectF& rect, const QString& text, float fontSize, const QColor& color);
+    bool addFreeText(int page, const QRectF& rect, const QString& text, const TextStyle& style);
+    // One undo step. Writes only what is different, so the rest of a box from another program stays.
+    bool editFreeText(int page, int index, const QRectF& rect, const QString& text, const TextStyle& style);
+    // The size a text box needs to show all of its text: the width of the longest
+    // word, and the height of the text wrapped at `width`. Nothing is drawn outside the box.
+    static QSizeF textBoxSize(const QString& text, const TextStyle& style, double width);
+    // Leaves one annotation out of the rendered page, for example while an editor
+    // shows it instead. Lasts until the next edit, undo or reload, or showAnnots().
+    void hideAnnot(int page, int index);
+    void showAnnots() { hideAnnot(-1, -1); }
     bool addInk(int page, const QVector<QVector<QPointF>>& strokes, float width, const QColor& color);
     // withText also fills AnnotInfo::quoted, which needs the page's text.
     QVector<AnnotInfo> annotations(int page, bool withText = false);
@@ -188,6 +201,7 @@ private:
     QCache<int, CachedList> m_lists{48};
     QCache<int, CachedText> m_texts{16};
     QHash<int, QVector<LinkInfo>> m_links;
+    int m_hiddenPage = -1, m_hiddenAnnot = -1;   // see hideAnnot(); guarded by m_mutex
 
     // UI thread only
     QVector<QRectF> m_bounds;

@@ -365,6 +365,7 @@ void DocumentView::setDarkMode(bool on)
     if (on == m_dark) return;
     m_dark = on;
     invalidateRenders();
+    m_annots->positionEditor();   // the text color
     viewport()->update();
 }
 
@@ -719,6 +720,7 @@ void DocumentView::handleTablet(QTabletEvent* e)
     switch (e->type()) {
     case QEvent::TabletPress: {
         if (page < 0) return;
+        m_annots->commitTextBox();
         const QPointF pt = viewToPageOn(page, pos);
         m_tabletDown = true;
         if (eraserTip) {
@@ -893,8 +895,16 @@ void DocumentView::mousePressEvent(QMouseEvent* e)
 {
     if (m_press != Press::None && e->buttons() != e->button()) return;   // a second button during a drag
     stopGlide();
-    setFocus();
     const QPointF pos = e->position();
+    if (e->button() == Qt::LeftButton && m_annots->beginBoxDrag(pos)) {
+        m_press = Press::BoxDrag;
+        m_pressButton = Qt::LeftButton;
+        return;
+    }
+    // With the text box tool, a click beside the box only finishes it.
+    m_finishedTextBox = m_annots->isEditingTextBox() && !m_annots->isTextBoxBlank();
+    m_annots->commitTextBox();
+    setFocus();
     m_pressPos = pos;
     m_dragging = false;
     m_pressAnnot = -1;
@@ -949,6 +959,12 @@ void DocumentView::mousePressEvent(QMouseEvent* e)
         break;
     case ToolMode::FreeText:
         if (onPage) {
+            const int hit = m_doc->annotationAt(page, pt, 3 / logicalScale());
+            if (hit >= 0 && m_annots->isTextBox(page, hit)) {
+                m_pressAnnot = hit;
+                m_press = Press::OpenTextBox;
+                break;
+            }
             m_annots->beginTextBox(page, pt);
             m_press = Press::TextBox;
         }
@@ -994,6 +1010,15 @@ void DocumentView::mouseMoveEvent(QMouseEvent* e)
         break;
     case Press::TextBox:
         m_annots->updateTextBox(viewToPageOn(m_pressPage, pos));
+        break;
+    case Press::OpenTextBox:
+        if (!m_dragging) break;
+        m_annots->editTextBox(m_pressPage, m_pressAnnot);
+        m_annots->moveOpenBox(m_pressPos);
+        m_press = Press::BoxDrag;
+        [[fallthrough]];
+    case Press::BoxDrag:
+        m_annots->updateBoxDrag(pos);
         break;
     case Press::Pen:
         m_annots->extendStroke(viewToPageOn(m_annots->strokePage(), pos), 0.5);
@@ -1048,7 +1073,15 @@ void DocumentView::mouseReleaseEvent(QMouseEvent* e)
         m_annots->endMove();
         break;
     case Press::TextBox:
-        m_annots->endTextBox();
+        if (m_finishedTextBox && !m_dragging) m_annots->abandonTextBox();
+        else m_annots->endTextBox();
+        break;
+    case Press::OpenTextBox:
+        m_annots->editTextBox(m_pressPage, m_pressAnnot, pos);
+        break;
+    case Press::BoxDrag:
+        m_annots->endBoxDrag();
+        updateCursor(pos);
         break;
     case Press::Pen:
         m_annots->endStroke();
@@ -1079,6 +1112,12 @@ void DocumentView::mouseDoubleClickEvent(QMouseEvent* e)
     }
     const int page = pageAt(e->position());
     if (page < 0) return;
+    if (m_tool == ToolMode::Select && m_annots->selectedPage() == page &&
+        m_annots->selectedType() == PDF_ANNOT_FREE_TEXT &&
+        m_doc->annotationAt(page, viewToPageOn(page, e->position()), 3 / logicalScale()) == m_annots->selectedIndex()) {
+        m_annots->editTextBox(page, m_annots->selectedIndex(), e->position());   // the first click selected it
+        return;
+    }
     m_selection->selectAt(page, viewToPageOn(page, e->position()), FZ_SELECT_WORDS);
     m_lastDoubleClick.start();
     m_lastDoubleClickPos = e->position();
@@ -1146,6 +1185,10 @@ void DocumentView::contextMenuEvent(QContextMenuEvent* e)
 
 void DocumentView::updateCursor(QPointF pos)
 {
+    if (const auto shape = m_annots->boxCursor(pos)) {
+        viewport()->setCursor(*shape);
+        return;
+    }
     const int page = pageAt(pos);
     if (page >= 0 && (m_tool == ToolMode::Select || m_tool == ToolMode::Browse)) {
         const QPointF pt = viewToPageOn(page, pos);

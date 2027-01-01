@@ -194,6 +194,7 @@ void loadToolOptions()
     }
     o.penWidth = s.value("penWidth", o.penWidth).toDouble();
     o.fontSize = s.value("fontSize", o.fontSize).toDouble();
+    o.textFont = s.value("textFont", o.textFont).toString();
 }
 
 void saveToolOptions()
@@ -205,6 +206,7 @@ void saveToolOptions()
         s.setValue(QStringLiteral("color%1").arg(it.key()), it.value().name());
     s.setValue("penWidth", o.penWidth);
     s.setValue("fontSize", o.fontSize);
+    s.setValue("textFont", o.textFont);
 }
 
 }

@@ -113,10 +113,11 @@ src/
     AnnotationPane.*      sidebar list of all annotations, filled on a worker thread while visible; an edit re-reads only its page
     SearchBar.*
   tools/
-    ToolMode.h            ToolMode enum + ToolOptions singleton (colors, pen width, font size)
+    ToolMode.h            ToolMode enum + ToolOptions singleton (colors, pen width, text font and size) + TextStyle
     SelectionController.* single-page text selection
     SearchController.*    background search, streamed results, current match
-    AnnotationController.* create/select/move/edit/delete annotations, pen stroke preview, text-box overlay editor, note dialog
+    AnnotationController.* create/select/move/edit/delete annotations, pen stroke preview, text-box overlay editor with its
+                          move/resize frame, note dialog
     AnnotationExport.*    Markdown export, in the same format as the Mac app
   present/
     PresentationWindow.*  full-screen one-page view, keys/clicker, black/white screen, screensaver inhibit (DBus)
@@ -205,6 +206,10 @@ Behaviour shared with the other apps is in [shared-spec.md](shared-spec.md#updat
 - Tab title prefix `• ` means unsaved changes. Closing a tab or window prompts Save/Discard/Cancel (`DocumentTab::maybeSave`), which commits a text box still being typed first.
 - The session is one flat list of tabs. Quit saves the tabs of every window; otherwise the last window to close saves its own. All of them come back as tabs of one window. Independent `--new-window` instances never save it.
 - Child controllers of `DocumentView` are disconnected in its destructor. Keep it that way: signals emitted during child destruction used to crash.
+- **The text box editor** (`AnnotationController`, behaviour in [shared-spec.md](shared-spec.md#text-boxes)) is one see-through `QTextEdit` for new and existing boxes. It has to look exactly like MuPDF's result, or the text jumps when it closes (`textBoxEditorMatchesThePage`), so it copies the line height, baseline and widths from MuPDF's `pdf-appearance.c`. `Document::textBoxSize` follows the same file to make the box big enough, because MuPDF cuts off what doesn't fit. Check both when updating MuPDF.
+- While an existing box is open, `Document::hideAnnot` leaves it out of the rendered page. The next edit, undo or reload shows it again. Its index must stay valid, so commit the box before anything else changes annotations (undo, the stylus, saving).
+- The open box closes when the focus goes to another widget of the window, except those with the `keepsTextBoxOpen` property (the toolbar's font, size and color). Another window or a dialog leaves it open. Presses on its frame must not reach Qt's click-to-focus, so the view's focus policy is `TabFocus` meanwhile.
+- The toolbar's color, font and size belong to the open or selected text box, if there is one, and otherwise to the tool (`MainWindow::updateColorButton`).
 - Annotation tools are disabled for non-PDF formats (EPUB/XPS/CBZ open read-only).
 - `DocumentView::jumpToPage`/`jumpToLocation` are for jumps the user may want to come back from (Alt+Left). `goToPage`/`goToLocation` don't touch the history.
 - Annotation indexes shift when an earlier annotation on the page is deleted. `AnnotationPane` keeps the page version with each row and ignores clicks on outdated ones.
@@ -222,7 +227,7 @@ Behaviour shared with the other apps is in [shared-spec.md](shared-spec.md#updat
 ## Testing
 
 - CI (`.github/workflows/ci.yml`) builds and runs `ctest` on Ubuntu 24.04 with Qt 6.8 on every push that affects it. It keeps compiled objects in a ccache between runs. It's a second check for portability, not a replacement for the local definition of done.
-- `build/waddle_tests` (via `ctest`, offscreen) covers: open/measure, the other formats, render (all rotations, tiles, dark), selection/snap/copy, search plus the controller, every annotation type, save→reopen, repeated saves with undo/redo, save-as, failed saves, files changed by another program, reloads, encrypted PDFs, broken files, coordinate round-trips, wheel phases and reversals, pixel alignment after scrolling (once more at 125% scale, as the ctest `fractional_scale`), printing to PDF, print preview, and a MainWindow smoke test.
+- `build/waddle_tests` (via `ctest`, offscreen) covers: open/measure, the other formats, render (all rotations, tiles, dark), selection/snap/copy, search plus the controller, every annotation type, editing, moving, resizing and styling text boxes with the mouse, save→reopen, repeated saves with undo/redo, save-as, failed saves, files changed by another program, reloads, encrypted PDFs, broken files, coordinate round-trips, wheel phases and reversals, pixel alignment after scrolling (once more at 125% scale, as the ctest `fractional_scale`), printing to PDF, print preview, and a MainWindow smoke test.
 - **Add a test** when you change `Document`, rendering, coordinates or saving. Generate PDFs with `QPdfWriter` (see `makePdf`). Never write to the user's documents. System PDFs under `/usr/share/doc` are fine to *read*.
 - The update tests use `file://` URLs and a server on localhost for the feed and downloads, and never touch the network. `updateInstallAndRestart` runs Help → Check for Updates… through Install and Restart with a fake `$APPIMAGE`. It quits every window, so it stays the last test.
 - To try the update prompt by hand, point `WADDLE_UPDATE_FEED` at a local JSON file shaped like GitHub's release API (see `updateInstallAndRestart`). Run the AppImage with an isolated `XDG_CONFIG_HOME`.

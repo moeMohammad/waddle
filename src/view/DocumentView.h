@@ -44,6 +44,7 @@ public:
     void setRotation(int degrees);
     void rotateBy(int delta) { setRotation(m_rotation + delta); }
 
+    bool darkMode() const { return m_dark; }
     void setDarkMode(bool on);
 
     ToolMode tool() const { return m_tool; }
@@ -103,7 +104,7 @@ protected:
     void contextMenuEvent(QContextMenuEvent* e) override;
 
 private:
-    enum class Press { None, Pan, SelectText, MoveAnnot, TextBox, Pen, Erase, Note, WordSelected };
+    enum class Press { None, Pan, SelectText, MoveAnnot, TextBox, OpenTextBox, BoxDrag, Pen, Erase, Note, WordSelected };
     struct Position {
         int page = 0;
         QPointF pt;   // page space, shown at the top of the viewport
@@ -179,6 +180,7 @@ private:
     int m_pressPage = -1;
     int m_pressAnnot = -1;
     bool m_dragging = false;
+    bool m_finishedTextBox = false;   // the press closed a text box
     QElapsedTimer m_lastDoubleClick;
     QPointF m_lastDoubleClickPos;
     int m_markedPage = -1;           // where a double click last marked a word,

@@ -138,6 +138,39 @@ float annotFontSize(fz_context* ctx, pdf_annot* a)
     return size;
 }
 
+QString annotFont(fz_context* ctx, pdf_annot* a)
+{
+    const char* font = nullptr;
+    float size = 0, color[4];
+    int n = 0;
+    pdf_annot_default_appearance(ctx, a, &font, &size, &n, color);
+    return QString::fromLatin1(font);
+}
+
+// Like fz_new_display_list_from_page, without one annotation.
+fz_display_list* listWithoutAnnot(fz_context* ctx, fz_page* page, int hidden)
+{
+    fz_display_list* volatile list = fz_new_display_list(ctx, fz_bound_page(ctx, page));
+    fz_device* volatile dev = nullptr;
+    fz_try(ctx)
+    {
+        dev = fz_new_list_device(ctx, list);
+        fz_run_page_contents(ctx, page, dev, fz_identity, nullptr);
+        int i = 0;
+        for (pdf_annot* a = pdf_first_annot(ctx, pdf_page_from_fz_page(ctx, page)); a; a = pdf_next_annot(ctx, a), ++i)
+            if (i != hidden) pdf_run_annot(ctx, a, dev, fz_identity, nullptr);
+        fz_run_page_widgets(ctx, page, dev, fz_identity, nullptr);
+        fz_close_device(ctx, dev);
+    }
+    fz_always(ctx) { fz_drop_device(ctx, dev); }
+    fz_catch(ctx)
+    {
+        fz_drop_display_list(ctx, list);
+        fz_rethrow(ctx);
+    }
+    return list;
+}
+
 bool isTextMarkup(int type)
 {
     return type == PDF_ANNOT_HIGHLIGHT || type == PDF_ANNOT_UNDERLINE || type == PDF_ANNOT_SQUIGGLY ||
@@ -311,6 +344,7 @@ void Document::openLocked(fz_context* ctx, const QString& path)
     m_doc = doc;
     m_pdf = pdf;
     m_needsFullSave = false;
+    m_hiddenPage = m_hiddenAnnot = -1;
 }
 
 void Document::closeLocked(fz_context* ctx)
@@ -473,7 +507,7 @@ fz_display_list* Document::displayList(int page)
     fz_try(ctx)
     {
         p = fz_load_page(ctx, m_doc, page);
-        list = fz_new_display_list_from_page(ctx, p);
+        list = page == m_hiddenPage ? listWithoutAnnot(ctx, p, m_hiddenAnnot) : fz_new_display_list_from_page(ctx, p);
     }
     fz_always(ctx) { fz_drop_page(ctx, p); }
     fz_catch(ctx) { qWarning("Cannot load page %d: %s", page + 1, fz_caught_message(ctx)); }
@@ -770,6 +804,7 @@ void Document::step(void (*fn)(fz_context*, pdf_document*), const char* name)
         fz_try(ctx) { fn(ctx, m_pdf); }
         fz_catch(ctx) { qWarning("%s failed: %s", name, fz_caught_message(ctx)); }
         dropCachesLocked();   // we don't know which page changed
+        m_hiddenPage = m_hiddenAnnot = -1;
     }
     for (auto& v : m_versions) ++v;
     setModified(true);
@@ -806,6 +841,7 @@ bool Document::edit(int pageNo, const char* opName, const std::function<void(fz_
         m_lists.remove(pageNo);
         m_texts.remove(pageNo);
         m_links.remove(pageNo);
+        if (ok && m_hiddenPage == pageNo) m_hiddenPage = m_hiddenAnnot = -1;
     }
     if (!ok) {
         qWarning("%s failed: %s", opName, qUtf8Printable(m_lastError));
@@ -866,20 +902,110 @@ bool Document::addNote(int page, QPointF pos, const QString& text, const QColor&
     });
 }
 
-bool Document::addFreeText(int page, const QRectF& rect, const QString& text, float fontSize, const QColor& color)
+bool Document::addFreeText(int page, const QRectF& rect, const QString& text, const TextStyle& style)
 {
-    const QByteArray t = text.toUtf8();
+    const QByteArray t = text.toUtf8(), font = style.font.toLatin1();
     float rgb[3];
-    colorToFloats(color, rgb);
+    colorToFloats(style.color, rgb);
     const fz_rect r = toFz(rect);
     return edit(page, "Text box", [&](fz_context* ctx, pdf_page* pp) {
         pdf_annot* an = pdf_create_annot(ctx, pp, PDF_ANNOT_FREE_TEXT);
         pdf_set_annot_rect(ctx, an, r);
         pdf_set_annot_contents(ctx, an, t.constData());
-        pdf_set_annot_default_appearance(ctx, an, "Helv", fontSize, 3, rgb);
+        pdf_set_annot_default_appearance(ctx, an, font.constData(), float(style.size), 3, rgb);
         pdf_update_annot(ctx, an);
         pdf_drop_annot(ctx, an);
     });
+}
+
+bool Document::editFreeText(int page, int index, const QRectF& rect, const QString& text, const TextStyle& style)
+{
+    const QByteArray t = text.toUtf8(), font = style.font.toLatin1();
+    float rgb[3];
+    colorToFloats(style.color, rgb);
+    const fz_rect r = toFz(rect);
+    return edit(page, "Edit text box", [&](fz_context* ctx, pdf_page* pp) {
+        pdf_annot* a = nthAnnot(ctx, pp, index);
+        if (!a) return;
+        const fz_rect old = pdf_annot_rect(ctx, a);
+        if (std::abs(old.x0 - r.x0) + std::abs(old.y0 - r.y0) + std::abs(old.x1 - r.x1) + std::abs(old.y1 - r.y1) > 0.01f)
+            pdf_set_annot_rect(ctx, a, r);
+        if (t != pdf_annot_contents(ctx, a)) pdf_set_annot_contents(ctx, a, t.constData());
+        const char* oldFont = nullptr;
+        float oldSize = 0, oldColor[4];
+        int n = 0;
+        pdf_annot_default_appearance(ctx, a, &oldFont, &oldSize, &n, oldColor);
+        if (font != oldFont || oldSize != float(style.size) || annotColor(ctx, a) != style.color)
+            pdf_set_annot_default_appearance(ctx, a, font.constData(), float(style.size), 3, rgb);
+        pdf_update_annot(ctx, a);
+    });
+}
+
+// Follows break_string() and write_variable_text() in MuPDF's pdf-appearance.c:
+// lines break only at spaces and are 1.2 times the font size apart.
+QSizeF Document::textBoxSize(const QString& text, const TextStyle& style, double width)
+{
+    fz_context* ctx = MuContext::get();
+    const QList<uint> chars = text.toUcs4();
+    std::vector<double> advances(chars.size());
+    const char* name = style.font == QLatin1String("TiRo") ? "Times-Roman"
+                     : style.font == QLatin1String("Cour") ? "Courier" : "Helvetica";
+    fz_font* volatile font = nullptr;
+    fz_try(ctx)
+    {
+        font = fz_new_base14_font(ctx, name);
+        for (qsizetype i = 0; i < chars.size(); ++i) {
+            const int glyph = fz_encode_character(ctx, font, int(chars[i]));
+            advances[i] = style.size * (glyph ? fz_advance_glyph(ctx, font, glyph, 0) : chars[i] >= 0x2E80 ? 1.0 : 0.6);
+        }
+    }
+    fz_always(ctx) { fz_drop_font(ctx, font); }
+    fz_catch(ctx) { fz_report_error(ctx); }
+
+    int lines = 1;
+    double x = 0, word = 0, longest = 0;   // word: since the last space
+    bool canBreak = false;                 // the line has a space
+    for (qsizetype i = 0; i < chars.size(); ++i) {
+        if (chars[i] == '\n') {
+            ++lines;
+            x = word = 0;
+            canBreak = false;
+            continue;
+        }
+        x += advances[i];
+        if (chars[i] == ' ') {
+            word = 0;
+            canBreak = true;
+        } else {
+            word += advances[i];
+            longest = std::max(longest, word);
+        }
+        if (canBreak && x > width) {
+            if (chars[i] != ' ' || i + 1 < chars.size()) ++lines;   // a space at the very end starts no line
+            x = word;
+            canBreak = false;
+        }
+    }
+    return {longest, lines * style.size * 1.2};
+}
+
+void Document::hideAnnot(int page, int index)
+{
+    int changed[2];
+    {
+        std::lock_guard lk(m_mutex);
+        if (page == m_hiddenPage && index == m_hiddenAnnot) return;
+        changed[0] = m_hiddenPage;
+        changed[1] = page == m_hiddenPage ? -1 : page;
+        m_hiddenPage = page;
+        m_hiddenAnnot = index;
+        for (int p : changed) m_lists.remove(p);
+    }
+    for (int p : changed) {
+        if (p < 0 || p >= m_versions.size()) continue;
+        ++m_versions[p];
+        emit pageChanged(p);
+    }
 }
 
 bool Document::addInk(int page, const QVector<QVector<QPointF>>& strokes, float width, const QColor& color)
@@ -926,7 +1052,11 @@ QVector<AnnotInfo> Document::annotations(int page, bool withText)
             out.last().movable = isMovable(type);
             out.last().color = annotColor(ctx, a);
             if (pdf_annot_has_ink_list(ctx, a)) out.last().lineWidth = pdf_annot_border_width(ctx, a);
-            if (type == PDF_ANNOT_FREE_TEXT) out.last().fontSize = annotFontSize(ctx, a);
+            if (type == PDF_ANNOT_FREE_TEXT) {
+                out.last().fontSize = annotFontSize(ctx, a);
+                out.last().font = annotFont(ctx, a);
+                out.last().box = toQ(pdf_annot_rect(ctx, a));
+            }
             if (withText && isTextMarkup(type)) {
                 if (!st) st = textPageLocked(ctx, page);
                 if (char* text = markupText(ctx, st, a)) {

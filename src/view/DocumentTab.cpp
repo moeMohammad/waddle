@@ -244,6 +244,7 @@ void DocumentTab::toggleBookmark()
 
 void DocumentTab::exportAnnotations()
 {
+    m_view->annotations()->commitTextBox();
     const QString base = QFileInfo(m_doc->path()).completeBaseName();
     const QString target = QFileDialog::getSaveFileName(this, tr("Export Annotations"),
                                                         QFileInfo(m_doc->path()).dir().filePath(base + tr(" annotations.md")),

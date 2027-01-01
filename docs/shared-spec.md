@@ -36,6 +36,10 @@ Waddle is one product built as separate native apps that share no code. This fil
 | Pen with stylus pressure, eraser | Yes | Yes | Yes |
 | Select, move and delete annotations | Yes | Yes | Yes |
 | Change colour, line width or font size of an existing annotation | Yes | Yes | Yes |
+| Edit an existing text box in place, by clicking it with the text box tool | Yes | Yes | No, the tool makes a new box; a dialog edits the text |
+| Resize a text box with handles, and move it while typing | Yes | No, moving only, with the select tool | No, moving only, with the select tool |
+| Font, size and colour of the open text box in the toolbar | Yes | No | No |
+| Text box font: Helvetica, Times or Courier | Yes | No, always Helvetica | No, always Helvetica |
 | Undo and redo for annotations | Yes | Yes | Yes |
 | Export annotations to Markdown | Yes | Yes | Yes |
 | Save, Save As, unsaved-changes prompts | Yes | Yes | Yes |
@@ -56,7 +60,7 @@ Non-goals in every app: editing a PDF's existing text or images, filling forms, 
 
 ### Open parity gaps
 
-These rows differ between apps. The hand tool, the link prompt and session restore are candidates to close. The EPUB row exists because PDFKit only reads PDF.
+These rows differ between apps. The hand tool, the link prompt and session restore are candidates to close. The text box rows are to be brought to macOS and Windows (see [TODO.md](../TODO.md)). The EPUB row exists because PDFKit only reads PDF.
 
 ## Updates
 
@@ -78,7 +82,7 @@ This is the contract that lets a file annotated in one app open correctly in ano
 - Annotations are **standard PDF annotations**, written into the PDF. There are no sidecar files or private formats.
 - The types Waddle creates are `Highlight`, `Underline`, `StrikeOut`, `Text` (sticky note), `FreeText` (text box) and `Ink` (pen).
 - Text markup must include **QuadPoints**, or other readers won't show it.
-- Text boxes use a standard PDF font (Helvetica) so they look the same everywhere.
+- Text boxes use a standard PDF font so they look the same everywhere. `/DA` holds the font, size and colour, such as `/Helv 12 Tf 0 0 0 rg`. The font is `Helv` (Helvetica, the default), `TiRo` (Times) or `Cour` (Courier), the only text fonts MuPDF draws from `/DA`.
 - Line breaks in annotation text are stored as `\n`.
 - Annotation geometry is stored in PDF page space, in points.
 - Links, form widgets and popups are never erased, moved or deleted. macOS edits only the six types above, while Linux and Windows also edit types such as squares, stamps and carets that other tools created.
@@ -117,6 +121,16 @@ Tool letters work whenever a text field doesn't have focus:
 | Key | `S` | `H` | `U` | `K` | `N` | `T` | `P` | `E` |
 
 The default pen width is 2 pt and the default text size is 12 pt.
+
+### Text boxes
+
+How they work, currently on Linux only where the feature table says so:
+
+- With the text box tool, a click or a drag on an empty spot makes a box, a click on an existing text box opens it with the caret there, and a drag on one moves it. Double-clicking a box with the select tool opens it too.
+- An open box has a frame with eight resize handles and a tab to move it by; dragging the frame moves it as well. A box that is only selected has the same handles.
+- A box never gets smaller than its text or leaves the page, and it grows while the user types.
+- While a box is open or selected, the toolbar shows its font, size and colour. A change applies to that box and becomes the default for new ones.
+- A click beside the box or `Ctrl+Enter` (`⌘Return`) finishes it, and Esc gives the changes up. All changes made while it was open are one undo step. Removing all the text deletes the box.
 
 Default colours have drifted between the apps and should be aligned. Windows uses the Linux values:
 
