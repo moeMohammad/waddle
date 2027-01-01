@@ -255,6 +255,8 @@ The shared behaviour is in [shared-spec.md](shared-spec.md). Pure logic is in `e
 - `Window.Close()` skips `AppWindow.Closing`, so it closes without a prompt and without saving the session. File → Quit goes through `App.QuitAsync`, which prompts in every window first, like the updater.
 - Show dialogs through `Dialogs`, because WinUI throws on a second `ContentDialog` while one is open.
 - `JumpToPage` and `JumpToLocation` are for jumps the user may want to come back from. `GoToPage` and `GoToLocation` don't touch the history.
+- The underline tool isn't in the toolbar, at the user's request, because its button looked like the underline button of text boxes (`ToolModes.IsInToolbar`). It is in the Tools menu, on `U` and in the context menu of selected text.
+- The colour button opens a flyout with basic colours and **More colours…** for the picker. The picker opens once the flyout has closed: before that, closing it would give the focus to the text box behind the picker.
 - Annotation tools are disabled for non-PDF formats, which open read-only.
 - Only the last window to close saves the session, or quitting, with every window's tabs. `--new-window` instances never do.
 

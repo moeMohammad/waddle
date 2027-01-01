@@ -44,6 +44,7 @@ Waddle is one product built as separate native apps that share no code. This fil
 | Edit an existing text box in place, by clicking it with the text box tool | Yes | Yes | Yes |
 | Resize a text box with handles, and move it while typing | Yes | No, moving only, with the select tool | Yes |
 | Font, size and colour of the open text box in the toolbar | Yes | No | Yes |
+| Basic colours one click away from the toolbar, besides the full picker | No | No | Yes |
 | Text box font: Helvetica, Times or Courier | Yes | No, always Helvetica | Yes |
 | Bold, italic, underline, bulleted and numbered lists in text boxes | Yes | No | Yes |
 | Undo and redo for annotations | Yes | Yes | Yes |

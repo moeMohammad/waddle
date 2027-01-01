@@ -28,6 +28,7 @@ Differences between the apps are listed in [docs/shared-spec.md](docs/shared-spe
   - The smoothed line while drawing. `OverlayView` shows the raw points, so the line changes shape when the pen is lifted.
   - Redrawing only around the pen: `OverlayView` redraws all of itself for every point.
   - Check whether the page or its thumbnail flickers when a stroke or markup is added. If PDFKit redraws late, keep the finished stroke in the overlay until it has.
+- Basic colours one click away from the toolbar's colour button, besides the full picker, as on Windows (`BuildColorFlyout` in `MainWindow.xaml.cs`).
 
 ## Linux
 
@@ -38,6 +39,7 @@ Differences between the apps are listed in [docs/shared-spec.md](docs/shared-spe
 - MuPDF 1.26 crashes (in `flush_actualtext`) when it reads the text of `shaper-demo.pdf` from TeX Live's luaotfload, so searching or selecting there would end the app. The cause: an `/ActualText` before any other text of the page, whose end matches the characters drawn or that has another one inside. `flush_actualtext` then uses a font that isn't set yet. `guardActualText` in the Windows app's `Document.cpp` holds such replacements back, and `ReplacementTextAtTheStartOfAPageDoesntCrash` there has two small examples. That fixes `shaper-demo.pdf` on Windows. Do the same here, and report the crash to MuPDF.
 - Marking text: a selection still ends at the page's edge, and scans turned by 90° inside the page aren't recognised.
 - Check by hand: drawing with a real stylus, smooth scrolling on Wayland, printing to a real printer, cancelling a print, Pages in the system print dialog, leaving full screen from a maximized window, and the prompt for a file changed on disk.
+- Basic colours one click away from the toolbar's colour button, besides the full picker, as on Windows (`BuildColorFlyout` in `MainWindow.xaml.cs`).
 
 ## Windows
 

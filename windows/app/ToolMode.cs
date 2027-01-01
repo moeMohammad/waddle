@@ -30,6 +30,10 @@ internal static class ToolModes
         (ToolMode.Eraser, "Eraser", "", "E"),
     ];
 
+    /// <summary>Not in the toolbar, where it would be next to the underline button of text boxes and look the same.
+    /// The menus and its key pick it.</summary>
+    public static bool IsInToolbar(this ToolMode tool) => tool != ToolMode.Underline;
+
     /// <summary>Tools that change the file, so non-PDF documents can't use them.</summary>
     public static bool NeedsPdf(this ToolMode tool) => tool is not (ToolMode.Hand or ToolMode.Select);
 

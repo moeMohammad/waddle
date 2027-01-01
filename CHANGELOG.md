@@ -11,6 +11,7 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 - Linux, Windows: bold, italic, underlined text, and bulleted and numbered lists in text boxes. Their buttons are in the toolbar while a text box is open or selected, and `Ctrl+B`, `Ctrl+I` and `Ctrl+U` work while you type.
 - Linux, Windows: click a highlight, underline or strike-out to remove it or change its color, with the tool that made it or in Select mode.
 - Linux, Windows: select text in Select mode and right-click to highlight, underline or strike it out.
+- Windows: the colour button offers black, red, blue, green, yellow and orange in one click. **More colours…** opens the full picker.
 - Windows: drag the edge of the sidebar to resize it. A double click gives it its usual width.
 - Windows: the window comes back where it was, with its size.
 - Windows: the status bar shows how far a print is, with a button to cancel it.
@@ -19,6 +20,7 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 
 ### Changed
 
+- Windows: the tool that underlines text in the PDF is no longer in the toolbar, where it looked the same as the underline button for text boxes. It is still in the Tools menu, on the `U` key and in the right-click menu of selected text.
 - Windows: text under a highlight, underline or strike-out can be selected by dragging over it. To move the mark itself, click it first.
 - Windows: with the highlight, underline and strike-out tools, a double click marks the word and a triple click the line.
 - Linux, Windows: clicking an existing text box with the text box tool edits it in place instead of making a new one. Double-clicking one in Select mode does too.

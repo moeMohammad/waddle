@@ -48,6 +48,8 @@ public sealed partial class MainWindow : Window
     private MenuFlyoutItem _forwardItem = null!;
     private Border _colorSwatch = null!;
     private Button _colorButton = null!;
+    private readonly Flyout _colorFlyout = new() { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
+    private readonly StackPanel _basicColors = new() { Orientation = Orientation.Horizontal, Spacing = 2 };
     private Button _presentButton = null!;
     private Button _optionsButton = null!;
     private StackPanel _textTools = null!;      // the font and size
@@ -267,7 +269,7 @@ public sealed partial class MainWindow : Window
 
     private void BuildToolbar()
     {
-        foreach (var (tool, name, glyph, key) in ToolModes.All) {
+        foreach (var (tool, name, glyph, key) in ToolModes.All.Where(tool => tool.Tool.IsInToolbar())) {
             _toolButtons[tool] = AddToolButton(
                 new ToggleButton { Content = Icon(glyph) },
                 name, key.Length > 0 ? $"{name} ({key})" : name, () => SetTool(tool));
@@ -277,7 +279,8 @@ public sealed partial class MainWindow : Window
         _colorSwatch = new Border { Width = 16, Height = 16, CornerRadius = new CornerRadius(3) };
         _colorButton = AddToolButton(
             new Button { Content = _colorSwatch, Margin = margin },
-            "Tool colour", "Tool colour", () => _ = ChangeToolColorAsync());
+            "Tool colour", "Tool colour", ShowColors);
+        BuildColorFlyout();
         BuildTextTools(margin);
         _presentButton = AddToolButton(
             new Button { Content = Icon("\uE786"), Margin = margin },
@@ -382,7 +385,7 @@ public sealed partial class MainWindow : Window
     private void MakeRoomInToolbar()
     {
         var others = new List<UIElement> { _optionsButton, _presentButton };
-        others.AddRange(ToolModes.All.Reverse().Where(tool => tool.Tool != _tool).Select(tool => _toolButtons[tool.Tool]));
+        others.AddRange(ToolModes.All.Reverse().Where(tool => tool.Tool.IsInToolbar() && tool.Tool != _tool).Select(tool => _toolButtons[tool.Tool]));
         foreach (var button in others) button.Visibility = Visibility.Visible;
         if (_formatTools.Visibility == Visibility.Collapsed) return;
         var room = Root.ActualWidth;
@@ -396,7 +399,7 @@ public sealed partial class MainWindow : Window
     /// <summary>Whether the focus can go there without closing the text box being edited.</summary>
     private bool KeepsTextBoxOpen(DependencyObject focused)
     {
-        if (_fontBox.IsDropDownOpen) return true;
+        if (_fontBox.IsDropDownOpen || _colorFlyout.IsOpen) return true;
         for (var element = focused; element != null; element = VisualTreeHelper.GetParent(element))
             if (element == _textTools || element == _formatTools || element == _colorButton) return true;
         return false;
@@ -421,16 +424,72 @@ public sealed partial class MainWindow : Window
         UpdateState();
     }
 
-    private async Task ChangeToolColorAsync()
+    private static readonly (string Color, string Name)[] s_basicColors = [
+        ("#000000", "Black"), ("#E53935", "Red"), ("#1E66F5", "Blue"), ("#2E9E44", "Green"), ("#FFEB3B", "Yellow"), ("#FB8C00", "Orange"),
+    ];
+
+    /// <summary>The basic colours, one click away, and a button for the picker with all of them.</summary>
+    private void BuildColorFlyout()
     {
-        var tool = _tool;   // it can change while the dialog waits for one in another window
-        if (CurrentView?.BoxStyle is { } box) {
-            var chosen = await Dialogs.Color(Root.XamlRoot, "Text colour", box.Color);
-            if (chosen != null) ChangeTextStyle(style => style with { Color = chosen });
-            CurrentView?.FocusTextBox();
+        foreach (var (color, name) in s_basicColors) {
+            var button = new ToggleButton {
+                Content = new Border {
+                    Width = 22, Height = 22, CornerRadius = new CornerRadius(11), BorderThickness = new Thickness(1),
+                    Background = new SolidColorBrush(DocumentView.ToColor(color)),
+                    BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(140, 128, 128, 128)),
+                },
+                Tag = color, Padding = new Thickness(6),
+            };
+            Describe(button, name, name);
+            button.Click += (_, _) => {
+                _colorFlyout.Hide();
+                SetColor(_tool, CurrentView?.BoxStyle != null, color);
+            };
+            _basicColors.Children.Add(button);
+        }
+        var more = new Button { Content = "More colours…", HorizontalAlignment = HorizontalAlignment.Stretch };
+        AutomationProperties.SetName(more, "More colours");
+        var pick = false;
+        more.Click += (_, _) => {
+            pick = true;
+            _colorFlyout.Hide();
+        };
+        var panel = new StackPanel { Spacing = 8 };
+        panel.Children.Add(_basicColors);
+        panel.Children.Add(more);
+        _colorFlyout.Content = panel;
+        _colorFlyout.Closed += (_, _) => {
+            // Only now, or the text box behind the picker would get the focus, and with it the keys.
+            if (pick) _ = PickColorAsync();
+            else CurrentView?.FocusTextBox();
+            pick = false;
+        };
+    }
+
+    private string CurrentColor => CurrentView?.BoxStyle?.Color ?? _tool.Color();
+
+    private void ShowColors()
+    {
+        foreach (var button in _basicColors.Children.OfType<ToggleButton>())
+            button.IsChecked = string.Equals((string)button.Tag, CurrentColor, StringComparison.OrdinalIgnoreCase);
+        _colorFlyout.ShowAt(_colorButton);
+    }
+
+    private async Task PickColorAsync()
+    {
+        var (tool, text) = (_tool, CurrentView?.BoxStyle != null);   // the tool can change while the dialog waits for one in another window
+        var color = await Dialogs.Color(Root.XamlRoot, text ? "Text colour" : "Tool colour", CurrentColor);
+        if (color != null) SetColor(tool, text, color);
+        CurrentView?.FocusTextBox();
+    }
+
+    /// <param name="text">For the open or selected text box, and new ones, instead of the tool.</param>
+    private void SetColor(ToolMode tool, bool text, string color)
+    {
+        if (text) {
+            ChangeTextStyle(style => style with { Color = color });
             return;
         }
-        if (await Dialogs.Color(Root.XamlRoot, "Tool colour", tool.Color()) is not { } color) return;
         tool.SetColor(color);
         App.SaveSettings();
         UpdateColorButton();
@@ -920,11 +979,12 @@ public sealed partial class MainWindow : Window
         _darkItem.IsChecked = view?.DarkPages ?? App.Settings.DarkPages;
         _sidebarItem.IsChecked = tab?.SidebarVisible ?? false;
 
-        foreach (var (tool, button) in _toolButtons) {
-            button.IsChecked = tool == _tool;
-            button.IsEnabled = pdf || !tool.NeedsPdf();
-            _toolItems[tool].IsChecked = tool == _tool;
-            _toolItems[tool].IsEnabled = button.IsEnabled;
+        foreach (var (tool, item) in _toolItems) {
+            item.IsChecked = tool == _tool;
+            item.IsEnabled = pdf || !tool.NeedsPdf();
+            if (!_toolButtons.TryGetValue(tool, out var button)) continue;
+            button.IsChecked = item.IsChecked;
+            button.IsEnabled = item.IsEnabled;
         }
         _presentButton.IsEnabled = view != null;
         if (_textToolsFor == (view, _tool)) return;   // this runs while scrolling
