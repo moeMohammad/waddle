@@ -11,6 +11,7 @@
 #include <optional>
 
 class DocumentView;
+class MarkupBar;
 class QPainter;
 class TextBoxEditor;
 
@@ -23,6 +24,10 @@ public:
 
     // Text markup
     bool addMarkup(ToolMode tool, int page, const QVector<QuadF>& quads, bool replaceLast = false);   // true if added
+    // What addMarkup() would give, while the user is still selecting the text.
+    void paintMarkup(QPainter& p, ToolMode tool, int page, const QVector<QuadF>& quads) const;
+    bool isMarkup(int page, int index) const;
+    void openMarkup(int page, int index, QPointF pt);   // selects it and shows a bar to change or remove it there
 
     // Sticky notes
     void createNote(int page, QPointF pt);
@@ -39,7 +44,8 @@ public:
     bool isEditingTextBox() const { return !m_editor.isNull(); }
     bool isTextBoxBlank() const;
     bool isTextBox(int page, int index) const;
-    void positionEditor();   // after the page moved in the view
+    static QString removeText(int type);   // what to call deleting an annotation of this type
+    void positionEditor();   // after the page moved in the view: the editor or the markup bar
     void focusEditor();
 
     // The handles and the frame around the open or selected text box. Positions are in the view.
@@ -105,6 +111,7 @@ protected:
 
 private:
     void openEditor(const RichText& text);
+    void positionMarkupBar();
     void openExisting(int page, int index, const std::optional<TextStyle>& style);
     void closeEditor();
     void fitBox();
@@ -139,6 +146,8 @@ private:
         Qt::PenCapStyle cap = Qt::RoundCap;
     };
     QVector<Recent> m_recent;
+    Recent markupLook(ToolMode tool, int page, const QuadF& quad) const;
+    void paintMark(QPainter& p, const Recent& mark) const;
 
     // text box
     int m_boxPage = -1;
@@ -163,4 +172,6 @@ private:
     AnnotInfo m_selInfo;
     bool m_moving = false;
     QPointF m_moveStart, m_moveDelta;
+    MarkupBar* m_markupBar = nullptr;   // made when first needed
+    QPointF m_markupPos;                // where it was clicked, on m_selPage
 };

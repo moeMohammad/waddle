@@ -100,6 +100,7 @@ src/
     MuError.h             MuError exception + MU_TRY macro
     Document.*            THE MuPDF wrapper: open/auth, page bounds, caches of page contents, annotations, text and links,
                           selection, search, outline, links, annotations, undo/redo, save/saveAs/reload
+    PageText.*            the lines of a page by position: what a drag selects, words, quotes; finds lines in scans
     RichText.*            a text box's text with its formatting: to and from /RC, and how much room it needs
     ReplacementFile.*     temp file next to the target, renamed over it once complete
   render/
@@ -122,6 +123,7 @@ src/
                           closing text boxes
                           with their move/resize frame, note dialog
     StrokeSmoother.*      turns the pen's points into a smooth line, and drops the points it doesn't need
+    MarkupBar.*           the bar at a clicked highlight, underline or strike-out: colors and Remove
     TextBoxEditor.*       the overlay editor of an open text box: same look as on the page, formatting, lists, its keys
     AnnotationExport.*    Markdown export, in the same format as the Mac app
   present/
@@ -219,6 +221,9 @@ Behaviour shared with the other apps is in [shared-spec.md](shared-spec.md#updat
 - While an existing box is open, `Document::hideAnnot` leaves it out of the rendered page. The next edit, undo or reload shows it again. Its index must stay valid, so commit the box before anything else changes annotations (undo, the stylus, saving).
 - The open box closes when the focus goes to another widget of the window, except those with the `keepsTextBoxOpen` property (the toolbar's font, size and color). Another window or a dialog leaves it open. Presses on its frame must not reach Qt's click-to-focus, so the view's focus policy is `TabFocus` meanwhile.
 - The toolbar's color, font and size belong to the open or selected text box, if there is one, and otherwise to the tool (`MainWindow::updateColorButton`). The buttons for bold, lists and so on are only visible for a text box. If they don't fit, `MainWindow::makeRoomInToolBar` takes out buttons that are in the menus too.
+- **Selecting text** goes through `PageText`, never MuPDF's `fz_highlight_selection`, `fz_copy_selection` or `fz_snap_selection`. Those take everything between two points in the order the file draws it, which in many files is not the order on the page, skip letters narrower than 1 pt, and trust fonts that claim to be 8 em high. `PageText` joins the pieces of a line, sorts the lines so that none comes before the one above it, and otherwise keeps the file's order, which is usually right about columns and tables (`selectionFollowsThePage`). It is built from the cached text of a page when first needed.
+- If a drag starts away from any text, `Document::pictureLocked` draws the page in gray and `PageText` looks for lines of writing in it (`selectionInScans`). That takes about 30 ms for a scanned A4 page, once per page, on the UI thread, so it gives up after a second.
+- While text is being marked, `AnnotationController::paintMarkup` draws it with the same code as a mark that isn't rendered yet (`highlightShowsWhileDragging`). A click on a mark goes to `openMarkup`, which shows the `MarkupBar`. Its buttons take no focus, so Delete and Esc still reach the page.
 - **The pen.** `AnnotationController::updateLine` smooths the whole stroke again for each new point, and repaints only the part that changed (`strokeRepaintsOnlyAroundThePen`). `paintLive` draws only what is inside the repainted area. The same line is stored when the pen is lifted, so don't smooth it again there. How it is smoothed is in [shared-spec.md](shared-spec.md#pen).
 - Annotation tools are disabled for non-PDF formats (EPUB/XPS/CBZ open read-only).
 - `DocumentView::jumpToPage`/`jumpToLocation` are for jumps the user may want to come back from (Alt+Left). `goToPage`/`goToLocation` don't touch the history.
@@ -237,7 +242,7 @@ Behaviour shared with the other apps is in [shared-spec.md](shared-spec.md#updat
 ## Testing
 
 - CI (`.github/workflows/ci.yml`) builds and runs `ctest` on Ubuntu 24.04 with Qt 6.8 on every push that affects it. It keeps compiled objects in a ccache between runs. It's a second check for portability, not a replacement for the local definition of done.
-- `build/waddle_tests` (via `ctest`, offscreen) covers: open/measure, the other formats, render (all rotations, tiles, dark), selection/snap/copy, search plus the controller, every annotation type, editing, moving, resizing and styling text boxes with the mouse, formatted text and lists in them, smoothed pen strokes, no flicker after an edit, save→reopen, repeated saves with undo/redo, save-as, failed saves, files changed by another program, reloads, encrypted PDFs, broken files, coordinate round-trips, wheel phases and reversals, pixel alignment after scrolling (once more at 125% scale, as the ctest `fractional_scale`), printing to PDF, print preview, and a MainWindow smoke test.
+- `build/waddle_tests` (via `ctest`, offscreen) covers: open/measure, the other formats, render (all rotations, tiles, dark), selection/snap/copy (also in files with scrambled text, columns, tiny pages and scans), search plus the controller, every annotation type, marking text by dragging and removing marks by clicking, editing, moving, resizing and styling text boxes with the mouse, formatted text and lists in them, smoothed pen strokes, no flicker after an edit, save→reopen, repeated saves with undo/redo, save-as, failed saves, files changed by another program, reloads, encrypted PDFs, broken files, coordinate round-trips, wheel phases and reversals, pixel alignment after scrolling (once more at 125% scale, as the ctest `fractional_scale`), printing to PDF, print preview, and a MainWindow smoke test.
 - **Add a test** when you change `Document`, rendering, coordinates or saving. Generate PDFs with `QPdfWriter` (see `makePdf`). Never write to the user's documents. System PDFs under `/usr/share/doc` are fine to *read*.
 - The update tests use `file://` URLs and a server on localhost for the feed and downloads, and never touch the network. `updateInstallAndRestart` runs Help → Check for Updates… through Install and Restart with a fake `$APPIMAGE`. It quits every window, so it stays the last test.
 - To try the update prompt by hand, point `WADDLE_UPDATE_FEED` at a local JSON file shaped like GitHub's release API (see `updateInstallAndRestart`). Run the AppImage with an isolated `XDG_CONFIG_HOME`.

@@ -681,11 +681,14 @@ void DocumentView::paintPage(QPainter& p, int page, const QRect& clip)
         for (const QuadF& q : m_search->matches()[idx].quads) p.drawPolygon(t.map(q.polygon()));
     }
     if (m_selection->page() == page && m_selection->hasSelection()) {
-        QColor c = palette().color(QPalette::Highlight);
-        if (toolMarksText(m_tool)) c = ToolOptions::instance().color(m_tool);
-        c.setAlpha(90);
-        p.setBrush(c);
-        for (const QuadF& q : m_selection->quads()) p.drawPolygon(t.map(q.polygon()));
+        if (toolMarksText(m_tool)) {   // as it will be when the button is released
+            m_annots->paintMarkup(p, m_tool, page, m_selection->quads());
+        } else {
+            QColor c = palette().color(QPalette::Highlight);
+            c.setAlpha(90);
+            p.setBrush(c);
+            for (const QuadF& q : m_selection->quads()) p.drawPolygon(t.map(q.polygon()));
+        }
     }
     p.restore();
     m_annots->paintOverlay(p, page);
@@ -958,9 +961,9 @@ void DocumentView::mousePressEvent(QMouseEvent* e)
             m_press = Press::WordSelected;
             return;
         }
-        if (m_tool == ToolMode::Select && onPage && m_doc->isPdf()) {
+        if (onPage && m_doc->isPdf()) {
             const int hit = m_doc->annotationAt(page, pt, 3 / logicalScale());
-            if (hit >= 0 && m_annots->selectedPage() == page && m_annots->selectedIndex() == hit &&
+            if (m_tool == ToolMode::Select && hit >= 0 && m_annots->selectedPage() == page && m_annots->selectedIndex() == hit &&
                 m_annots->selectedMovable()) {
                 m_annots->beginMove(pt);
                 m_press = Press::MoveAnnot;
@@ -1070,9 +1073,11 @@ void DocumentView::mouseReleaseEvent(QMouseEvent* e)
             if (m_tool == ToolMode::Select) {
                 if (followLinkAt(pos)) break;
                 if (m_pressAnnot >= 0) {
-                    m_annots->selectAnnotation(m_pressPage, m_pressAnnot);
+                    m_annots->openMarkup(m_pressPage, m_pressAnnot, viewToPageOn(m_pressPage, pos));
                     if (m_annots->selectedType() == PDF_ANNOT_TEXT) m_annots->editSelectedNote();
                 }
+            } else if (m_pressAnnot >= 0 && m_annots->isMarkup(m_pressPage, m_pressAnnot)) {
+                m_annots->openMarkup(m_pressPage, m_pressAnnot, viewToPageOn(m_pressPage, pos));
             }
         } else if (toolMarksText(m_tool)) {
             m_annots->addMarkup(m_tool, m_selection->page(), m_selection->quads());
@@ -1137,6 +1142,8 @@ void DocumentView::mouseDoubleClickEvent(QMouseEvent* e)
         m_annots->editTextBox(page, m_annots->selectedIndex(), e->position());   // the first click selected it
         return;
     }
+    // The first click has opened the markup there. Marking it again would only make it darker.
+    if (toolMarksText(m_tool) && m_annots->selectedPage() == page) return;
     m_selection->selectAt(page, viewToPageOn(page, e->position()), FZ_SELECT_WORDS);
     m_lastDoubleClick.start();
     m_lastDoubleClickPos = e->position();
@@ -1194,7 +1201,7 @@ void DocumentView::contextMenuEvent(QContextMenuEvent* e)
                 menu.addAction(tr("Line Width…"), m_annots, &AnnotationController::changeSelectedLineWidth);
             if (m_annots->selectedType() == PDF_ANNOT_FREE_TEXT)
                 menu.addAction(tr("Font Size…"), m_annots, &AnnotationController::changeSelectedFontSize);
-            menu.addAction(tr("Delete Annotation"), m_annots, &AnnotationController::deleteSelected);
+            menu.addAction(AnnotationController::removeText(m_annots->selectedType()), m_annots, &AnnotationController::deleteSelected);
         }
     }
     if (!menu.isEmpty()) menu.addSeparator();

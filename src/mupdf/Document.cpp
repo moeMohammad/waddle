@@ -7,15 +7,20 @@
 #include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
 #include <QPointer>
 #include <QThreadPool>
 #include <QUrl>
 #include <QtDebug>
+#include <QtMath>
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <climits>
 #include <cmath>
+#include <condition_variable>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -190,23 +195,17 @@ fz_display_list* recordList(fz_context* ctx, fz_page* page, F run)
     return list;
 }
 
-bool isTextMarkup(int type)
+// Where a highlight or the like is.
+QVector<QuadF> markupQuads(fz_context* ctx, pdf_annot* a)
 {
-    return type == PDF_ANNOT_HIGHLIGHT || type == PDF_ANNOT_UNDERLINE || type == PDF_ANNOT_SQUIGGLY ||
-           type == PDF_ANNOT_STRIKE_OUT;
-}
-
-// The text from the start of the first quad to the end of the last, or nullptr.
-// Plain C so it can run inside fz_try. Free the result with fz_free.
-char* markupText(fz_context* ctx, fz_stext_page* st, pdf_annot* a)
-{
-    const int n = pdf_annot_quad_point_count(ctx, a);
-    if (!st || n <= 0) return nullptr;
-    const fz_quad first = pdf_annot_quad_point(ctx, a, 0);
-    const fz_quad last = pdf_annot_quad_point(ctx, a, n - 1);
-    const fz_point start = fz_make_point((first.ul.x + first.ll.x) / 2, (first.ul.y + first.ll.y) / 2);
-    const fz_point end = fz_make_point((last.ur.x + last.lr.x) / 2, (last.ur.y + last.lr.y) / 2);
-    return fz_copy_selection(ctx, st, start, end, 0);
+    QVector<QuadF> quads;
+    fz_try(ctx)
+    {
+        const int n = pdf_annot_quad_point_count(ctx, a);
+        for (int i = 0; i < n; ++i) quads.append(toQ(pdf_annot_quad_point(ctx, a, i)));
+    }
+    fz_catch(ctx) { quads.clear(); }
+    return quads;
 }
 
 pdf_annot* nthAnnot(fz_context* ctx, pdf_page* pp, int idx)
@@ -301,6 +300,12 @@ fz_document* openFromMemory(fz_context* ctx, const char* path, fz_buffer* file)
 } // namespace
 
 Document::CachedList::~CachedList() { fz_drop_display_list(MuContext::get(), list); }
+bool isTextMarkup(int type)
+{
+    return type == PDF_ANNOT_HIGHLIGHT || type == PDF_ANNOT_UNDERLINE || type == PDF_ANNOT_SQUIGGLY ||
+           type == PDF_ANNOT_STRIKE_OUT;
+}
+
 Document::CachedText::~CachedText() { fz_drop_stext_page(MuContext::get(), text); }
 
 Document::~Document()
@@ -577,71 +582,113 @@ fz_stext_page* Document::textPageLocked(fz_context* ctx, int page)
     return st;
 }
 
+const PageText& Document::layoutLocked(fz_context* ctx, int page)
+{
+    static const PageText none;
+    const fz_stext_page* st = textPageLocked(ctx, page);
+    if (!st) return none;
+    CachedText* cached = m_texts.object(page);
+    if (!cached->layout) cached->layout = std::make_unique<PageText>(ctx, st);
+    return *cached->layout;
+}
+
+const PageText& Document::pictureLocked(fz_context* ctx, int page)
+{
+    const PageText& layout = layoutLocked(ctx, page);
+    CachedText* cached = m_texts.object(page);
+    if (!cached) return layout;
+    if (cached->picture) return *cached->picture;
+    fz_page* volatile p = nullptr;
+    fz_rect bounds = fz_empty_rect;
+    fz_try(ctx)
+    {
+        p = fz_load_page(ctx, m_doc, page);
+        bounds = fz_bound_page(ctx, p);
+    }
+    fz_catch(ctx)
+    {
+        fz_drop_page(ctx, p);
+        return layout;
+    }
+    const QRectF r = toQ(bounds);
+    const double scale = std::min(2.0, 3000 / std::max({1.0, r.width(), r.height()}));
+    QImage gray(qCeil(r.width() * scale), qCeil(r.height() * scale), QImage::Format_Grayscale8);
+    if (gray.isNull()) {
+        fz_drop_page(ctx, p);
+        return layout;
+    }
+    gray.fill(255);
+    uchar* const bits = gray.bits();
+    const int stride = int(gray.bytesPerLine());
+    const fz_matrix ctm = fz_pre_translate(fz_scale(float(scale), float(scale)), float(-r.left()), float(-r.top()));
+    // The user is waiting, with the button down. Pages that take longer than this are drawings, not scans.
+    fz_cookie cookie{};
+    std::condition_variable_any done;
+    std::mutex waiting;
+    const std::jthread watch([&](std::stop_token stop) {
+        std::unique_lock lk(waiting);
+        done.wait_for(lk, stop, std::chrono::seconds(1), [] { return false; });
+        cookie.abort = 1;
+    });
+    fz_pixmap* volatile pix = nullptr;
+    fz_device* volatile dev = nullptr;
+    fz_try(ctx)
+    {
+        pix = fz_new_pixmap_with_data(ctx, fz_device_gray(ctx), gray.width(), gray.height(), nullptr, 0, stride, bits);
+        dev = fz_new_draw_device(ctx, fz_identity, pix);
+        fz_run_page_contents(ctx, p, dev, ctm, &cookie);
+        fz_close_device(ctx, dev);
+    }
+    fz_always(ctx)
+    {
+        fz_drop_device(ctx, dev);
+        fz_drop_pixmap(ctx, pix);
+        fz_drop_page(ctx, p);
+    }
+    fz_catch(ctx) { gray.fill(255); }
+    cached->picture = std::make_unique<PageText>(gray, scale, r.topLeft(), layout);
+    return *cached->picture;
+}
+
+// A scanned page has no text, or only a stamp somewhere. There the lines in its picture count.
+const PageText& Document::textAtLocked(fz_context* ctx, int page, QPointF pt)
+{
+    constexpr double kNear = 8;
+    const PageText& layout = layoutLocked(ctx, page);
+    const double away = layout.distanceTo(pt);
+    if (away <= kNear) return layout;
+    const PageText& picture = pictureLocked(ctx, page);
+    return layout.isEmpty() || picture.distanceTo(pt) < std::min(away, 2 * kNear) ? picture : layout;
+}
+
 QVector<QuadF> Document::highlightSelection(int page, QPointF a, QPointF b)
 {
     fz_context* ctx = MuContext::get();
     std::lock_guard lk(m_mutex);
-    fz_stext_page* st = textPageLocked(ctx, page);
-    if (!st) return {};
-    std::vector<fz_quad> quads(1000);
-    volatile int n = 0;
-    fz_try(ctx) { n = fz_highlight_selection(ctx, st, toFz(a), toFz(b), quads.data(), int(quads.size())); }
-    fz_catch(ctx) { n = 0; }
-    QVector<QuadF> out;
-    out.reserve(n);
-    for (int i = 0; i < n; ++i) out.append(toQ(quads[i]));
-    return out;
+    return textAtLocked(ctx, page, a).quads(a, b);
 }
 
 QString Document::copySelection(int page, QPointF a, QPointF b)
 {
     fz_context* ctx = MuContext::get();
     std::lock_guard lk(m_mutex);
-    fz_stext_page* st = textPageLocked(ctx, page);
-    if (!st) return {};
-    char* volatile s = nullptr;
-    fz_try(ctx) { s = fz_copy_selection(ctx, st, toFz(a), toFz(b), 0); }
-    fz_catch(ctx) { s = nullptr; }
-    if (!s) return {};
-    QString out = QString::fromUtf8(s);
-    fz_free(ctx, s);
-    return out;
+    return textAtLocked(ctx, page, a).text(a, b);
 }
 
 QString Document::pageText(int page, QVector<QuadF>* quads)
 {
     fz_context* ctx = MuContext::get();
     std::lock_guard lk(m_mutex);
-    quads->clear();
-    fz_stext_page* st = textPageLocked(ctx, page);
-    if (!st) return {};
-    QString out;
-    for (fz_stext_block* block = st->first_block; block; block = block->next) {
-        if (block->type != FZ_STEXT_BLOCK_TEXT) continue;
-        for (fz_stext_line* line = block->u.t.first_line; line; line = line->next) {
-            if (!out.isEmpty()) out += QLatin1Char('\n');
-            quads->append(toQ(line->first_char->quad));
-            for (fz_stext_char* ch = line->first_char; ch; ch = ch->next) {
-                const char32_t c = ch->c < 32 ? QChar::ReplacementCharacter : char32_t(ch->c);
-                out += QString::fromUcs4(&c, 1);
-                addChar(quads->last(), ch->quad, line->dir);
-            }
-        }
-    }
-    return out;
+    const PageText& text = layoutLocked(ctx, page);
+    *quads = text.allQuads();
+    return text.allText();
 }
 
 void Document::snapSelection(int page, QPointF& a, QPointF& b, int mode)
 {
     fz_context* ctx = MuContext::get();
     std::lock_guard lk(m_mutex);
-    fz_stext_page* st = textPageLocked(ctx, page);
-    if (!st) return;
-    fz_point fa = toFz(a), fb = toFz(b);
-    fz_try(ctx) { fz_snap_selection(ctx, st, &fa, &fb, mode); }
-    fz_catch(ctx) { return; }
-    a = toQ(fa);
-    b = toQ(fb);
+    textAtLocked(ctx, page, a).snap(a, b, mode == FZ_SELECT_LINES);
 }
 
 QVector<QVector<QuadF>> Document::search(int page, const QString& needle, SearchOptions options)
@@ -1020,7 +1067,6 @@ QVector<AnnotInfo> Document::annotations(int page, bool withText)
     std::lock_guard lk(m_mutex);
     if (!m_pdf) return out;   // the file was replaced by another format while we waited
     fz_page* volatile fp = nullptr;
-    fz_stext_page* volatile st = nullptr;
     fz_try(ctx)
     {
         fp = fz_load_page(ctx, m_doc, page);
@@ -1037,13 +1083,8 @@ QVector<AnnotInfo> Document::annotations(int page, bool withText)
             out.last().movable = isMovable(type);
             out.last().color = annotColor(ctx, a);
             if (pdf_annot_has_ink_list(ctx, a)) out.last().lineWidth = pdf_annot_border_width(ctx, a);
-            if (withText && isTextMarkup(type)) {
-                if (!st) st = textPageLocked(ctx, page);
-                if (char* text = markupText(ctx, st, a)) {
-                    out.last().quoted = QString::fromUtf8(text);
-                    fz_free(ctx, text);
-                }
-            }
+            if (withText && isTextMarkup(type))
+                out.last().quoted = layoutLocked(ctx, page).textUnder(markupQuads(ctx, a));
         }
     }
     fz_always(ctx) { fz_drop_page(ctx, fp); }

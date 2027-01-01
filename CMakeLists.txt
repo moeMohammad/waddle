@@ -50,12 +50,12 @@ add_library(waddle_core STATIC
   src/app/MainWindow.cpp src/app/SingleInstance.cpp src/app/Settings.cpp
   src/app/AboutDialog.cpp src/app/PreferencesDialog.cpp src/app/Updater.cpp src/app/UpdateManager.cpp
   src/mupdf/MuContext.cpp src/mupdf/Document.cpp src/mupdf/ReplacementFile.cpp
-  src/mupdf/RichText.cpp
+  src/mupdf/RichText.cpp src/mupdf/PageText.cpp
   src/render/RenderQueue.cpp src/render/PageCache.cpp
   src/view/DocumentTab.cpp src/view/DocumentView.cpp src/view/Sidebar.cpp src/view/SearchBar.cpp
   src/view/AnnotationPane.cpp
   src/tools/AnnotationController.cpp src/tools/AnnotationExport.cpp
-  src/tools/TextBoxEditor.cpp src/tools/StrokeSmoother.cpp src/tools/SelectionController.cpp src/tools/SearchController.cpp
+  src/tools/MarkupBar.cpp src/tools/TextBoxEditor.cpp src/tools/StrokeSmoother.cpp src/tools/SelectionController.cpp src/tools/SearchController.cpp
   src/present/PresentationWindow.cpp
   src/print/DocumentPrinter.cpp src/print/PrintDialog.cpp
 )

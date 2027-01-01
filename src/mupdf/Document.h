@@ -1,5 +1,6 @@
 #pragma once
 
+#include "PageText.h"
 #include "RichText.h"
 #include "tools/ToolMode.h"
 
@@ -21,13 +22,6 @@
 #include <mutex>
 
 #include <sys/stat.h>
-
-// A quadrilateral in PDF page space (points), as MuPDF reports text runs.
-struct QuadF {
-    QPointF ul, ur, ll, lr;
-    QPolygonF polygon() const { return QPolygonF({ul, ur, lr, ll}); }
-    QRectF bounds() const { return polygon().boundingRect(); }
-};
 
 struct LinkInfo {
     QRectF rect;   // page space
@@ -65,6 +59,7 @@ struct SearchOptions {
 };
 
 enum class MarkupKind { Highlight, Underline, StrikeOut };
+bool isTextMarkup(int type);   // enum pdf_annot_type
 
 // Wraps one fz_document. Every call that touches MuPDF document state takes
 // the document mutex, so the object can be shared by the UI thread, render
@@ -174,6 +169,9 @@ private:
     fz_display_list* cachedList(QCache<int, CachedList>& cache, int page,
                                 const std::function<void(fz_context*, fz_page*, fz_device*)>& run);
     fz_stext_page* textPageLocked(fz_context* ctx, int page);
+    const PageText& layoutLocked(fz_context* ctx, int page);
+    const PageText& pictureLocked(fz_context* ctx, int page);
+    const PageText& textAtLocked(fz_context* ctx, int page, QPointF pt);   // one of the two
     QVector<LinkInfo> linksLocked(fz_context* ctx, int page);
     QVector<QVector<QuadF>> searchExact(int page, const QString& needle, SearchOptions options);
     bool edit(int page, const char* opName, const std::function<void(fz_context*, pdf_page*)>& fn);
@@ -200,6 +198,8 @@ private:
     };
     struct CachedText {
         fz_stext_page* text;
+        std::unique_ptr<PageText> layout = {};    // the same text, for selecting it; made when needed
+        std::unique_ptr<PageText> picture = {};   // the lines of writing found in the page's picture
         ~CachedText();
     };
 

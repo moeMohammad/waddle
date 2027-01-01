@@ -32,6 +32,9 @@ Waddle is one product built as separate native apps that share no code. This fil
 | Select and copy text | Yes | Yes | Yes |
 | Search with all matches highlighted, match case, whole words | Yes | Yes | Yes |
 | Highlight, underline, strike-out | Yes | Yes | Yes |
+| Select and mark what is dragged over, whatever order the file stores it in (see [Marking text](#marking-text)) | Yes | PDFKit decides | No |
+| Mark text on scanned pages | Yes | No | No |
+| Click a highlight to remove it or change its colour | Yes | No, with Delete or the context menu | No, with Delete or the context menu |
 | Sticky notes, text boxes | Yes | Yes | Yes |
 | Pen with stylus pressure, eraser | Yes | Yes | Yes |
 | Pen line smoothed while drawing, no page flicker after a stroke (see [Pen](#pen)) | Yes | No | No |
@@ -62,7 +65,7 @@ Non-goals in every app: editing a PDF's existing text or images, filling forms, 
 
 ### Open parity gaps
 
-These rows differ between apps. The hand tool, the link prompt and session restore are candidates to close. The text box rows and the smooth pen line are to be brought to macOS and Windows (see [TODO.md](../TODO.md)). The EPUB row exists because PDFKit only reads PDF.
+These rows differ between apps. The hand tool, the link prompt and session restore are candidates to close. The rows about marking text, text boxes and the smooth pen line are to be brought to macOS and Windows (see [TODO.md](../TODO.md)). The EPUB row exists because PDFKit only reads PDF.
 
 ## Updates
 
@@ -129,6 +132,18 @@ Tool letters work whenever a text field doesn't have focus:
 | Key | `S` | `H` | `U` | `K` | `N` | `T` | `P` | `E` |
 
 The default pen width is 2 pt and the default text size is 12 pt.
+
+### Marking text
+
+How highlighting, underlining and striking out work, currently on Linux only where the feature table says so:
+
+- While the user drags, the text already looks as it will when the button is released, in the tool's colour.
+- The page decides what is between the two ends of a drag, not the order of the text in the file. In one line, that is the text between them. In one column, it's the lines between them, without the next column. From one column or table cell to another, it's what the file has between them, but never a lower line before the one above it.
+- Beside the text, the line at the height of the pointer counts. A drag goes on to another column only once it reaches it.
+- There is one quad per line in `/QuadPoints`, about as high as the font size, whatever height the font states.
+- On a page without text, or away from it, the lines of writing in the page's picture are marked instead. Nothing is recognised as text, so there is nothing to copy or quote.
+- A click on a highlight, underline or strike-out, with one of their tools or the select tool, opens a small bar next to it with six colours and **Remove Highlight** (or Underline, Strike-out). Delete removes it too, and Esc or a click elsewhere closes the bar. A click never marks anything, and a double click on marked text doesn't mark it again.
+- The text quoted in the annotation list and the export is what is under the quads.
 
 ### Pen
 
