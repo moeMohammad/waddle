@@ -37,4 +37,33 @@ final class ViewThreadingTests: XCTestCase {
             XCTAssertGreaterThan(img.size.width, img.size.height, "rotation \(rotation)")
         }
     }
+
+    /// PDFKit calls `PDFAnnotation.draw(with:in:)` on background threads when rendering tiles or saving.
+    @MainActor func testFreeTextDrawIsSafeOffTheMainThread() throws {
+        let box = AnnotationFactory.freeText(
+            "Line one\nLine two\n\nLine four",
+            in: NSRect(x: 10, y: 10, width: 180, height: 100),
+            color: .blue
+        )
+        box.color = NSColor(srgbRed: 1, green: 1, blue: 0.8, alpha: 1)
+        box.alignment = .center
+        AnnotationFactory.setLineWidth(1, on: box)
+
+        nonisolated(unsafe) let unsafeBox = box
+        let done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var drew = false
+        Thread {
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            if let ctx = CGContext(
+                data: nil, width: 200, height: 120, bitsPerComponent: 8, bytesPerRow: 0,
+                space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) {
+                unsafeBox.draw(with: .cropBox, in: ctx)
+                drew = true
+            }
+            done.signal()
+        }.start()
+        done.wait()
+        XCTAssertTrue(drew)
+    }
 }

@@ -143,6 +143,115 @@ final class AnnotationRoundTripTests: XCTestCase {
         XCTAssertEqual(back.fontColor?.usingColorSpace(.sRGB)?.blueComponent ?? 0, 1, accuracy: 0.01)
     }
 
+    /// Multi-line FreeText boxes (new and edited) must draw per paragraph without emitting a
+    /// newline glyph into `/AP/N` (which MuPDF renders as a stray `!` at the end of every line).
+    @MainActor func testMultiLineFreeTextHasNoStrayNewlineGlyphs() throws {
+        let blankData = try XCTUnwrap(TestPDF.blank(pages: 1).dataRepresentation())
+        let (doc, _, url) = try open(blankData)
+        let pdf = try XCTUnwrap(doc.pdf)
+        let page = try XCTUnwrap(pdf.page(at: 0))
+
+        let multiline = "Line one\nLine two\n\nCafé • a long wrapped paragraph that spans more than one line\r\nLine five"
+        let box = AnnotationFactory.freeText(multiline, in: NSRect(x: 72, y: 400, width: 180, height: 140), color: .blue)
+        XCTAssertTrue(box is FreeTextAnnotation)
+        XCTAssertFalse(box.hasAppearanceStream)
+        page.addAnnotation(box)
+
+        try doc.write(to: url, ofType: "com.adobe.pdf")
+
+        // Round-tripped through WaddleDocument, FreeText annotations instantiate as FreeTextAnnotation
+        // and keep their saved appearance stream until edited.
+        let reloaded = WaddleDocument()
+        try reloaded.read(from: Data(contentsOf: url), ofType: "com.adobe.pdf")
+        let saved = try XCTUnwrap(reloaded.pdf?.page(at: 0)?.annotations.first)
+        XCTAssertTrue(saved is FreeTextAnnotation)
+        XCTAssertTrue(saved.hasAppearanceStream)
+        XCTAssertEqual(saved.contents, multiline)
+
+        try assertNoStrayBangInMuPDF(at: url, expectedSubstrings: ["Line one", "Line two", "Café", "Line five"])
+    }
+
+    /// Editing an existing FreeText annotation loaded from disk (e.g. from MuPDF) replaces its
+    /// appearance cleanly without stray `!` glyphs, while leaving untouched ones with their `/AP`.
+    @MainActor func testEditedMuPDFFreeTextHasNoStrayNewlineGlyphs() throws {
+        let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "mupdf-annots", withExtension: "pdf"))
+        let (doc, _, url) = try open(Data(contentsOf: fixture))
+        let page = try XCTUnwrap(doc.pdf?.page(at: 0))
+        let freeText = try XCTUnwrap(page.annotations.first { AnnotationFactory.subtype($0) == "FreeText" })
+        XCTAssertTrue(freeText is FreeTextAnnotation)
+        XCTAssertTrue(freeText.hasAppearanceStream, "untouched loaded box keeps its saved appearance")
+
+        let editor = AnnotationEditor(pdfView: nil, undoManager: nil)
+        let edited = "First line\nSecond line\n\nThird line"
+        let bigger = NSRect(x: freeText.bounds.minX, y: freeText.bounds.minY - 80, width: 220, height: 120)
+        editor.setText(freeText, edited, bounds: bigger, on: page)
+        XCTAssertFalse(freeText.hasAppearanceStream, "editing text clears stale appearance stream")
+
+        editor.setColor(freeText, .blue, on: page)
+        XCTAssertFalse(freeText.hasAppearanceStream)
+
+        try doc.write(to: url, ofType: "com.adobe.pdf")
+        try assertNoStrayBangInMuPDF(at: url, expectedSubstrings: ["First line", "Second line", "Third line"])
+    }
+
+    /// Styling (fill colour, border, alignment) renders on a FreeTextAnnotation without an appearance stream.
+    @MainActor func testFreeTextDrawsFillBorderAndAlignment() throws {
+        let doc = TestPDF.blank(pages: 1)
+        let page = try XCTUnwrap(doc.page(at: 0))
+        let rect = NSRect(x: 72, y: 500, width: 200, height: 80)
+        let box = AnnotationFactory.freeText("Centered\nText", in: rect, color: .black)
+        box.color = NSColor(srgbRed: 1, green: 1, blue: 0, alpha: 1)
+        box.alignment = .center
+        AnnotationFactory.setLineWidth(2, on: box)
+        page.addAnnotation(box)
+
+        let back = try TestPDF.roundTrip(doc)
+        let savedPage = try XCTUnwrap(back.page(at: 0))
+        let image = savedPage.thumbnail(of: TestPDF.pageSize, for: .mediaBox)
+        let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(image.tiffRepresentation)))
+        let scale = CGFloat(rep.pixelsWide) / TestPDF.pageSize.width
+        // Check a point inside the bottom-right corner of the box has the yellow fill colour,
+        // and a point outside stays white.
+        let sampleX = Int((rect.maxX - 10) * scale)
+        let sampleY = Int((TestPDF.pageSize.height - (rect.minY + 10)) * scale)
+        let pixel = try XCTUnwrap(rep.colorAt(x: sampleX, y: sampleY)?.usingColorSpace(.deviceRGB))
+        XCTAssertGreaterThan(pixel.redComponent, 0.8)
+        XCTAssertGreaterThan(pixel.greenComponent, 0.8)
+        XCTAssertGreaterThan(pixel.redComponent - pixel.blueComponent, 0.5)
+        let outside = try XCTUnwrap(rep.colorAt(x: Int((rect.maxX + 20) * scale), y: sampleY)?.usingColorSpace(.deviceRGB))
+        XCTAssertGreaterThan(outside.blueComponent, 0.95)
+        // Check border stroke on the bottom edge of the box is darker than the fill.
+        let borderX = Int(rect.midX * scale)
+        let borderY = Int((TestPDF.pageSize.height - rect.minY - 1) * scale)
+        let hasBorderPixel = (-2...2).contains { dy in
+            rep.colorAt(x: borderX, y: borderY + dy)?.usingColorSpace(.deviceRGB)
+                .map { $0.brightnessComponent < 0.5 } ?? false
+        }
+        XCTAssertTrue(hasBorderPixel, "border stroke should be drawn")
+    }
+
+    /// Runs `mutool draw -F text` when installed to verify MuPDF sees clean lines with no stray `!`.
+    private func assertNoStrayBangInMuPDF(at url: URL, expectedSubstrings: [String], line: UInt = #line) throws {
+        let candidates = ["/opt/homebrew/bin/mutool", "/usr/local/bin/mutool"]
+        guard let mutool = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
+            return
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: mutool)
+        process.arguments = ["draw", "-F", "text", url.path]
+        let out = Pipe(), err = Pipe()
+        process.standardOutput = out
+        process.standardError = err
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0, line: line)
+        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        XCTAssertFalse(text.contains("!"), "MuPDF extracted stray '!': \(text)", line: line)
+        for expected in expectedSubstrings {
+            XCTAssertTrue(text.contains(expected), "MuPDF text missing '\(expected)': \(text)", line: line)
+        }
+    }
+
     @MainActor func testNoteRoundTrip() throws {
         let doc = TestPDF.blank()
         doc.page(at: 0)!.addAnnotation(AnnotationFactory.note(at: NSPoint(x: 300, y: 300), color: .yellow,

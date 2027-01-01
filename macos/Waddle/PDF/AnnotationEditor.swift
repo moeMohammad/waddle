@@ -110,6 +110,7 @@ final class AnnotationEditor {
         let old = (text: a.contents ?? "", bounds: a.bounds)
         a.contents = text
         a.bounds = bounds
+        a.removeValue(forAnnotationKey: .appearanceDictionary)
         refresh(page)
         undoManager?.registerUndo(withTarget: self) { $0.setText(a, old.text, bounds: old.bounds, on: page) }
         undoManager?.setActionName("Edit Text")

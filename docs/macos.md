@@ -64,6 +64,7 @@ macos/
       AnnotationFactory.swift         pure functions that build annotations
       AnnotationEditor.swift          every annotation change: refreshes the view and registers undo
       AnnotationIndex.swift           lists annotations for the sidebar and Markdown export
+      FreeTextAnnotation.swift        per-paragraph CoreText FreeText drawing so MuPDF shows no stray newline glyphs
       NoteEditor.swift                popover for sticky notes
       TextBoxEditor.swift             text view over the page for free text
       OverlayView.swift               live smoothed pen stroke, pending stroke/markup handoff, rubber band, selected annotation
@@ -152,6 +153,7 @@ PDF page space is in points with the origin at the **bottom left** of the page. 
 Tests cover these, except where it says so: the first four in `AnnotationRoundTripTests`, the search merging in `FeatureTests`, the rotated thumbnails in `ViewThreadingTests` and the rest in `EditingTests`.
 - Highlight QuadPoints and ink paths are relative to the bounds.
 - A FreeText `/DA` that starts with `/` is written as a name, so it starts with the colour. macOS 26 ignores that value and writes its own string (`/Helvetica 12 Tf 0 0 1 rg`, sometimes after a line break), while macOS 27 writes it unchanged (`0.000 0.000 1.000 rg /Helv 12 Tf`). MuPDF parses both the same way. So tests check a `/DA`'s font, size and colour numbers (`TestPDF.hasDefaultAppearance`), not its exact bytes.
+- PDFKit's default FreeText drawing passes newline characters to CoreText, which emits a stray glyph at line ends in MuPDF; `FreeTextAnnotation` overrides `draw(with:in:)` to draw each paragraph separately when no appearance stream is present.
 - Moving an ink annotation read from a file needs its paths and colour set again (`AnnotationEditor.refreshAfterMove`).
 - A note's popup must be removed before the note, or PDFKit still wrote it to the file. macOS 27.2 no longer does, so no test there notices the wrong order.
 - `PDFView.highlightedSelections` takes time in proportion to the square of the number of selections on screen, so `SearchController` merges each page's matches into one.

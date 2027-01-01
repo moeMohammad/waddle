@@ -6,7 +6,7 @@ enum AnnotationFactory {
     static let editableTypes: Set<String> = ["Highlight", "Underline", "StrikeOut", "Text", "FreeText", "Ink"]
 
     /// `annotation.type` and `PDFAnnotationSubtype.rawValue` can differ by a leading slash.
-    static func subtype(_ a: PDFAnnotation) -> String {
+    nonisolated static func subtype(_ a: PDFAnnotation) -> String {
         (a.type ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     }
 
@@ -61,11 +61,11 @@ enum AnnotationFactory {
         return a
     }
 
-    static let textFontName = "Helvetica"
-    static let textFontSize: CGFloat = 12
+    nonisolated static let textFontName = "Helvetica"
+    nonisolated static let textFontSize: CGFloat = 12
 
     static func freeText(_ text: String, in rect: NSRect, color: NSColor) -> PDFAnnotation {
-        let a = PDFAnnotation(bounds: rect, forType: .freeText, withProperties: nil)
+        let a = FreeTextAnnotation(bounds: rect, forType: .freeText, withProperties: nil)
         a.contents = text
         // A standard PDF font looks the same in every reader.
         a.font = NSFont(name: textFontName, size: textFontSize)
@@ -93,7 +93,7 @@ enum AnnotationFactory {
 
     // MARK: Editing existing annotations
 
-    static func color(of a: PDFAnnotation) -> NSColor {
+    nonisolated static func color(of a: PDFAnnotation) -> NSColor {
         guard subtype(a) == "FreeText" else { return a.color }
         guard let color = a.fontColor else { return .black }
         // PDFKit returns the numbers in /DA as Generic RGB or grey. They are sRGB, so converting would shift them.
@@ -108,6 +108,7 @@ enum AnnotationFactory {
         case "FreeText":
             a.fontColor = color
             setDefaultAppearance(color: color, on: a)
+            a.removeValue(forAnnotationKey: .appearanceDictionary)
         case "Highlight":
             a.color = color.withAlphaComponent(0.5)
         default:

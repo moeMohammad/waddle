@@ -5,7 +5,6 @@ Differences between the apps are listed in [docs/shared-spec.md](docs/shared-spe
 ## macOS
 
 - Saving a 256-bit encrypted PDF that needs a password keeps only the typed password and 128-bit encryption (after a warning).
-- Multi-line text boxes show a stray character at line ends in MuPDF.
 - Check on a real install that App Management lets an update replace the app.
 - Check on a real upgrade from 0.2.0 that Open Recent still opens the files it lists.
 - Text boxes as on Linux (see [Text boxes](docs/shared-spec.md#text-boxes)). Clicking one with the text box tool already edits it in place. Still missing:
