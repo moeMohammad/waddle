@@ -105,7 +105,7 @@ public class PageTextTests : IDisposable
     private const double ScanScale = 200 / 72.0;
 
     /// <summary>Two columns at 200 dpi, turned by 0.6 degrees as a scanner might.</summary>
-    private byte[] Scan()
+    private byte[] Scan(int turn)
     {
         var content = new StringBuilder("0.99994515 -0.01047178 0.01047178 0.99994515 0 0 cm\n");
         for (var row = 0; row < 20; ++row) {
@@ -113,25 +113,38 @@ public class PageTextTests : IDisposable
             content.Append(FormattableString.Invariant($"BT /F 11 Tf 330 {720 - 16 * row} Td (and those of the right column) Tj ET\n"));
         }
         using var drawn = Open(TestPdf.CreateWithContent(content.ToString(), "0 0 595 842", "Times-Roman"));
-        var image = drawn.Render(new RenderRequest(0, 0, drawn.GetPageBounds(0), ScanScale, 0, false));
+        var image = drawn.Render(new RenderRequest(0, 0, drawn.GetPageBounds(0), ScanScale, turn, false));
         // Gray writing on paper that isn't white.
         var gray = new byte[image.Width * image.Height];
         for (var i = 0; i < gray.Length; ++i) gray[i] = (byte)(50 + image.Pixels[i * 4] * 185 / 255);
-        return TestPdf.CreateScan(gray, image.Width, image.Height, 595, 842);
+        return TestPdf.CreateScan(gray, image.Width, image.Height, turn == 0 ? 595 : 842, turn == 0 ? 842 : 595);
     }
 
-    [Fact]
-    public void AScansLinesCanBeMarked()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(90)]
+    [InlineData(270)]
+    public void AScansLinesCanBeMarked(int turn)
     {
-        using var document = Open(Scan());
+        using var document = Open(Scan(turn));
+        PagePoint At(float x, float y) => turn switch {
+            90 => new(842 - y, x), 270 => new(y, 595 - x), _ => new(x, y)
+        };
+        PagePoint Upright(PagePoint p) => turn switch {
+            90 => new(p.Y, 842 - p.X), 270 => new(595 - p.Y, p.X), _ => p
+        };
+
         // The turn is around the bottom left corner, so it moves a line's start down by this much.
         double Baseline(int row) => 842 - (720 - 16 * row) * 0.99994515 + 60 * 0.01047178;
-        var (from, to) = (new PagePoint(60, (float)Baseline(2) - 3), new PagePoint(300, (float)Baseline(4) + 1));
+        var (from, to) = (At(60, (float)Baseline(2) - 3), At(300, (float)Baseline(4) + 1));
 
         var quads = document.HighlightSelection(0, from, to);
         Assert.Equal(3, quads.Length);
         for (var i = 0; i < 3; ++i) {
-            var bounds = quads[i].Bounds;
+            // Corner order determines which side of a line gets the underline.
+            var start = Upright(quads[i].UpperLeft);
+            var end = Upright(quads[i].LowerRight);
+            var bounds = new PageBounds(start.X, start.Y, end.X, end.Y);
             Assert.InRange((bounds.Y0 + bounds.Y1) / 2, Baseline(2 + i) - 6, Baseline(2 + i) + 3);
             Assert.InRange(bounds.X0, 58, 75);
             Assert.InRange(bounds.X1, 180, 300);   // not the other column
@@ -139,9 +152,10 @@ public class PageTextTests : IDisposable
         }
         Assert.Equal("", document.CopySelection(0, from, to));   // nothing is recognised as text
 
-        var inside = new PagePoint(quads[0].UpperLeft.X + 30, (float)Baseline(2) - 3);
+        var inside = At(Upright(quads[0].UpperLeft).X + 30, (float)Baseline(2) - 3);
         var (a, b) = document.SnapSelection(0, inside, inside, SnapMode.Words);   // "scanned"
-        Assert.InRange(document.HighlightSelection(0, a, b).Single().Bounds.Width, 28, 50);
+        var word = document.HighlightSelection(0, a, b).Single();
+        Assert.InRange(Upright(word.UpperRight).X - Upright(word.UpperLeft).X, 28, 50);
 
         document.AddMarkup(0, MarkupKind.Highlight, quads, new RgbColor(1, 1, 0));
         Assert.Equal("", document.GetAnnotations(0, withText: true).Single().Quoted);

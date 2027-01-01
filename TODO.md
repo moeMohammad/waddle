@@ -41,4 +41,3 @@ Nothing open.
 ## Windows
 
 - Selecting and marking text across pages, as on Linux (see [Marking text](docs/shared-spec.md#marking-text)). A selection ends at the page's edge. `SelectionController` and `PageText::onFrom` and `upTo` do it on Linux, and `Document::addMarkup` marks several pages in one undo step.
-- Marking lines on scans that are turned by 90° inside the page, as on Linux (`linesAreTurned` and `isUpsideDown` in `PageText.cpp`).

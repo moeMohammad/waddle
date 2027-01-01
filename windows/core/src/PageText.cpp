@@ -597,13 +597,112 @@ std::vector<Blob> findBlobs(const GrayImage& gray, double scale)
     }
     return blobs;
 }
+
+Box boundsOf(const std::vector<Box>& boxes)
+{
+    Box bounds = boxes.front();
+    for (const Box& b : boxes)
+        bounds = {std::min(bounds.left, b.left), std::min(bounds.top, b.top), std::max(bounds.right, b.right),
+                  std::max(bounds.bottom, b.bottom)};
+    return bounds;
+}
+
+// Whether the lines run down or up the page, as in a landscape page scanned upright: letters are
+// closer to the next one in their line than to the line above or below.
+bool linesAreTurned(const std::vector<Blob>& blobs, double scale)
+{
+    constexpr double kReach = 20;   // points
+    std::vector<Blob> letters;
+    for (const Blob& b : blobs) {
+        const double size = std::max(b.width(), b.height()) / scale;
+        if (b.pixels >= 4 && size >= 3 && size <= 60) letters.push_back(b);
+    }
+    if (letters.size() > 20000) return false;   // noise
+    std::sort(letters.begin(), letters.end(), [](const Blob& a, const Blob& b) { return a.x0 < b.x0; });
+    const size_t n = letters.size();
+    std::vector<double> aside(n, kReach * scale), below(n, kReach * scale);   // the nearest one
+    for (size_t i = 0; i < n; ++i) {
+        const Blob& a = letters[i];
+        for (size_t j = i + 1; j < n && letters[j].x0 <= a.x1 + kReach * scale; ++j) {
+            const Blob& b = letters[j];
+            const double x = overlap(a.x0, a.x1 + 1, b.x0, b.x1 + 1), y = overlap(a.y0, a.y1 + 1, b.y0, b.y1 + 1);
+            const auto note = [&](std::vector<double>& nearest, double gap) {
+                nearest[i] = std::min(nearest[i], std::max(gap, 0.0));
+                nearest[j] = std::min(nearest[j], std::max(gap, 0.0));
+            };
+            if (y >= 0.5 * std::min(a.height(), b.height())) note(aside, -x);
+            if (x >= 0.5 * std::min(a.width(), b.width())) note(below, -y);
+        }
+    }
+    int across = 0, along = 0;
+    for (size_t i = 0; i < n; ++i) {
+        across += aside[i] < below[i];
+        along += below[i] < aside[i];
+    }
+    return along > 2 * across;
+}
+
+// Which way up the lines are, from the boxes in them, sorted from left to right:
+// - Full stops and commas are at the bottom, in most scripts. Unlike the dot of an i, they have no
+//   letter above them.
+// - More letters reach above the small ones, like b and d, than below, like p. Not in Cyrillic or Arabic.
+// - More lines begin at the same place than end there. Not in Arabic or Hebrew.
+bool isUpsideDown(const std::vector<std::vector<Box>>& rows)
+{
+    int low = 0, high = 0, above = 0, below = 0, starts = 0, ends = 0;
+    std::vector<Box> lines;
+    for (const std::vector<Box>& row : rows) {
+        const Box line = boundsOf(row);
+        lines.push_back(line);
+        const auto isLetter = [&line](const Box& box) { return box.height() > 0.35 * line.height(); };
+        std::vector<double> tops, bottoms;
+        for (const Box& box : row) {
+            if (!isLetter(box)) continue;
+            tops.push_back(box.top);
+            bottoms.push_back(box.bottom);
+        }
+        const double top = median(tops), bottom = median(bottoms), out = 0.15 * (bottom - top);
+        double read = std::numeric_limits<double>::lowest();   // how far the boxes before reach
+        for (size_t i = 0; i < row.size(); ++i) {
+            const Box& box = row[i];
+            if (isLetter(box)) {
+                const bool up = box.top < top - out, down = box.bottom > bottom + out;
+                above += up && !down;   // brackets do both
+                below += down && !up;
+            } else if (box.left >= read && (i + 1 == row.size() || row[i + 1].left >= box.right)) {
+                low += box.center().y > bottom - 2 * out;
+                high += box.center().y < top + 2 * out;
+            }
+            read = std::max(read, box.right);
+        }
+    }
+    std::sort(lines.begin(), lines.end(), [](const Box& a, const Box& b) { return a.top < b.top; });
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const double height = lines[i].height();
+        for (size_t j = i + 1; j < lines.size() && lines[j].top < lines[i].top + 3 * height; ++j) {
+            if (lines[j].top < lines[i].top + 0.6 * height) continue;
+            const bool start = std::abs(lines[j].left - lines[i].left) < 0.15 * height;
+            const bool end = std::abs(lines[j].right - lines[i].right) < 0.15 * height;
+            starts += start && !end;
+            ends += end && !start;
+        }
+    }
+    const auto lean = [](int a, int b) { return (a - b) / (a + b + 3.0); };   // -1 to 1, near 0 if there are few
+    return 2.5 * lean(low, high) + lean(above, below) + lean(starts, ends) < 0;
+}
 }
 
 PageText::PageText(const GrayImage& gray, double scale, Point origin, const PageText& known)
     : m_picture(true)
 {
+    auto blobs = findBlobs(gray, scale);
+    // Initially read turned lines up the page. In this frame letters follow each other along x.
+    const bool turned = linesAreTurned(blobs, scale);
+    if (turned)
+        for (Blob& b : blobs) b = {-b.y1 - 1, b.x0, -b.y0 - 1, b.x1, b.pixels};
+
     std::vector<Blob> letters, dots;
-    for (const Blob& b : findBlobs(gray, scale)) {
+    for (const Blob& b : blobs) {
         const double w = b.width() / scale, h = b.height() / scale;
         if (b.pixels < 4 || h > 60 || w > 250 || w > 25 * h) continue;   // dust, pictures, rules
         (h >= 3 ? letters : dots).push_back(b);
@@ -645,27 +744,36 @@ PageText::PageText(const GrayImage& gray, double scale, Point origin, const Page
     }
     const double slope = slopes.size() < 3 ? 0 : median(slopes);
     const double angle = std::abs(slope) < 0.002 || std::abs(slope) > 0.2 ? 0 : std::atan(slope);
-    m_directions = {Point{std::cos(angle), std::sin(angle)}};
+    const auto toPageAxes = [turned](Point p) { return turned ? Point{p.y, -p.x} : p; };
+    m_directions = {toPageAxes({std::cos(angle), std::sin(angle)})};
 
     const auto toBox = [&](const Blob& b) {
-        const Point middle = toFrame(origin + Point{b.x0 + b.x1 + 1.0, b.y0 + b.y1 + 1.0} / (2 * scale), 0);
+        const Point middle = toFrame(origin + toPageAxes({b.x0 + b.x1 + 1.0, b.y0 + b.y1 + 1.0}) / (2 * scale), 0);
         const Point half{b.width() / (2 * scale), b.height() / (2 * scale)};
         const Point from = middle - half, to = middle + half;
         return Box{from.x, from.y, to.x, to.y};
     };
     std::vector<Box> marks;   // dots, commas and dashes: part of a line, but not enough for one
     for (const Blob& b : dots) marks.push_back(toBox(b));
+    std::vector<std::vector<Box>> lines;
     for (const std::vector<Blob>& row : rows) {
-        std::vector<Box> boxes;
+        auto& boxes = lines.emplace_back();
         for (const Blob& b : row) boxes.push_back(toBox(b));
-        Box bounds = boxes.front();
-        for (const Box& b : boxes)
-            bounds = {std::min(bounds.left, b.left), std::min(bounds.top, b.top), std::max(bounds.right, b.right),
-                      std::max(bounds.bottom, b.bottom)};
+        const Box bounds = boundsOf(boxes);
         const double reach = 0.5 * bounds.height();
         for (const Box& m : marks)
             if (Box{bounds.left - reach, bounds.top, bounds.right + reach, bounds.bottom}.contains(m.center())) boxes.push_back(m);
         std::sort(boxes.begin(), boxes.end(), [](const Box& a, const Box& b) { return a.left < b.left; });
+    }
+    if (turned && isUpsideDown(lines)) {
+        m_directions[0] = Point{} - m_directions[0];
+        for (auto& boxes : lines) {
+            for (Box& box : boxes) box = {-box.right, -box.bottom, -box.left, -box.top};
+            std::sort(boxes.begin(), boxes.end(), [](const Box& a, const Box& b) { return a.left < b.left; });
+        }
+    }
+    for (const auto& boxes : lines) {
+        const Box bounds = boundsOf(boxes);
         const double pad = 0.08 * bounds.height(), top = bounds.top - pad, bottom = bounds.bottom + pad;
         Line line;
         for (const Box& box : boxes) {
