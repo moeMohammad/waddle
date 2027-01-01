@@ -218,8 +218,8 @@ final class TextBoxTests: XCTestCase {
     @MainActor func testMoveAndResizePreserveForeignRCAndEditToPlainRemovesIt() throws {
         let ds = "font-family:Times;font-size:12.00pt;color:#000000"
         let rc = "<?xml version=\"1.0\"?><body xmlns=\"http://www.w3.org/1999/xhtml\" xfa:APIVersion=\"Acrobat:11.0.0\"><p><span style=\"font-weight:bold\">Keep</span></p></body>"
-        let pdf = rawPDFWithFreeText(contents: "Keep", da: "/TiRo 12 Tf 0 0 0 rg", ds: ds, rc: rc)
-        let (doc, view, url) = try open(pdf)
+        let pdfData = rawPDFWithFreeText(contents: "Keep", da: "/TiRo 12 Tf 0 0 0 rg", ds: ds, rc: rc)
+        let (doc, view, url) = try open(pdfData)
         let (page, box) = try firstAnnotation(doc.pdf)
 
         // 1. Move while open via drag tab: must preserve exact /RC and /DS.
@@ -268,7 +268,7 @@ final class TextBoxTests: XCTestCase {
         XCTAssertEqual(AnnotationFactory.rawRC(of: repairedBox), unicodeRC)
     }
 
-    private func rawPDFWithFreeText(contents: String, da: String, ds: String, rc: String) -> PDFDocument {
+    private func rawPDFWithFreeText(contents: String, da: String, ds: String, rc: String) -> Data {
         let escapedRC = rc.replacingOccurrences(of: "(", with: "\\(").replacingOccurrences(of: ")", with: "\\)")
         let objects = [
             "<< /Type /Catalog /Pages 2 0 R >>",
@@ -286,7 +286,7 @@ final class TextBoxTests: XCTestCase {
         out += "xref\n0 \(objects.count + 1)\n0000000000 65535 f \n"
         for o in offsets { out += String(format: "%010d 00000 n \n", o) }
         out += "trailer\n<< /Size \(objects.count + 1) /Root 1 0 R >>\nstartxref\n\(xref)\n%%EOF\n"
-        return PDFDocument(data: Data(out.utf8))!
+        return Data(out.utf8)
     }
 
     // MARK: Handles, resizing, moving, closed-box drag, double-click
