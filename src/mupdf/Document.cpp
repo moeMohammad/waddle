@@ -195,6 +195,52 @@ fz_display_list* recordList(fz_context* ctx, fz_page* page, F run)
     return list;
 }
 
+// MuPDF 1.26 crashes on some /ActualText at the start of a page: its text device puts the replacement where the
+// last character was, and with that character's font, without checking that there was one (flush_actualtext in
+// stext-device.c, fixed in 1.29). So replacements only reach the device once it has had some text. What comes
+// before that is read as it is drawn. The device calls back on the thread that runs the page.
+struct ActualTextGuard {
+    decltype(fz_device::fill_text) fillText;
+    decltype(fz_device::ignore_text) ignoreText;
+    decltype(fz_device::begin_metatext) begin;
+    decltype(fz_device::end_metatext) end;
+    bool hasFont;
+    std::vector<bool> passedOn;   // for each replacement and the like that is open
+};
+thread_local ActualTextGuard t_guard;
+
+bool hasCharacters(const fz_text* text)
+{
+    for (const fz_text_span* span = text->head; span; span = span->next)
+        if (span->len > 0) return true;
+    return false;
+}
+
+void guardActualText(fz_device* dev)
+{
+    t_guard = {dev->fill_text, dev->ignore_text, dev->begin_metatext, dev->end_metatext, false, {}};
+    dev->fill_text = [](fz_context* ctx, fz_device* d, const fz_text* text, fz_matrix ctm, fz_colorspace* space,
+                        const float* color, float alpha, fz_color_params params) {
+        t_guard.hasFont |= hasCharacters(text);
+        t_guard.fillText(ctx, d, text, ctm, space, color, alpha, params);
+    };
+    dev->ignore_text = [](fz_context* ctx, fz_device* d, const fz_text* text, fz_matrix ctm) {
+        t_guard.hasFont |= hasCharacters(text);
+        t_guard.ignoreText(ctx, d, text, ctm);
+    };
+    dev->begin_metatext = [](fz_context* ctx, fz_device* d, fz_metatext meta, const char* text) {
+        const bool safe = meta != FZ_METATEXT_ACTUALTEXT || t_guard.hasFont;
+        t_guard.passedOn.push_back(safe);
+        if (safe) t_guard.begin(ctx, d, meta, text);
+    };
+    dev->end_metatext = [](fz_context* ctx, fz_device* d) {
+        if (t_guard.passedOn.empty()) return;
+        const bool safe = t_guard.passedOn.back();
+        t_guard.passedOn.pop_back();
+        if (safe) t_guard.end(ctx, d);
+    };
+}
+
 // Where a highlight or the like is.
 QVector<QuadF> markupQuads(fz_context* ctx, pdf_annot* a)
 {
@@ -568,16 +614,29 @@ fz_stext_page* Document::textPageLocked(fz_context* ctx, int page)
     if (const CachedText* cached = m_texts.object(page)) return cached->text;
     fz_page* volatile p = nullptr;
     fz_stext_page* volatile st = nullptr;
+    fz_device* volatile dev = nullptr;
     fz_stext_options opts{};
     opts.flags = FZ_STEXT_PRESERVE_WHITESPACE;
     fz_try(ctx)
     {
+        // As fz_new_stext_page_from_page does.
         p = fz_load_page(ctx, m_doc, page);
-        st = fz_new_stext_page_from_page(ctx, p, &opts);
+        st = fz_new_stext_page(ctx, fz_bound_page(ctx, p));
+        dev = fz_new_stext_device(ctx, st, &opts);
+        guardActualText(dev);
+        fz_run_page_contents(ctx, p, dev, fz_identity, nullptr);
+        fz_close_device(ctx, dev);
     }
-    fz_always(ctx) { fz_drop_page(ctx, p); }
-    fz_catch(ctx) { st = nullptr; }
-    if (!st) return nullptr;
+    fz_always(ctx)
+    {
+        fz_drop_device(ctx, dev);
+        fz_drop_page(ctx, p);
+    }
+    fz_catch(ctx)
+    {
+        fz_drop_stext_page(ctx, st);
+        return nullptr;
+    }
     m_texts.insert(page, new CachedText{st});
     return st;
 }

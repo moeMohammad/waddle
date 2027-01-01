@@ -257,6 +257,8 @@ private slots:
     void searchOptionsIgnoreSpacing();
     void searchOptionsRightToLeft();
     void selectAllText();
+    void replacementTextAtTheStartOfAPage_data();
+    void replacementTextAtTheStartOfAPage();
     void annotationDetailsAndEdits();
     void textBoxKeepsItsFont();
     void eraserSkipsLinksPopupsAndForms();
@@ -3245,6 +3247,29 @@ void WaddleTests::selectAllText()
     QCOMPARE(selected(QStringLiteral("number-first.pdf"),
                       line(300, 40, "7") + line(72, 700, "body one") + line(72, 686, "body two")),
              QStringList({"7", "body one", "body two"}));
+}
+
+void WaddleTests::replacementTextAtTheStartOfAPage_data()
+{
+    QTest::addColumn<QString>("content");
+    QTest::addColumn<QString>("text");
+    // The first two crash MuPDF 1.26.
+    QTest::newRow("same end") << "/Span <</ActualText (xab)>> BDC (ab) Tj EMC" << "ab";
+    QTest::newRow("nested") << "/Span <</ActualText (xy)>> BDC /Span <</ActualText (z)>> BDC (ab) Tj EMC EMC" << "ab";
+    QTest::newRow("after text") << "(one) Tj /Span <</ActualText (xab)>> BDC (ab) Tj EMC" << "onexab";
+    QTest::newRow("after invisible text") << "3 Tr (one) Tj /Span <</ActualText (xyz)>> BDC (abc) Tj EMC" << "onexyz";
+    QTest::newRow("empty first") << "/Span <</ActualText (x)>> BDC EMC (one) Tj /Span <</ActualText (xyz)>> BDC (abc) Tj EMC (!) Tj"
+                                 << "onexyz!";
+}
+
+void WaddleTests::replacementTextAtTheStartOfAPage()
+{
+    QFETCH(QString, content);
+    QFETCH(QString, text);
+    auto doc = openDoc(writeTextPdf(QStringLiteral("actualtext.pdf"), QStringLiteral("BT /F 20 Tf 72 700 Td %1 ET").arg(content)));
+    QVector<QuadF> quads;
+    QCOMPARE(doc->pageText(0, &quads), text);
+    QCOMPARE(doc->search(0, text).size(), 1);
 }
 
 void WaddleTests::annotationDetailsAndEdits()
