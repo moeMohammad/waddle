@@ -1,6 +1,8 @@
 #include "TextBoxEditor.h"
 
 #include <QAbstractTextDocumentLayout>
+#include <QFontDatabase>
+#include <QHash>
 #include <QKeyEvent>
 #include <QPainter>
 #include <QTextBlock>
@@ -11,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <utility>
 
 namespace {
 // How MuPDF places text in a box: lines are 1.2 font sizes apart, and the first
@@ -40,10 +43,7 @@ ListKind kindOf(const QTextList* list)
 
 QFont editorFont(const TextStyle& style, double scale)
 {
-    // These names resolve to fonts with the same metrics as the PDF ones.
-    const bool times = style.font == QLatin1String("TiRo"), courier = style.font == QLatin1String("Cour");
-    QFont f(times ? QStringLiteral("Times") : courier ? QStringLiteral("Courier") : QStringLiteral("Helvetica"));
-    f.setStyleHint(times ? QFont::Serif : courier ? QFont::TypeWriter : QFont::SansSerif);
+    QFont f = TextBoxEditor::pageFont(style.font);
     f.setHintingPreference(QFont::PreferNoHinting);
     f.setKerning(false);   // MuPDF doesn't do it
     // Qt rounds the size to whole pixels. The spacing makes up for it, so lines break where they will on the page.
@@ -75,6 +75,25 @@ void setList(const QTextBlock& block, QTextList* list)
     f.setObjectIndex(-1);
     c.setBlockFormat(f);
 }
+}
+
+QFont TextBoxEditor::pageFont(const QString& font)
+{
+    static QHash<QString, QString> families;
+    const bool times = font == QLatin1String("TiRo"), courier = font == QLatin1String("Cour");
+    QString& family = families[font];
+    if (family.isEmpty()) {
+        for (const auto& [bold, italic] : {std::pair(false, false), {true, false}, {false, true}, {true, true}}) {
+            const int id = QFontDatabase::addApplicationFontFromData(RichText::fontData(font, bold, italic));
+            const QStringList names = QFontDatabase::applicationFontFamilies(id);
+            if (family.isEmpty() && !names.isEmpty()) family = names.first();
+        }
+        if (family.isEmpty())
+            family = times ? QStringLiteral("Times") : courier ? QStringLiteral("Courier") : QStringLiteral("Helvetica");
+    }
+    QFont f(family);
+    f.setStyleHint(times ? QFont::Serif : courier ? QFont::TypeWriter : QFont::SansSerif);
+    return f;
 }
 
 TextBoxEditor::TextBoxEditor(const RichText& text, QWidget* parent) : QTextEdit(parent)

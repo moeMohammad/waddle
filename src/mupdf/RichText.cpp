@@ -15,6 +15,16 @@ namespace {
 constexpr QChar kNoBreakSpace(0xA0);
 constexpr double kListIndent = 1.5;   // font sizes; more if a marker is wider
 
+const char* fontName(const QString& font, bool bold, bool italic)
+{
+    static constexpr const char* names[3][4] = {
+        {"Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique"},
+        {"Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic"},
+        {"Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique"}};
+    const int family = font == QLatin1String("TiRo") ? 1 : font == QLatin1String("Cour") ? 2 : 0;
+    return names[family][bold + 2 * italic];
+}
+
 // The widths of one of the standard PDF fonts in its four variants.
 class FontWidths {
 public:
@@ -33,7 +43,7 @@ public:
         fz_font*& font = m_fonts[bold + 2 * italic];
         fz_try(m_ctx)
         {
-            if (!font) font = fz_new_base14_font(m_ctx, name(bold, italic));
+            if (!font) font = fz_new_base14_font(m_ctx, fontName(m_style.font, bold, italic));
             if (const int glyph = fz_encode_character(m_ctx, font, int(ch)))
                 advance = fz_advance_glyph(m_ctx, font, glyph, 0);
         }
@@ -42,16 +52,6 @@ public:
     }
 
 private:
-    const char* name(bool bold, bool italic) const
-    {
-        static constexpr const char* names[3][4] = {
-            {"Helvetica", "Helvetica-Bold", "Helvetica-Oblique", "Helvetica-BoldOblique"},
-            {"Times-Roman", "Times-Bold", "Times-Italic", "Times-BoldItalic"},
-            {"Courier", "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique"}};
-        const int family = m_style.font == QLatin1String("TiRo") ? 1 : m_style.font == QLatin1String("Cour") ? 2 : 0;
-        return names[family][bold + 2 * italic];
-    }
-
     fz_context* m_ctx = MuContext::get();
     TextStyle m_style;
     fz_font* m_fonts[4] = {};
@@ -361,6 +361,13 @@ QString RichText::xhtml(const TextStyle& style) const
         out += QStringLiteral("</p>");
     }
     return out + QStringLiteral("</body>");
+}
+
+QByteArray RichText::fontData(const QString& font, bool bold, bool italic)
+{
+    int size = 0;
+    const unsigned char* data = fz_lookup_base14_font(MuContext::get(), fontName(font, bold, italic), &size);
+    return data ? QByteArray::fromRawData(reinterpret_cast<const char*>(data), size) : QByteArray();
 }
 
 double RichText::width(const TextRun& run, const TextStyle& style)

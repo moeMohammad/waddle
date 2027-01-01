@@ -11,6 +11,9 @@ class TextBoxEditor : public QTextEdit {
 public:
     TextBoxEditor(const RichText& text, QWidget* parent);
 
+    // The font the page is drawn with. System fonts of the same name can have other widths.
+    static QFont pageFont(const QString& font);   // as in TextStyle
+
     RichText text() const;
 
     // scale: logical px per point

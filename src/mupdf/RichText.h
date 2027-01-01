@@ -2,6 +2,7 @@
 
 #include "tools/ToolMode.h"
 
+#include <QByteArray>
 #include <QSizeF>
 #include <QString>
 #include <QVector>
@@ -43,6 +44,9 @@ public:
     QString plain() const;
     QString xhtml(const TextStyle& style) const;
     static QString defaultStyle(const TextStyle& style);
+
+    // The font file that MuPDF draws this font of a TextStyle with.
+    static QByteArray fontData(const QString& font, bool bold, bool italic);
 
     // In points. All list items of a box have the same indent, and their markers end there.
     double listIndent(const TextStyle& style) const;

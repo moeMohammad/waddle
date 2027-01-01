@@ -6,6 +6,7 @@
 #include "mupdf/Document.h"
 #include "present/PresentationWindow.h"
 #include "tools/AnnotationController.h"
+#include "tools/TextBoxEditor.h"
 #include "view/DocumentTab.h"
 #include "view/DocumentView.h"
 
@@ -445,7 +446,7 @@ void MainWindow::createToolBar()
     for (const auto& [name, family] : {std::pair("Helv", "Helvetica"), std::pair("TiRo", "Times"), std::pair("Cour", "Courier")}) {
         m_fontBox->addItem(QString::fromLatin1(family), QString::fromLatin1(name));
         QFont f = m_fontBox->font();
-        f.setFamily(QString::fromLatin1(family));
+        f.setFamily(TextBoxEditor::pageFont(QString::fromLatin1(name)).family());
         m_fontBox->setItemData(m_fontBox->count() - 1, f, Qt::FontRole);
     }
     connect(m_fontBox, &QComboBox::activated, this, [this] {
