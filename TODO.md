@@ -35,10 +35,10 @@ Differences between the apps are listed in [docs/shared-spec.md](docs/shared-spe
 - Text boxes, check by hand: typing with an input method, and the color dialog and font list on Wayland while a box is open.
 - In a window narrower than about 920 px, the last text box controls still end up in the toolbar's » menu.
 - Text boxes without formatting: the editor also breaks lines after hyphens, while MuPDF breaks only at spaces.
-- MuPDF 1.26 crashes (in `flush_actualtext`) when it reads the text of `shaper-demo.pdf` from TeX Live's luaotfload, so searching or selecting there would end the app. The likely cause: an `/ActualText` before any other text of the page, whose end matches the characters drawn or that has another one inside. `flush_actualtext` then uses a font that isn't set yet. `guardActualText` in the Windows app's `Document.cpp` holds such replacements back, and `ReplacementTextAtTheStartOfAPageDoesntCrash` there has two small examples. Do the same here, check it with `shaper-demo.pdf`, and report it to MuPDF.
+- MuPDF 1.26 crashes (in `flush_actualtext`) when it reads the text of `shaper-demo.pdf` from TeX Live's luaotfload, so searching or selecting there would end the app. The cause: an `/ActualText` before any other text of the page, whose end matches the characters drawn or that has another one inside. `flush_actualtext` then uses a font that isn't set yet. `guardActualText` in the Windows app's `Document.cpp` holds such replacements back, and `ReplacementTextAtTheStartOfAPageDoesntCrash` there has two small examples. That fixes `shaper-demo.pdf` on Windows. Do the same here, and report the crash to MuPDF.
 - Marking text: a selection still ends at the page's edge, and scans turned by 90° inside the page aren't recognised.
 - Check by hand: drawing with a real stylus, smooth scrolling on Wayland, printing to a real printer, cancelling a print, Pages in the system print dialog, leaving full screen from a maximized window, and the prompt for a file changed on disk.
 
 ## Windows
 
-- The MuPDF crash on some `/ActualText` (see the entry under Linux) is worked around, with small PDFs as tests. Still to do: open the real `shaper-demo.pdf` from TeX Live's luaotfload, and report the crash to MuPDF.
+Nothing open.
