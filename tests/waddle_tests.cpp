@@ -57,7 +57,9 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QTextBlock>
 #include <QTextEdit>
+#include <QTextLayout>
 #include <QScrollBar>
 #include <QToolBar>
 #include <QToolButton>
@@ -220,6 +222,7 @@ private slots:
     void textBoxGrowsWithItsText();
     void textBoxSizeMatchesTheDrawnText();
     void textBoxEditorMatchesThePage();
+    void textBoxLinesBreakAsOnThePage();
     void textBoxDoubleClickInSelectMode();
     void textBoxToolbar();
     void textBoxToolbarOnSelectedBox();
@@ -2001,6 +2004,87 @@ void WaddleTests::textBoxEditorMatchesThePage()
             const QRectF typed = ink();
             view.annotations()->cancelTextBox();
             QVERIFY2(near(typed, page, 2.1), what + qPrintable(QDebug::toString(typed) + QDebug::toString(page)));
+            QVERIFY(doc->deleteAnnot(0, 0));
+        }
+    }
+}
+
+void WaddleTests::textBoxLinesBreakAsOnThePage()
+{
+    const QString text = QStringLiteral("A well-known up-to-date self-explanatory https://a.io/some/path and/or either/neither "
+                                        "one\u2014two three\u2013four ab\nlast-line of-it ends-here\n\nMum");
+    auto doc = openDoc(writeTextPdf(QStringLiteral("boxlines.pdf"), QString()));
+    DocumentView view(doc);
+    view.resize(900, 700);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowActive(&view));
+    for (const char* font : {"Helv", "TiRo", "Cour"}) {
+        for (const auto& [width, zoom] : {std::pair(190.0, 1.0), std::pair(230.0, 1.27), std::pair(301.5, 0.9)}) {
+            const TextStyle style{QString::fromLatin1(font), 14, Qt::red};
+            const QRectF box(100, 100, width, RichText(text).size(style, width).height());
+            const int lines = qRound(box.height() / (1.2 * style.size));
+            view.setZoom(zoom);
+            view.goToPage(0);
+            // Where each line starts and ends in the viewport.
+            const auto ink = [&] {
+                const QImage img = view.viewport()->grab().toImage();
+                const double dpr = img.devicePixelRatio();
+                QVector<QPointF> ends;
+                for (int i = 0; i < lines; ++i) {
+                    const QRect row = view.pageRectToView(0, QRectF(90, box.top() + (i + 0.1) * 1.2 * style.size, 480, 0.8 * style.size)).toRect();
+                    QPointF end(1e9, -1);
+                    for (int y = int(row.top() * dpr); y < int(row.bottom() * dpr); ++y)
+                        for (int x = int(row.left() * dpr); x < int(row.right() * dpr); ++x)
+                            if (isRed(img.pixelColor(x, y))) end = {std::min(end.x(), x / dpr), std::max(end.y(), x / dpr)};
+                    ends.append(end);
+                }
+                return ends;
+            };
+            QVERIFY(doc->addFreeText(0, box, text, style));
+            QVector<QPointF> page;
+            QTRY_VERIFY((page = ink())[0].y() > 0);
+            view.annotations()->editTextBox(0, 0);
+            QTest::qWait(100);
+            QTextEdit* editor = openTextBox(view);
+            QVERIFY(editor->cursorWidth() > 0);
+            QVERIFY(!editor->document()->isUndoAvailable());   // it would take out the text
+            editor->setCursorWidth(0);
+            const QVector<QPointF> typed = ink();
+            for (int i = 0; i < lines; ++i) {
+                const QString what = QStringLiteral("%1 %2, line %3: %4 to %5, %6 to %7").arg(QLatin1String(font)).arg(width).arg(i)
+                    .arg(page[i].x()).arg(page[i].y()).arg(typed[i].x()).arg(typed[i].y());
+                QVERIFY2(std::abs(typed[i].x() - page[i].x()) < 2.1 && std::abs(typed[i].y() - page[i].y()) < 2.6, qPrintable(what));
+            }
+            // The caret goes where the user clicks, and can go on after a space at the end.
+            int last = 0;
+            for (QTextBlock b = editor->document()->firstBlock(); b.isValid(); b = b.next()) {
+                for (int i = 0; i < b.layout()->lineCount(); ++i) {
+                    const int start = b.position() + b.layout()->lineAt(i).textStart();
+                    QCOMPARE(editor->cursorForPosition(QPoint(1, int((last + 0.5) * 1.2 * style.size * view.logicalScale()))).position(), start);
+                    ++last;
+                }
+            }
+            QCOMPARE(last, lines);
+            editor->moveCursor(QTextCursor::End);
+            const int before = editor->cursorRect().x();
+            QTest::keyClicks(editor, QStringLiteral("  "));
+            QVERIFY(editor->cursorRect().x() > before + 4);
+            QTest::keyClick(editor, Qt::Key_Z, Qt::ControlModifier);
+            QCOMPARE(editor->toPlainText(), text);
+            // What an input method composes takes part in the line breaks.
+            const int length = editor->document()->lastBlock().layout()->lineCount();
+            QInputMethodEvent compose(QStringLiteral(" composed-text").repeated(6),
+                                      {{QInputMethodEvent::Cursor, 3, 1, {}}});
+            QApplication::sendEvent(editor, &compose);
+            QVERIFY(editor->document()->lastBlock().layout()->lineCount() > length);
+            QCOMPARE(editor->toPlainText(), text);
+            view.viewport()->grab();
+            QInputMethodEvent commit;
+            commit.setCommitString(QStringLiteral(" done"));
+            QApplication::sendEvent(editor, &commit);
+            QCOMPARE(editor->toPlainText(), text + QStringLiteral(" done"));
+            QCOMPARE(editor->document()->lastBlock().layout()->lineCount(), length);
+            view.annotations()->cancelTextBox();
             QVERIFY(doc->deleteAnnot(0, 0));
         }
     }

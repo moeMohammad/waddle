@@ -54,4 +54,6 @@ public:
     // The size a box needs to show all of the text: the width of the longest word,
     // and the height of the text wrapped at `width`.
     QSizeF size(const TextStyle& style, double width) const;
+    // Where each line of a paragraph starts in a box of this width, if nothing in the box is formatted.
+    static QVector<int> lineStarts(const QString& paragraph, const TextStyle& style, double width);
 };

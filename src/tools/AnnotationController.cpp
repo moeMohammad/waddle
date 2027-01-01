@@ -357,7 +357,7 @@ void AnnotationController::positionEditor()
     if (m_markupBar && m_markupBar->isVisible()) positionMarkupBar();
     if (!m_editor) return;
     const double scale = m_view->logicalScale();
-    m_editor->setLook(m_boxStyle, scale, shownColor(m_boxStyle.color));
+    m_editor->setLook(m_boxStyle, scale, shownColor(m_boxStyle.color), m_boxRect.width());
 
     // Upright and at its real size even on a rotated page, where the box itself is sideways.
     QRectF r(QPointF(), m_boxRect.size() * scale);

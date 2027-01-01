@@ -57,38 +57,43 @@ private:
     fz_font* m_fonts[4] = {};
 };
 
-// Follows break_string() and write_variable_text() in MuPDF's pdf-appearance.c:
-// lines break only at spaces and are 1.2 times the font size apart.
-QSizeF plainSize(const QString& text, const TextStyle& style, double width)
+// Where the lines of a paragraph start. Follows break_string() in MuPDF's pdf-appearance.c: lines
+// break only at spaces. `longest` is raised to the width of the longest word.
+QVector<int> lineStarts(const QString& paragraph, FontWidths& widths, double width, double* longest)
 {
-    const QList<uint> chars = text.toUcs4();
-    FontWidths widths(style);
-    int lines = 1;
-    double x = 0, word = 0, longest = 0;   // word: since the last space
-    bool canBreak = false;                 // the line has a space
-    for (qsizetype i = 0; i < chars.size(); ++i) {
-        if (chars[i] == '\n') {
-            ++lines;
-            x = word = 0;
-            canBreak = false;
-            continue;
-        }
-        const double advance = widths.of(chars[i]);
+    QVector<int> starts{0};
+    double x = 0, word = 0;   // word: since the last space
+    int space = -1;           // after the last space of the line
+    for (int i = 0; i < paragraph.size(); ++i) {
+        uint c = paragraph[i].unicode();
+        if (paragraph[i].isHighSurrogate() && i + 1 < paragraph.size() && paragraph[i + 1].isLowSurrogate())
+            c = QChar::surrogateToUcs4(paragraph[i], paragraph[i + 1]), ++i;
+        const double advance = widths.of(c);
         x += advance;
-        if (chars[i] == ' ') {
+        if (c == ' ') {
             word = 0;
-            canBreak = true;
+            space = i + 1;
         } else {
             word += advance;
-            longest = std::max(longest, word);
+            *longest = std::max(*longest, word);
         }
-        if (canBreak && x > width) {
-            if (chars[i] != ' ' || i + 1 < chars.size()) ++lines;   // a space at the very end starts no line
+        if (space >= 0 && x > width) {
+            if (space < paragraph.size()) starts.append(space);   // a space at the very end starts no line
             x = word;
-            canBreak = false;
+            space = -1;
         }
     }
-    return {longest, lines * style.size * 1.2};
+    return starts;
+}
+
+// Lines are 1.2 times the font size apart, as in write_variable_text().
+QSizeF plainSize(const QString& text, const TextStyle& style, double width)
+{
+    FontWidths widths(style);
+    double longest = 0;
+    qsizetype lines = 0;
+    for (const QString& paragraph : text.split(u'\n')) lines += lineStarts(paragraph, widths, width, &longest).size();
+    return {longest, double(lines) * style.size * 1.2};
 }
 
 // Lays the text out as write_rich_content() in MuPDF's pdf-appearance.c does.
@@ -384,6 +389,13 @@ double RichText::listIndent(const TextStyle& style) const
     for (const TextParagraph& p : paragraphs)
         if (p.list != ListKind::None) indent = std::max(indent, width(p.marker(), style));
     return indent;
+}
+
+QVector<int> RichText::lineStarts(const QString& paragraph, const TextStyle& style, double width)
+{
+    FontWidths widths(style);
+    double longest = 0;
+    return ::lineStarts(paragraph, widths, width, &longest);
 }
 
 QSizeF RichText::size(const TextStyle& style, double width) const

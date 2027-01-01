@@ -20,8 +20,8 @@ namespace {
 // baseline is 0.8 font sizes from the top, or 0.9 if the text is formatted.
 constexpr double kLineHeight = 1.2;
 constexpr double kPlainBaseline = 0.8, kFormattedBaseline = 0.9;
-// Qt puts the baseline of a fixed-height line at 4/5 of its height.
-constexpr double kQtBaseline = 0.8 * kLineHeight;
+// Where the editor has it. TextBoxEditor::topShift() makes up for the difference.
+constexpr double kEditorBaseline = 0.8 * kLineHeight;
 
 // The document's lists. Qt draws no marker for an undefined style, and paintEvent()
 // draws them where MuPDF does.
@@ -77,6 +77,159 @@ void setList(const QTextBlock& block, QTextList* list)
 }
 }
 
+// Places the lines where MuPDF will. Qt's own layout can't: it also breaks lines after hyphens,
+// slashes and the like, and MuPDF does that only for formatted text. Everything is laid out again
+// after each change, as there is never much text in a box.
+class BoxLayout : public QAbstractTextDocumentLayout {
+public:
+    using QAbstractTextDocumentLayout::QAbstractTextDocumentLayout;
+
+    void setBox(const TextStyle& style, double scale, double width)
+    {
+        if (style == m_style && scale == m_scale && width == m_width) return;
+        m_style = style;
+        m_scale = scale;
+        m_width = width;
+        layOut();
+    }
+
+    void draw(QPainter* painter, const PaintContext& context) override
+    {
+        painter->setPen(context.palette.color(QPalette::Text));
+        for (QTextBlock b = document()->firstBlock(); b.isValid(); b = b.next()) {
+            const int start = b.position(), length = b.length();
+            QList<QTextLayout::FormatRange> selected;
+            for (const Selection& s : context.selections) {
+                const int from = std::max(0, s.cursor.selectionStart() - start);
+                const int to = std::min(length, s.cursor.selectionEnd() - start);
+                if (from < to) selected.append({from, to - from, s.format});
+            }
+            b.layout()->draw(painter, QPointF(), selected, context.clip);
+            int caret = context.cursorPosition - start;
+            if (context.cursorPosition < -1 && !b.layout()->preeditAreaText().isEmpty())   // in what an input method composes
+                caret = b.layout()->preeditAreaPosition() - (context.cursorPosition + 2);
+            else if (context.cursorPosition < 0 || caret < 0 || caret >= length)
+                continue;
+            b.layout()->drawCursor(painter, QPointF(), caret, property("cursorWidth").toInt());
+        }
+    }
+
+    int hitTest(const QPointF& point, Qt::HitTestAccuracy accuracy) const override
+    {
+        for (QTextBlock b = document()->firstBlock(); b.isValid(); b = b.next()) {
+            const QTextLayout* layout = b.layout();
+            for (int i = 0; i < layout->lineCount(); ++i) {
+                const bool last = !b.next().isValid() && i + 1 == layout->lineCount();
+                if (!last && point.y() >= layout->position().y() + (i + 1) * m_lineHeight) continue;
+                const QTextLine line = layout->lineAt(i);
+                const QPointF p = point - layout->position();
+                if (accuracy == Qt::ExactHit && !line.naturalTextRect().contains(p)) return -1;
+                const auto side = accuracy == Qt::ExactHit ? QTextLine::CursorOnCharacter : QTextLine::CursorBetweenCharacters;
+                return b.position() + std::min(line.xToCursor(p.x(), side), b.length() - 1);
+            }
+        }
+        return accuracy == Qt::ExactHit ? -1 : 0;
+    }
+
+    int pageCount() const override { return 1; }
+    QSizeF documentSize() const override { return m_size; }
+    QRectF frameBoundingRect(QTextFrame*) const override { return {QPointF(), m_size}; }
+    QRectF blockBoundingRect(const QTextBlock& block) const override
+    {
+        if (!block.isValid()) return {};
+        const QTextLayout* layout = block.layout();
+        return {layout->position(), QSizeF(m_size.width() - layout->position().x(), layout->lineCount() * m_lineHeight)};
+    }
+
+protected:
+    void documentChanged(int, int, int) override { layOut(); }
+
+private:
+    void layOut()
+    {
+        const QTextDocument* doc = document();
+        const double margin = doc->rootFrame()->frameFormat().rightMargin();
+        const double width = std::max(0.0, doc->pageSize().width() - margin);
+        bool formatted = false;
+        for (QTextBlock b = doc->firstBlock(); b.isValid() && !formatted; b = b.next()) {
+            formatted = b.textList();
+            for (auto it = b.begin(); !it.atEnd() && !formatted; ++it) {
+                const TextRun run = asRun(it.fragment().charFormat(), {});
+                formatted = run.bold || run.italic || run.underline;
+            }
+        }
+        m_lineHeight = m_style.size * m_scale * kLineHeight;
+        double y = 0;
+        for (QTextBlock b = doc->firstBlock(); b.isValid(); b = b.next()) {
+            const double indent = b.textList() ? doc->indentWidth() : 0;
+            const bool rightToLeft = b.textDirection() == Qt::RightToLeft;
+            QTextLayout* layout = b.layout();
+            QTextOption option = doc->defaultTextOption();
+            option.setTextDirection(b.textDirection());
+            option.setAlignment(rightToLeft ? Qt::AlignRight : Qt::AlignLeft);
+            layout->setPosition(QPointF(rightToLeft ? 0 : indent, y));
+            const QVector<double> widths = formatted ? QVector<double>() : lineWidths(b, option);
+            layout->setTextOption(option);
+            layout->beginLayout();
+            int count = 0;
+            for (QTextLine line = layout->createLine(); line.isValid(); line = layout->createLine()) {
+                line.setLineWidth(widths.value(count, width - indent));
+                // Measured from above, where the baseline is, so that the height of the font doesn't matter.
+                line.setPosition(QPointF(0, count * m_lineHeight + kEditorBaseline / kLineHeight * m_lineHeight - line.ascent()));
+                ++count;
+            }
+            layout->endLayout();
+            y += count * m_lineHeight;
+        }
+        const QSizeF size(width + margin, y);
+        if (size != m_size) {
+            m_size = size;
+            emit documentSizeChanged(size);
+        }
+        emit update();
+    }
+
+    // How wide each line but the last has to be for Qt to break it where MuPDF does.
+    QVector<double> lineWidths(const QTextBlock& block, QTextOption option) const
+    {
+        QTextLayout* layout = block.layout();
+        QString text = block.text();
+        text.insert(std::max(0, layout->preeditAreaPosition()), layout->preeditAreaText());
+        // MuPDF doesn't draw such text in the right order anyway.
+        if (std::any_of(text.cbegin(), text.cend(), [](QChar c) {
+                return c.direction() == QChar::DirR || c.direction() == QChar::DirAL;
+            }))
+            return {};
+        QVector<int> starts;
+        int from = 0;
+        for (const QString& part : text.split(QChar::LineSeparator)) {   // pasted line breaks
+            for (int start : RichText::lineStarts(part, m_style, m_width)) starts.append(from + start);
+            from += int(part.size()) + 1;
+        }
+        option.setWrapMode(QTextOption::NoWrap);
+        layout->setTextOption(option);
+        layout->beginLayout();
+        for (QTextLine line = layout->createLine(); line.isValid(); line = layout->createLine()) line.setLineWidth(1e6);
+        layout->endLayout();
+        QVector<double> out;
+        for (int i = 0; i + 1 < starts.size(); ++i) {
+            int end = starts[i + 1];
+            while (end > starts[i] && text[end - 1].isSpace()) --end;
+            const QTextLine line = layout->lineForTextPosition(starts[i]);
+            // With some room for rounding, but not enough for a space and more.
+            out.append(line.cursorToX(end) - line.cursorToX(starts[i]) + 0.25 * m_style.size * m_scale);
+        }
+        const QTextLine line = layout->lineForTextPosition(starts.last());
+        out.append(std::max(m_width * m_scale, line.cursorToX(int(text.size())) - line.cursorToX(starts.last()) + 1));
+        return out;
+    }
+
+    TextStyle m_style;
+    double m_scale = 1, m_width = 0;
+    double m_lineHeight = 0;
+    QSizeF m_size;
+};
+
 QFont TextBoxEditor::pageFont(const QString& font)
 {
     static QHash<QString, QString> families;
@@ -107,6 +260,9 @@ TextBoxEditor::TextBoxEditor(const RichText& text, QWidget* parent) : QTextEdit(
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     document()->setDocumentMargin(0);
     document()->setUseDesignMetrics(true);
+    m_layout = new BoxLayout(document());
+    m_layout->setProperty("cursorWidth", cursorWidth());   // where QTextEdit keeps it
+    document()->setDocumentLayout(m_layout);
 
     QTextCursor c(document());
     QTextList *bullets = nullptr, *numbers = nullptr;
@@ -131,6 +287,7 @@ TextBoxEditor::TextBoxEditor(const RichText& text, QWidget* parent) : QTextEdit(
     QTextFrameFormat frame = document()->rootFrame()->frameFormat();
     frame.setRightMargin(kCaretRoom + 0.5);   // on average, the width is rounded up by half a pixel
     document()->rootFrame()->setFrameFormat(frame);
+    document()->clearUndoRedoStacks();   // or Ctrl+Z would take out the text the box came with
     moveCursor(QTextCursor::End);
 
     for (auto signal : {&QTextEdit::cursorPositionChanged, &QTextEdit::selectionChanged, &QTextEdit::textChanged})
@@ -170,7 +327,7 @@ RichText TextBoxEditor::textBetween(int from, int to) const
     return out;
 }
 
-void TextBoxEditor::setLook(const TextStyle& style, double scale, const QColor& color)
+void TextBoxEditor::setLook(const TextStyle& style, double scale, const QColor& color, double width)
 {
     m_style = style;
     m_scale = scale;
@@ -190,22 +347,13 @@ void TextBoxEditor::setLook(const TextStyle& style, double scale, const QColor& 
     const QString placeholder = document()->firstBlock().textList() ? QString() : tr("Type here");
     if (placeholderText() != placeholder) setPlaceholderText(placeholder);
 
-    const double height = style.size * scale * kLineHeight;
-    const QTextBlockFormat now = document()->firstBlock().blockFormat();
-    if (now.lineHeightType() == QTextBlockFormat::FixedHeight && qFuzzyCompare(now.lineHeight(), height)) return;
-    QTextBlockFormat format;
-    format.setLineHeight(height, QTextBlockFormat::FixedHeight);
-    const QSignalBlocker blocker(this);   // the text stays the same
-    QTextCursor all(document());
-    all.select(QTextCursor::Document);
-    all.mergeBlockFormat(format);
-    document()->clearUndoRedoStacks();   // or Ctrl+Z would undo the line height, not the typing
+    m_layout->setBox(style, scale, width);
 }
 
 int TextBoxEditor::topShift() const
 {
     const double baseline = text().isFormatted() ? kFormattedBaseline : kPlainBaseline;
-    return qRound((kQtBaseline - baseline) * m_style.size * m_scale);
+    return qRound((kEditorBaseline - baseline) * m_style.size * m_scale);
 }
 
 // ---------------------------------------------------------------- formatting

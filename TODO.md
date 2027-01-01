@@ -36,7 +36,6 @@ Differences between the apps are listed in [docs/shared-spec.md](docs/shared-spe
 
 ## Linux
 
-- Text boxes without formatting: the editor also breaks lines after hyphens, while MuPDF breaks only at spaces.
 - Marking text: a selection still ends at the page's edge, and scans turned by 90° inside the page aren't recognised.
 
 ## Windows

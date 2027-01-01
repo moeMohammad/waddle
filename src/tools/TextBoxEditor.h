@@ -16,8 +16,8 @@ public:
 
     RichText text() const;
 
-    // scale: logical px per point
-    void setLook(const TextStyle& style, double scale, const QColor& color);
+    // scale: logical px per point; width: of the box, in points
+    void setLook(const TextStyle& style, double scale, const QColor& color, double width);
     int topShift() const;   // px from the top of the editor to that of the box
 
     // Of the selection, or what would be typed next.
@@ -41,4 +41,5 @@ private:
 
     TextStyle m_style;
     double m_scale = 1;
+    class BoxLayout* m_layout;
 };
