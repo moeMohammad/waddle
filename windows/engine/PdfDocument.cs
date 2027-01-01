@@ -9,7 +9,7 @@ namespace Waddle.Engine;
 public sealed unsafe class PdfDocument : IDisposable
 {
     private const int BytesPerPixel = 4;
-    private const int MaxSelectionQuads = 1000;
+    private const int MaxSelectionQuads = 4000;
     private const int FirstSearchQuads = 512;   // grows for a page with more
     // The outline is the deepest: two levels for each of the core's kMaxOutlineDepth.
     private static readonly JsonSerializerOptions s_jsonOptions = new() { MaxDepth = 256 };
@@ -129,6 +129,17 @@ public sealed unsafe class PdfDocument : IDisposable
         return NativeMethods.TakeString(status, text);
     }
 
+    /// <summary>All of the page's text in reading order, and one quad per line.</summary>
+    public (string Text, Quad[] Quads) GetPageText(int page)
+    {
+        var quads = new Quad[MaxSelectionQuads];
+        int count;
+        byte* text;
+        Status status;
+        fixed (Quad* p = quads) status = NativeMethods.wdl_page_text(_handle, page, p, quads.Length, out count, out text);
+        return (NativeMethods.TakeString(status, text), quads[..count]);
+    }
+
     public (PagePoint A, PagePoint B) SnapSelection(int page, PagePoint a, PagePoint b, SnapMode mode)
     {
         NativeMethods.Check(NativeMethods.wdl_snap_selection(_handle, page, ref a, ref b, (int)mode));
@@ -228,10 +239,11 @@ public sealed unsafe class PdfDocument : IDisposable
         return index;
     }
 
-    public void AddMarkup(int page, MarkupKind kind, Quad[] quads, RgbColor color)
+    /// <param name="replaceLast">Also deletes the annotation that was added to the page last, in the same undo step.</param>
+    public void AddMarkup(int page, MarkupKind kind, Quad[] quads, RgbColor color, bool replaceLast = false)
     {
         fixed (Quad* q = quads)
-            NativeMethods.Check(NativeMethods.wdl_add_markup(_handle, page, (int)kind, q, quads.Length, color));
+            NativeMethods.Check(NativeMethods.wdl_add_markup(_handle, page, (int)kind, q, quads.Length, color, replaceLast ? 1 : 0));
     }
 
     // WinUI text boxes use \r for line breaks. The other apps read and write \n.
@@ -266,6 +278,12 @@ public sealed unsafe class PdfDocument : IDisposable
 
     public void SetAnnotationFontSize(int page, int index, float size) =>
         NativeMethods.Check(NativeMethods.wdl_set_annotation_font_size(_handle, page, index, size));
+
+    /// <summary>Leaves one annotation out of the rendered page, for example while an editor shows it instead.
+    /// Lasts until the next edit of the page, undo or reload, or <see cref="ShowAnnotations"/>.</summary>
+    public void HideAnnotation(int page, int index) => NativeMethods.Check(NativeMethods.wdl_hide_annotation(_handle, page, index));
+
+    public void ShowAnnotations() => HideAnnotation(-1, -1);
 
     public bool CanUndo
     {

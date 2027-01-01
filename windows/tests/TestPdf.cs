@@ -135,6 +135,32 @@ internal static class TestPdf
         return writer.Finish(5);
     }
 
+    /// <summary>One page that draws <paramref name="content"/>, with a standard font as /F.</summary>
+    public static byte[] CreateWithContent(string content, string mediaBox = "0 0 600 800", string font = "Helvetica")
+    {
+        var writer = new Writer(null);
+        writer.Add(1, "<< /Type /Catalog /Pages 2 0 R >>");
+        writer.Add(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+        writer.Add(3, $"<< /Type /Page /Parent 2 0 R /MediaBox [{mediaBox}] /Contents 4 0 R " +
+                      $"/Resources << /Font << /F << /Type /Font /Subtype /Type1 /BaseFont /{font} >> >> >> >>");
+        writer.AddStream(4, content);
+        return writer.Finish(5);
+    }
+
+    /// <summary>A scanned page: one gray picture that fills it, and no text.</summary>
+    public static byte[] CreateScan(byte[] gray, int width, int height, int pageWidth, int pageHeight)
+    {
+        var writer = new Writer(null);
+        writer.Add(1, "<< /Type /Catalog /Pages 2 0 R >>");
+        writer.Add(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+        writer.Add(3, $"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pageWidth} {pageHeight}] /Contents 4 0 R " +
+                      "/Resources << /XObject << /Scan 5 0 R >> >> >>");
+        writer.AddStream(4, $"q {pageWidth} 0 0 {pageHeight} 0 0 cm /Scan Do Q");
+        writer.AddStream(5, Convert.ToHexString(gray) + ">", $"/Type /XObject /Subtype /Image /Width {width} /Height {height} " +
+                                                              "/ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /ASCIIHexDecode ");
+        return writer.Finish(6);
+    }
+
     private sealed class Writer
     {
         private readonly MemoryStream _out = new();
@@ -167,11 +193,11 @@ internal static class TestPdf
             Write($"{number} 0 obj\n{body}\nendobj\n");
         }
 
-        public void AddStream(int number, string content)
+        public void AddStream(int number, string content, string keys = "")
         {
             var bytes = Encrypt(number, Encoding.ASCII.GetBytes(content));
             _offsets[number] = _out.Position;
-            Write($"{number} 0 obj\n<< /Length {bytes.Length} >>\nstream\n");
+            Write($"{number} 0 obj\n<< {keys}/Length {bytes.Length} >>\nstream\n");
             _out.Write(bytes);
             Write("\nendstream\nendobj\n");
         }

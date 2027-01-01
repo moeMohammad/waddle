@@ -41,6 +41,7 @@ public sealed partial class DocumentView
     private PagePoint _selectionStart;
     private PagePoint _selectionEnd;
     private Quad[] _selectionQuads = [];
+    private string? _selectionText;   // only when it's the whole page
     private bool _selecting;
 
     public bool HasTextSelection => _selectionQuads.Length > 0;
@@ -68,7 +69,7 @@ public sealed partial class DocumentView
     public void CopySelection()
     {
         if (!HasTextSelection) return;
-        var text = _document.CopySelection(_selectionPage, _selectionStart, _selectionEnd);
+        var text = _selectionText ?? _document.CopySelection(_selectionPage, _selectionStart, _selectionEnd);
         if (text.Length == 0) return;
         var package = new DataPackage();
         package.SetText(text.Replace("\n", "\r\n"));
@@ -82,9 +83,13 @@ public sealed partial class DocumentView
 
     public void SelectAllOnPage()
     {
-        var page = CurrentPage;
-        var bounds = _pages[page];
-        SetSelection(page, new PagePoint(bounds.X0, bounds.Y0), new PagePoint(bounds.X1, bounds.Y1));
+        try {
+            (_selectionText, _selectionQuads) = _document.GetPageText(CurrentPage);
+        } catch (EngineException) {
+            (_selectionText, _selectionQuads) = (null, []);   // as in SetSelection
+        }
+        _selectionPage = CurrentPage;
+        PageCanvas.Invalidate();
     }
 
     private void SetSelection(int page, PagePoint start, PagePoint end)
@@ -92,6 +97,7 @@ public sealed partial class DocumentView
         _selectionPage = page;
         _selectionStart = start;
         _selectionEnd = end;
+        _selectionText = null;
         try {
             _selectionQuads = _document.HighlightSelection(page, start, end);
         } catch (EngineException) {

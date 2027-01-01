@@ -65,6 +65,7 @@ windows/
     src/Api.cpp                C API: argument checks, turns exceptions into a status
     src/Document.*             wraps fz_document: open, render, text, links, annotations, undo, save
     src/FileOps.*              Win32 file work with UTF-8 paths: atomic replace, final path
+    src/PageText.*             the lines of a page by position: what a drag selects, words, quotes; finds lines in scans
     src/MuContext.*            per-thread fz_context, MU_TRY, MuError
     src/Print.*                fallback GDI print dialog and headless printer output for tests
   engine/                      Waddle.Engine: everything that needs no window
@@ -145,6 +146,12 @@ The rules are in `core/src/MuContext.h`: never `return` out of `fz_try`, don't k
 - Pages larger than 4096 physical pixels render as 1024-pixel tiles over a blurry base image.
 - `RenderGeneration.Advance()` (zoom, rotation, dark mode, DPI change, scrolling far) makes queued jobs drop out. A job dropped as stale still reports back, so the view can ask again if the page is still on screen.
 - Every bitmap belongs to the GPU device, so a lost device clears `BitmapCache`. Closing a tab removes its document's bitmaps (`BitmapCache.Forget`).
+
+### Text and annotations in the core
+- **Selecting text** goes through `PageText`, never MuPDF's `fz_highlight_selection`, `fz_copy_selection` or `fz_snap_selection`. `docs/linux.md` says why, under "Selecting text". It is a port of the Linux file without Qt, so fix a problem in both. It's built from the cached text of a page when first needed.
+- If a drag starts away from any text, `Document::pictureLocked` draws the page in gray and `PageText` looks for lines of writing in it. That happens once per page, on the UI thread, so it gives up after a second.
+- `Document` keeps a page's contents (`displayList`) apart from its annotations and form fields (`annotationList`), and `render` draws one over the other. An edit or an undo only drops the second, so it never reads a big page again.
+- MuPDF embeds the fonts of formatted text boxes and reuses them by object number, even after an undo removed them. `forgetEmbeddedFonts` clears that cache after every undo, redo and failed edit.
 
 ### Scrolling
 - `GlideBy` is for wheel and key scrolling: it eases towards a target, frame by frame, on `CompositionTarget.Rendering`. `ScrollTo` jumps, and cancels any glide. Scrollbars, panning and page jumps use it.

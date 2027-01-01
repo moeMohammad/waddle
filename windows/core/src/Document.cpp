@@ -4,9 +4,12 @@
 #include "MuContext.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <limits>
+#include <thread>
 
 namespace waddle {
 namespace {
@@ -16,6 +19,9 @@ constexpr size_t kMaxCachedTexts = 16;
 constexpr float kFallbackWidth = 612;    // US Letter, for broken pages
 constexpr float kFallbackHeight = 792;
 constexpr float kNoteSize = 20;
+constexpr double kNearText = 8;          // points; farther away, a drag may mean a scan's writing
+constexpr double kMaxPictureSide = 3000; // pixels
+constexpr std::chrono::seconds kMaxPictureTime(1);
 constexpr const char* kFreeTextFont = "Helv";
 constexpr int kMaxOutlineDepth = 100;    // PdfDocument.Parse allows for it, and it bounds the recursion
 constexpr int kMaxLabelTreeDepth = 50;
@@ -155,19 +161,6 @@ bool hasTextMarkup(fz_context* ctx, pdf_page* page)
     return false;
 }
 
-// The text from the start of the first quad to the end of the last, or nullptr.
-// Plain C so it can run inside fz_try. Free the result with fz_free.
-char* markupText(fz_context* ctx, fz_stext_page* text, pdf_annot* a)
-{
-    const int count = pdf_annot_quad_point_count(ctx, a);
-    if (!text || count <= 0) return nullptr;
-    const fz_quad first = pdf_annot_quad_point(ctx, a, 0);
-    const fz_quad last = pdf_annot_quad_point(ctx, a, count - 1);
-    const fz_point start = fz_make_point((first.ul.x + first.ll.x) / 2, (first.ul.y + first.ll.y) / 2);
-    const fz_point end = fz_make_point((last.ur.x + last.lr.x) / 2, (last.ur.y + last.lr.y) / 2);
-    return fz_copy_selection(ctx, text, start, end, 0);
-}
-
 double segmentDistance(fz_point p, fz_point a, fz_point b)
 {
     const double dx = b.x - a.x, dy = b.y - a.y;
@@ -213,6 +206,27 @@ fz_point toFz(wdl_point p) { return fz_make_point(p.x, p.y); }
 wdl_point fromFz(fz_point p) { return {p.x, p.y}; }
 fz_quad toFz(const wdl_quad& q) { return fz_make_quad(q.ul.x, q.ul.y, q.ur.x, q.ur.y, q.ll.x, q.ll.y, q.lr.x, q.lr.y); }
 wdl_quad fromFz(const fz_quad& q) { return {fromFz(q.ul), fromFz(q.ur), fromFz(q.ll), fromFz(q.lr)}; }
+
+Point toPoint(fz_point p) { return {p.x, p.y}; }
+Point toPoint(wdl_point p) { return {p.x, p.y}; }
+wdl_point fromPoint(Point p) { return {float(p.x), float(p.y)}; }
+wdl_quad fromQuad(const Quad& q) { return {fromPoint(q.ul), fromPoint(q.ur), fromPoint(q.ll), fromPoint(q.lr)}; }
+
+// Where a highlight or the like is.
+std::vector<Quad> markupQuads(fz_context* ctx, pdf_annot* a)
+{
+    std::vector<Quad> quads;
+    fz_try(ctx)
+    {
+        const int count = pdf_annot_quad_point_count(ctx, a);
+        for (int i = 0; i < count; ++i) {
+            const fz_quad q = pdf_annot_quad_point(ctx, a, i);
+            quads.push_back({toPoint(q.ul), toPoint(q.ur), toPoint(q.ll), toPoint(q.lr)});
+        }
+    }
+    fz_catch(ctx) { quads.clear(); }
+    return quads;
+}
 
 std::vector<float> rgb(wdl_color c) { return {c.r, c.g, c.b}; }
 
@@ -264,7 +278,42 @@ bool canReadLabels(fz_context* ctx, pdf_document* pdf)
     return ok;
 }
 
+// MuPDF remembers the fonts it embedded for formatted text boxes, even after an undo removed
+// them. The next box would use whatever has their object numbers by then.
+void forgetEmbeddedFonts(fz_context* ctx, pdf_document* pdf)
+{
+    pdf_drop_resource_tables(ctx, pdf);
+    pdf->resources.fonts = pdf->resources.colorspaces = nullptr;
+}
+
+// What `run` draws of the page. Plain C, so it can run inside fz_try.
+template <typename Run>
+fz_display_list* recordList(fz_context* ctx, fz_page* page, Run run)
+{
+    fz_display_list* const list = fz_new_display_list(ctx, fz_bound_page(ctx, page));
+    fz_device* volatile dev = nullptr;
+    fz_try(ctx)
+    {
+        dev = fz_new_list_device(ctx, list);
+        run(dev);
+        fz_close_device(ctx, dev);
+    }
+    fz_always(ctx) { fz_drop_device(ctx, dev); }
+    fz_catch(ctx)
+    {
+        fz_drop_display_list(ctx, list);
+        fz_rethrow(ctx);
+    }
+    return list;
+}
+
 } // namespace
+
+void dropCachedText(fz_context* ctx, CachedText* cached)
+{
+    fz_drop_stext_page(ctx, cached->text);
+    delete cached;
+}
 
 fz_matrix pageMatrix(const wdl_rect& b, double scale, int rotation, fz_irect* full)
 {
@@ -281,7 +330,7 @@ fz_matrix pageMatrix(const wdl_rect& b, double scale, int rotation, fz_irect* fu
 // ---- Opening -------------------------------------------------------------------------------
 
 Document::Document(const std::string& path)
-    : m_path(path), m_stamp(files::stamp(path)), m_lists(kMaxCachedLists), m_texts(kMaxCachedTexts)
+    : m_path(path), m_stamp(files::stamp(path)), m_lists(kMaxCachedLists), m_annotationLists(kMaxCachedLists), m_texts(kMaxCachedTexts)
 {
     fz_context* ctx = muContext();
     m_doc = openFile(ctx, path);
@@ -293,6 +342,7 @@ Document::~Document()
     fz_context* ctx = muContext();
     std::lock_guard lock(m_mutex);
     m_lists.clear(ctx);
+    m_annotationLists.clear(ctx);
     m_texts.clear(ctx);
     fz_drop_document(ctx, m_doc);
 }
@@ -332,7 +382,9 @@ void Document::adopt(fz_context* ctx, fz_document* fresh)
         throw MuError(ok ? "The document has no pages" : "The password for this document is no longer valid");
     }
     m_lists.clear(ctx);
+    m_annotationLists.clear(ctx);
     m_texts.clear(ctx);
+    m_hiddenPage = m_hiddenIndex = -1;
     fz_drop_document(ctx, m_doc);
     m_doc = fresh;
     m_pdf = pdf_specifics(ctx, m_doc);
@@ -433,12 +485,41 @@ fz_display_list* Document::displayList(int page)
     fz_try(ctx)
     {
         p = fz_load_page(ctx, m_doc, page);
-        list = fz_new_display_list_from_page(ctx, p);
+        list = recordList(ctx, p, [&](fz_device* dev) { fz_run_page_contents(ctx, p, dev, fz_identity, nullptr); });
     }
     fz_always(ctx) { fz_drop_page(ctx, p); }
     fz_catch(ctx) { throw MuError(fz_caught_message(ctx)); }
 
     m_lists.insert(ctx, page, list);
+    return fz_keep_display_list(ctx, list);
+}
+
+fz_display_list* Document::annotationList(int page)
+{
+    fz_context* ctx = muContext();
+    std::lock_guard lock(m_mutex);
+    if (fz_display_list* cached = m_annotationLists.find(page)) return fz_keep_display_list(ctx, cached);
+
+    fz_page* volatile p = nullptr;
+    fz_display_list* volatile list = nullptr;
+    fz_try(ctx)
+    {
+        p = fz_load_page(ctx, m_doc, page);
+        list = recordList(ctx, p, [&](fz_device* dev) {
+            if (m_pdf && page == m_hiddenPage) {
+                int index = 0;
+                for (pdf_annot* a = pdf_first_annot(ctx, pdf_page_from_fz_page(ctx, p)); a; a = pdf_next_annot(ctx, a), ++index)
+                    if (index != m_hiddenIndex) pdf_run_annot(ctx, a, dev, fz_identity, nullptr);
+            } else {
+                fz_run_page_annots(ctx, p, dev, fz_identity, nullptr);
+            }
+            fz_run_page_widgets(ctx, p, dev, fz_identity, nullptr);
+        });
+    }
+    fz_always(ctx) { fz_drop_page(ctx, p); }
+    fz_catch(ctx) { throw MuError(fz_caught_message(ctx)); }
+
+    m_annotationLists.insert(ctx, page, list);
     return fz_keep_display_list(ctx, list);
 }
 
@@ -457,7 +538,14 @@ void Document::render(int page, const wdl_render_request& request, uint8_t* pixe
     if (fz_is_empty_irect(area) || area.x1 - area.x0 != width || area.y1 - area.y0 != height)
         throw MuError("The render buffer doesn't match the page");
 
-    fz_display_list* list = displayList(page);   // takes and releases the document lock
+    // Each takes and releases the document lock.
+    fz_display_list* list = displayList(page);
+    fz_display_list* annotations = nullptr;
+    try {
+        annotations = annotationList(page);
+    } catch (const MuError&) {
+        // A page with broken annotations still shows its contents.
+    }
     fz_pixmap* volatile pix = nullptr;
     fz_device* volatile dev = nullptr;
     fz_try(ctx)
@@ -469,6 +557,7 @@ void Document::render(int page, const wdl_render_request& request, uint8_t* pixe
         fz_clear_pixmap_with_value(ctx, pix, 0xff);
         dev = fz_new_draw_device(ctx, fz_identity, pix);
         fz_run_display_list(ctx, list, dev, ctm, fz_rect_from_irect(area), nullptr);
+        if (annotations) fz_run_display_list(ctx, annotations, dev, ctm, fz_rect_from_irect(area), nullptr);
         fz_close_device(ctx, dev);
         if (request.dark) fz_invert_pixmap_luminance(ctx, pix);
     }
@@ -477,15 +566,16 @@ void Document::render(int page, const wdl_render_request& request, uint8_t* pixe
         fz_drop_device(ctx, dev);
         fz_drop_pixmap(ctx, pix);
         fz_drop_display_list(ctx, list);
+        fz_drop_display_list(ctx, annotations);
     }
     fz_catch(ctx) { throw MuError(fz_caught_message(ctx)); }
 }
 
 // ---- Text ----------------------------------------------------------------------------------
 
-fz_stext_page* Document::textPageLocked(fz_context* ctx, int page)
+CachedText* Document::textLocked(fz_context* ctx, int page)
 {
-    if (fz_stext_page* cached = m_texts.find(page)) return cached;
+    if (CachedText* cached = m_texts.find(page)) return cached;
     fz_page* volatile p = nullptr;
     fz_stext_page* volatile text = nullptr;
     fz_stext_options options{};
@@ -497,19 +587,94 @@ fz_stext_page* Document::textPageLocked(fz_context* ctx, int page)
     }
     fz_always(ctx) { fz_drop_page(ctx, p); }
     fz_catch(ctx) { throw MuError(fz_caught_message(ctx)); }
-    m_texts.insert(ctx, page, text);
-    return text;
+    auto* cached = new CachedText;
+    cached->text = text;
+    m_texts.insert(ctx, page, cached);
+    return cached;
+}
+
+const PageText& Document::layoutLocked(fz_context* ctx, int page)
+{
+    CachedText* cached = textLocked(ctx, page);
+    if (!cached->layout) cached->layout = std::make_unique<PageText>(ctx, cached->text);
+    return *cached->layout;
+}
+
+const PageText& Document::pictureLocked(fz_context* ctx, int page)
+{
+    const PageText& layout = layoutLocked(ctx, page);
+    CachedText* cached = textLocked(ctx, page);
+    if (cached->picture) return *cached->picture;
+    GrayImage gray;
+    double scale = 1;
+    Point origin;
+    fz_cookie cookie{};
+    fz_page* volatile p = nullptr;
+    fz_rect bounds = fz_empty_rect;
+    fz_try(ctx)
+    {
+        p = fz_load_page(ctx, m_doc, page);
+        bounds = fz_bound_page(ctx, p);
+    }
+    fz_catch(ctx)
+    {
+        fz_drop_page(ctx, p);
+        return layout;
+    }
+    const double width = bounds.x1 - bounds.x0, height = bounds.y1 - bounds.y0;
+    scale = std::min(2.0, kMaxPictureSide / std::max({1.0, width, height}));
+    origin = {bounds.x0, bounds.y0};
+    gray.width = std::max(1, int(std::ceil(width * scale)));
+    gray.height = std::max(1, int(std::ceil(height * scale)));
+    gray.pixels.assign(size_t(gray.width) * size_t(gray.height), 255);
+    const fz_matrix ctm = fz_pre_translate(fz_scale(float(scale), float(scale)), -bounds.x0, -bounds.y0);
+    {
+        // The user is waiting, with the button down. Pages that take longer than this are drawings, not scans.
+        std::mutex waiting;
+        std::condition_variable_any done;
+        const std::jthread watch([&](std::stop_token stop) {
+            std::unique_lock lock(waiting);
+            done.wait_for(lock, stop, kMaxPictureTime, [] { return false; });
+            cookie.abort = 1;
+        });
+        fz_pixmap* volatile pix = nullptr;
+        fz_device* volatile dev = nullptr;
+        fz_try(ctx)
+        {
+            pix = fz_new_pixmap_with_data(ctx, fz_device_gray(ctx), gray.width, gray.height, nullptr, 0, gray.width, gray.pixels.data());
+            dev = fz_new_draw_device(ctx, fz_identity, pix);
+            fz_run_page_contents(ctx, p, dev, ctm, &cookie);
+            fz_close_device(ctx, dev);
+        }
+        fz_always(ctx)
+        {
+            fz_drop_device(ctx, dev);
+            fz_drop_pixmap(ctx, pix);
+            fz_drop_page(ctx, p);
+        }
+        fz_catch(ctx) { std::fill(gray.pixels.begin(), gray.pixels.end(), uint8_t(255)); }
+    }
+    cached->picture = std::make_unique<PageText>(gray, scale, origin, layout);
+    return *cached->picture;
+}
+
+// A scanned page has no text, or only a stamp somewhere. There the lines in its picture count.
+const PageText& Document::textAtLocked(fz_context* ctx, int page, wdl_point at)
+{
+    const PageText& layout = layoutLocked(ctx, page);
+    const double away = layout.distanceTo(toPoint(at));
+    if (away <= kNearText) return layout;
+    const PageText& picture = pictureLocked(ctx, page);
+    return layout.isEmpty() || picture.distanceTo(toPoint(at)) < std::min(away, 2 * kNearText) ? picture : layout;
 }
 
 int Document::highlightSelection(int page, wdl_point a, wdl_point b, wdl_quad* quads, int capacity)
 {
     fz_context* ctx = muContext();
     std::lock_guard lock(m_mutex);
-    fz_stext_page* text = textPageLocked(ctx, page);
-    std::vector<fz_quad> found(size_t(capacity), fz_quad{});
-    volatile int count = 0;
-    MU_TRY(ctx, count = fz_highlight_selection(ctx, text, toFz(a), toFz(b), found.data(), capacity));
-    for (int i = 0; i < count; ++i) quads[i] = fromFz(found[size_t(i)]);
+    const std::vector<Quad> found = textAtLocked(ctx, page, a).quads(toPoint(a), toPoint(b));
+    const int count = std::min(capacity, int(found.size()));
+    for (int i = 0; i < count; ++i) quads[i] = fromQuad(found[size_t(i)]);
     return count;
 }
 
@@ -517,23 +682,26 @@ std::string Document::copySelection(int page, wdl_point a, wdl_point b)
 {
     fz_context* ctx = muContext();
     std::lock_guard lock(m_mutex);
-    fz_stext_page* text = textPageLocked(ctx, page);
-    char* volatile copied = nullptr;
-    MU_TRY(ctx, copied = fz_copy_selection(ctx, text, toFz(a), toFz(b), 0));
-    std::string out = copied ? copied : "";
-    fz_free(ctx, copied);
-    return out;
+    return textAtLocked(ctx, page, a).text(toPoint(a), toPoint(b));
+}
+
+std::string Document::pageText(int page, std::vector<wdl_quad>* quads)
+{
+    fz_context* ctx = muContext();
+    std::lock_guard lock(m_mutex);
+    const PageText& text = layoutLocked(ctx, page);
+    for (const Quad& q : text.allQuads()) quads->push_back(fromQuad(q));
+    return text.allText();
 }
 
 void Document::snapSelection(int page, wdl_point* a, wdl_point* b, int mode)
 {
     fz_context* ctx = muContext();
     std::lock_guard lock(m_mutex);
-    fz_stext_page* text = textPageLocked(ctx, page);
-    fz_point start = toFz(*a), end = toFz(*b);
-    MU_TRY(ctx, fz_snap_selection(ctx, text, &start, &end, mode));
-    *a = fromFz(start);
-    *b = fromFz(end);
+    Point start = toPoint(*a), end = toPoint(*b);
+    textAtLocked(ctx, page, *a).snap(start, end, mode == WDL_SNAP_LINES);
+    *a = fromPoint(start);
+    *b = fromPoint(end);
 }
 
 int Document::search(int page, const char* needle, wdl_quad* quads, int* starts, int capacity)
@@ -543,7 +711,7 @@ int Document::search(int page, const char* needle, wdl_quad* quads, int* starts,
     volatile int count = 0;
     {
         std::lock_guard lock(m_mutex);
-        fz_stext_page* text = textPageLocked(ctx, page);
+        fz_stext_page* text = textLocked(ctx, page)->text;
         MU_TRY(ctx, count = fz_search_stext_page(ctx, text, needle, starts, hits.data(), capacity));
     }
     for (int i = 0; i < count; ++i) quads[i] = fromFz(hits[size_t(i)]);
@@ -554,7 +722,7 @@ int Document::pageChars(int page, wdl_char* chars, int capacity)
 {
     fz_context* ctx = muContext();
     std::lock_guard lock(m_mutex);
-    fz_stext_page* text = textPageLocked(ctx, page);
+    fz_stext_page* text = textLocked(ctx, page)->text;
     int count = 0;
     int lineNumber = 0;
     for (fz_stext_block* block = text->first_block; block; block = block->next) {
@@ -642,7 +810,7 @@ std::string Document::annotationsJson(int page, bool withText)
     std::lock_guard lock(m_mutex);
     fz_page* volatile p = nullptr;
     // Most pages have no markup, and extracting a page's text costs far more than looking.
-    // textPageLocked throws, so it can't be called inside fz_try.
+    // layoutLocked throws, so it can't be called inside fz_try.
     volatile bool needsText = false;
     if (withText) {
         fz_try(ctx)
@@ -657,7 +825,7 @@ std::string Document::annotationsJson(int page, bool withText)
         }
         fz_catch(ctx) { throw MuError(fz_caught_message(ctx)); }
     }
-    fz_stext_page* text = needsText ? textPageLocked(ctx, page) : nullptr;
+    const PageText* text = needsText ? &layoutLocked(ctx, page) : nullptr;
     std::string out = "[";
     fz_try(ctx)
     {
@@ -680,13 +848,7 @@ std::string Document::annotationsJson(int page, bool withText)
             out += ",\"fontSize\":";
             appendNumber(out, type == PDF_ANNOT_FREE_TEXT ? textStyle(ctx, a).size : 0);
             out += ",\"quoted\":";
-            if (withText && isTextMarkup(type)) {
-                char* quoted = markupText(ctx, text, a);
-                appendString(out, quoted);
-                fz_free(ctx, quoted);
-            } else {
-                out += "\"\"";
-            }
+            appendString(out, text && isTextMarkup(type) ? text->textUnder(markupQuads(ctx, a)).c_str() : "");
             out += '}';
         }
     }
@@ -737,16 +899,20 @@ void Document::edit(int page, const char* name, const std::function<void(fz_cont
     fz_always(ctx) { fz_drop_page(ctx, p); }
     fz_catch(ctx)
     {
-        if (began) pdf_abandon_operation(ctx, m_pdf);
         std::snprintf(failure, sizeof failure, "%s", fz_caught_message(ctx));
+        if (began) {
+            pdf_abandon_operation(ctx, m_pdf);
+            forgetEmbeddedFonts(ctx, m_pdf);
+        }
     }
-    // The page's display list and text are stale now.
-    m_lists.erase(ctx, page);
-    m_texts.erase(ctx, page);
+    // Every edit is one of annotations. The page under them stays as it is, and reading it
+    // again would hold up the next stroke of the pen.
+    m_annotationLists.erase(ctx, page);
     if (failure[0]) throw MuError(failure);
+    if (m_hiddenPage == page) m_hiddenPage = m_hiddenIndex = -1;
 }
 
-void Document::addMarkup(int page, int kind, const wdl_quad* quads, int count, wdl_color color)
+void Document::addMarkup(int page, int kind, const wdl_quad* quads, int count, wdl_color color, bool replaceLast)
 {
     std::vector<fz_quad> converted;
     converted.reserve(size_t(count));
@@ -756,6 +922,11 @@ void Document::addMarkup(int page, int kind, const wdl_quad* quads, int count, w
                                    : kind == WDL_MARKUP_UNDERLINE ? PDF_ANNOT_UNDERLINE
                                                                   : PDF_ANNOT_STRIKE_OUT;
     edit(page, "Markup", [&](fz_context* ctx, pdf_page* p) {
+        if (replaceLast) {
+            pdf_annot* last = pdf_first_annot(ctx, p);
+            while (last && pdf_next_annot(ctx, last)) last = pdf_next_annot(ctx, last);
+            if (last) pdf_delete_annot(ctx, p, last);
+        }
         pdf_annot* a = pdf_create_annot(ctx, p, type);
         pdf_set_annot_quad_points(ctx, a, count, converted.data());
         pdf_set_annot_color(ctx, a, 3, components.data());
@@ -922,8 +1093,7 @@ void Document::undo()
     if (!m_pdf) return;
     m_needsFullSave = true;
     MU_TRY(ctx, pdf_undo(ctx, m_pdf));
-    m_lists.clear(ctx);   // we don't know which page changed
-    m_texts.clear(ctx);
+    forgetEdits(ctx);
 }
 
 void Document::redo()
@@ -933,8 +1103,24 @@ void Document::redo()
     if (!m_pdf) return;
     m_needsFullSave = true;
     MU_TRY(ctx, pdf_redo(ctx, m_pdf));
-    m_lists.clear(ctx);
-    m_texts.clear(ctx);
+    forgetEdits(ctx);
+}
+
+void Document::forgetEdits(fz_context* ctx)
+{
+    forgetEmbeddedFonts(ctx, m_pdf);
+    m_annotationLists.clear(ctx);   // we don't know which page changed, but only annotations ever do
+    m_hiddenPage = m_hiddenIndex = -1;
+}
+
+void Document::hideAnnotation(int page, int index)
+{
+    fz_context* ctx = muContext();
+    std::lock_guard lock(m_mutex);
+    m_annotationLists.erase(ctx, m_hiddenPage);
+    m_annotationLists.erase(ctx, page);
+    m_hiddenPage = index < 0 ? -1 : page;
+    m_hiddenIndex = index;
 }
 
 // ---- Saving --------------------------------------------------------------------------------

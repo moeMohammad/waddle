@@ -3,11 +3,13 @@
 #include "Document.h"
 #include "Print.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <new>
 #include <string>
+#include <vector>
 
 using waddle::Document;
 
@@ -152,6 +154,16 @@ wdl_status wdl_copy_selection(wdl_document* doc, int32_t page, wdl_point a, wdl_
     return call(doc, text && page >= 0, [&](Document& d) { *text = duplicate(d.copySelection(page, a, b)); });
 }
 
+wdl_status wdl_page_text(wdl_document* doc, int32_t page, wdl_quad* quads, int32_t capacity, int32_t* count, char** text)
+{
+    return call(doc, quads && count && text && page >= 0 && capacity > 0, [&](Document& d) {
+        std::vector<wdl_quad> found;
+        *text = duplicate(d.pageText(page, &found));
+        *count = std::min(capacity, int32_t(found.size()));
+        std::copy_n(found.begin(), *count, quads);
+    });
+}
+
 wdl_status wdl_snap_selection(wdl_document* doc, int32_t page, wdl_point* a, wdl_point* b, int32_t mode)
 {
     return call(doc, a && b && page >= 0, [&](Document& d) { d.snapSelection(page, a, b, mode); });
@@ -194,9 +206,11 @@ wdl_status wdl_annotation_at(wdl_document* doc, int32_t page, wdl_point point, f
     return call(doc, index && page >= 0, [&](Document& d) { *index = d.annotationAt(page, point, tolerance); });
 }
 
-wdl_status wdl_add_markup(wdl_document* doc, int32_t page, int32_t kind, const wdl_quad* quads, int32_t count, wdl_color color)
+wdl_status wdl_add_markup(wdl_document* doc, int32_t page, int32_t kind, const wdl_quad* quads, int32_t count, wdl_color color,
+                          int32_t replaceLast)
 {
-    return call(doc, quads && count > 0 && page >= 0, [&](Document& d) { d.addMarkup(page, kind, quads, count, color); });
+    return call(doc, quads && count > 0 && page >= 0,
+                [&](Document& d) { d.addMarkup(page, kind, quads, count, color, replaceLast != 0); });
 }
 
 wdl_status wdl_add_note(wdl_document* doc, int32_t page, wdl_point position, const char* text, wdl_color color)
@@ -242,6 +256,11 @@ wdl_status wdl_set_annotation_line_width(wdl_document* doc, int32_t page, int32_
 wdl_status wdl_set_annotation_font_size(wdl_document* doc, int32_t page, int32_t index, float size)
 {
     return call(doc, page >= 0 && index >= 0, [&](Document& d) { d.setAnnotationFontSize(page, index, size); });
+}
+
+wdl_status wdl_hide_annotation(wdl_document* doc, int32_t page, int32_t index)
+{
+    return call(doc, true, [&](Document& d) { d.hideAnnotation(page, index); });
 }
 
 wdl_status wdl_can_undo(wdl_document* doc, int32_t* can)

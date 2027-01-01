@@ -91,6 +91,9 @@ internal static unsafe partial class NativeMethods
     public static partial Status wdl_copy_selection(DocumentHandle document, int page, PagePoint a, PagePoint b, out byte* text);
 
     [LibraryImport(Library)]
+    public static partial Status wdl_page_text(DocumentHandle document, int page, Quad* quads, int capacity, out int count, out byte* text);
+
+    [LibraryImport(Library)]
     public static partial Status wdl_snap_selection(DocumentHandle document, int page, ref PagePoint a, ref PagePoint b, int mode);
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
@@ -116,7 +119,7 @@ internal static unsafe partial class NativeMethods
     public static partial Status wdl_annotation_at(DocumentHandle document, int page, PagePoint point, float tolerance, out int index);
 
     [LibraryImport(Library)]
-    public static partial Status wdl_add_markup(DocumentHandle document, int page, int kind, Quad* quads, int count, RgbColor color);
+    public static partial Status wdl_add_markup(DocumentHandle document, int page, int kind, Quad* quads, int count, RgbColor color, int replaceLast);
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     public static partial Status wdl_add_note(DocumentHandle document, int page, PagePoint position, string text, RgbColor color);
@@ -144,6 +147,9 @@ internal static unsafe partial class NativeMethods
 
     [LibraryImport(Library)]
     public static partial Status wdl_set_annotation_font_size(DocumentHandle document, int page, int index, float size);
+
+    [LibraryImport(Library)]
+    public static partial Status wdl_hide_annotation(DocumentHandle document, int page, int index);
 
     [LibraryImport(Library)]
     public static partial Status wdl_can_undo(DocumentHandle document, out int can);

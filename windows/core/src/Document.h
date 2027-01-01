@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FileOps.h"
+#include "PageText.h"
 #include "waddle_core.h"
 
 #include <mupdf/fitz.h>
@@ -8,6 +9,7 @@
 
 #include <functional>
 #include <list>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -60,6 +62,14 @@ private:
     std::unordered_map<int, T*> m_items;
 };
 
+// A page's text. The layouts are made from it when they're first needed.
+struct CachedText {
+    fz_stext_page* text = nullptr;
+    std::unique_ptr<PageText> layout;    // the same text, for selecting it
+    std::unique_ptr<PageText> picture;   // the lines of writing found in the page's picture
+};
+void dropCachedText(fz_context* ctx, CachedText* cached);
+
 // Wraps one fz_document. fz_document, fz_page and anything created from them may only be
 // touched while holding m_mutex, and each public method takes it. Display lists are the
 // exception: render() gets a kept reference and rasterizes outside the lock, in parallel.
@@ -85,6 +95,7 @@ public:
 
     int highlightSelection(int page, wdl_point a, wdl_point b, wdl_quad* quads, int capacity);
     std::string copySelection(int page, wdl_point a, wdl_point b);
+    std::string pageText(int page, std::vector<wdl_quad>* quads);   // all of it, in reading order; one quad per line
     void snapSelection(int page, wdl_point* a, wdl_point* b, int mode);
     int search(int page, const char* needle, wdl_quad* quads, int* starts, int capacity);
     int pageChars(int page, wdl_char* chars, int capacity);
@@ -95,7 +106,8 @@ public:
 
     std::string annotationsJson(int page, bool withText);
     int annotationAt(int page, wdl_point point, float tolerance);
-    void addMarkup(int page, int kind, const wdl_quad* quads, int count, wdl_color color);
+    // replaceLast: instead of the annotation that was added to the page last
+    void addMarkup(int page, int kind, const wdl_quad* quads, int count, wdl_color color, bool replaceLast);
     void addNote(int page, wdl_point position, const char* text, wdl_color color);
     void addFreeText(int page, wdl_rect rect, const char* text, float fontSize, wdl_color color);
     void addInk(int page, const wdl_point* points, int count, float width, wdl_color color);
@@ -105,6 +117,9 @@ public:
     void setAnnotationColor(int page, int index, wdl_color color);
     void setAnnotationLineWidth(int page, int index, float width);
     void setAnnotationFontSize(int page, int index, float size);
+    // Leaves one annotation out of the rendered page, for example while an editor shows it
+    // instead. Lasts until the next edit of the page, undo or reload, or until another is hidden. -1 for none.
+    void hideAnnotation(int page, int index);
 
     bool canUndo();
     bool canRedo();
@@ -121,8 +136,15 @@ public:
 private:
     fz_document* openFile(fz_context* ctx, const std::string& path);
     void adopt(fz_context* ctx, fz_document* fresh);      // replaces the open document
-    fz_display_list* displayList(int page);               // kept reference; the caller drops it
-    fz_stext_page* textPageLocked(fz_context* ctx, int page);
+    // What the page draws, and the annotations and form fields over it. Separate, because only the
+    // second one changes here. Kept references; the caller drops them.
+    fz_display_list* displayList(int page);
+    fz_display_list* annotationList(int page);
+    CachedText* textLocked(fz_context* ctx, int page);
+    const PageText& layoutLocked(fz_context* ctx, int page);
+    const PageText& pictureLocked(fz_context* ctx, int page);
+    const PageText& textAtLocked(fz_context* ctx, int page, wdl_point at);   // one of the two
+    void forgetEdits(fz_context* ctx);   // after undo or redo
     bool hasSignaturesLocked(fz_context* ctx);
     void edit(int page, const char* name, const std::function<void(fz_context*, pdf_page*)>& change);
     void writeAndReplace(fz_context* ctx, const std::string& target, bool incremental);
@@ -137,8 +159,11 @@ private:
     pdf_document* m_pdf = nullptr;
     std::optional<bool> m_labelsReadable;   // checked at the first page label
 
+    // Edits only touch annotations, so only m_annotationLists notices them.
     PageObjects<fz_display_list, fz_drop_display_list> m_lists;
-    PageObjects<fz_stext_page, fz_drop_stext_page> m_texts;
+    PageObjects<fz_display_list, fz_drop_display_list> m_annotationLists;
+    PageObjects<CachedText, dropCachedText> m_texts;
+    int m_hiddenPage = -1, m_hiddenIndex = -1;   // see hideAnnotation()
 };
 
 // The page's pixel box starts at 0,0 and *full gets its size.

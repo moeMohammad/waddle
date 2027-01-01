@@ -37,8 +37,8 @@ typedef enum wdl_markup_kind {
 } wdl_markup_kind;
 
 typedef enum wdl_snap_mode {
-    WDL_SNAP_WORDS = 1,     // FZ_SELECT_WORDS
-    WDL_SNAP_LINES = 2,     // FZ_SELECT_LINES
+    WDL_SNAP_WORDS = 1,
+    WDL_SNAP_LINES = 2,
 } wdl_snap_mode;
 
 // PDF page space, in points. The origin may be non-zero (CropBox).
@@ -111,10 +111,14 @@ WDL_API wdl_status wdl_render(wdl_document* doc, int32_t page, const wdl_render_
 
 // ---- Text --------------------------------------------------------------------------------
 
+// What lies between two points on the page, whatever order the file stores it in. Where there is no
+// text, the lines of writing in the page's picture count, which have quads but nothing to copy.
 // *count gets the number of quads written, at most capacity.
 WDL_API wdl_status wdl_highlight_selection(wdl_document* doc, int32_t page, wdl_point a, wdl_point b,
                                            wdl_quad* quads, int32_t capacity, int32_t* count);
 WDL_API wdl_status wdl_copy_selection(wdl_document* doc, int32_t page, wdl_point a, wdl_point b, char** text);
+// All of the page's text in reading order, and one quad per line. *count as above.
+WDL_API wdl_status wdl_page_text(wdl_document* doc, int32_t page, wdl_quad* quads, int32_t capacity, int32_t* count, char** text);
 WDL_API wdl_status wdl_snap_selection(wdl_document* doc, int32_t page, wdl_point* a, wdl_point* b, int32_t mode);
 
 // Ignores case. A non-zero starts[i] means quads[i] begins a new match.
@@ -141,8 +145,9 @@ WDL_API wdl_status wdl_annotations(wdl_document* doc, int32_t page, int32_t with
 // The topmost annotation at the point, or -1.
 WDL_API wdl_status wdl_annotation_at(wdl_document* doc, int32_t page, wdl_point point, float tolerance, int32_t* index);
 
+// A non-zero replace_last deletes the annotation that was added to the page last, in the same undo step.
 WDL_API wdl_status wdl_add_markup(wdl_document* doc, int32_t page, int32_t kind, const wdl_quad* quads,
-                                  int32_t count, wdl_color color);
+                                  int32_t count, wdl_color color, int32_t replace_last);
 WDL_API wdl_status wdl_add_note(wdl_document* doc, int32_t page, wdl_point position, const char* utf8_text, wdl_color color);
 WDL_API wdl_status wdl_add_free_text(wdl_document* doc, int32_t page, wdl_rect rect, const char* utf8_text,
                                      float font_size, wdl_color color);
@@ -156,6 +161,10 @@ WDL_API wdl_status wdl_move_annotation(wdl_document* doc, int32_t page, int32_t 
 WDL_API wdl_status wdl_set_annotation_color(wdl_document* doc, int32_t page, int32_t index, wdl_color color);
 WDL_API wdl_status wdl_set_annotation_line_width(wdl_document* doc, int32_t page, int32_t index, float width);
 WDL_API wdl_status wdl_set_annotation_font_size(wdl_document* doc, int32_t page, int32_t index, float size);
+
+// Leaves one annotation out of the rendered page until the next edit of the page, undo or reload, or
+// until this is called again. An index of -1 shows them all.
+WDL_API wdl_status wdl_hide_annotation(wdl_document* doc, int32_t page, int32_t index);
 
 WDL_API wdl_status wdl_can_undo(wdl_document* doc, int32_t* can);
 WDL_API wdl_status wdl_can_redo(wdl_document* doc, int32_t* can);

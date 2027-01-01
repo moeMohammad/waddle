@@ -11,7 +11,7 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 - Linux: bold, italic, underlined text, and bulleted and numbered lists in text boxes. Their buttons are in the toolbar while a text box is open or selected, and `Ctrl+B`, `Ctrl+I` and `Ctrl+U` work while you type.
 - Linux: click a highlight, underline or strike-out to remove it or change its color, with the tool that made it or in Select mode.
 - Linux: select text in Select mode and right-click to highlight, underline or strike it out.
-- Linux: scanned pages can be highlighted, underlined and struck out. Waddle finds the lines in the picture. Their text still can't be copied or searched.
+- Linux, Windows: scanned pages can be highlighted, underlined and struck out. Waddle finds the lines in the picture. Their text still can't be copied or searched.
 
 ### Changed
 
@@ -25,9 +25,9 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 
 ### Fixed
 
-- Linux: in many PDFs, highlighting or selecting a few words took text from all over the page, because the file stores its text in another order than it shows it. Now you get the text you drag over, in columns and tables too.
-- Linux: a highlight no longer covers the lines around it, or shrinks to a thin line, in PDFs whose fonts state a wrong height. Very small text is no longer skipped.
-- Linux: the sidebar and the Markdown export show the text that is really under a highlight.
+- Linux, Windows: in many PDFs, highlighting or selecting a few words took text from all over the page, because the file stores its text in another order than it shows it. Now you get the text you drag over, in columns and tables too.
+- Linux, Windows: a highlight no longer covers the lines around it, or shrinks to a thin line, in PDFs whose fonts state a wrong height. Very small text is no longer skipped.
+- Linux, Windows: the sidebar and the Markdown export show the text that is really under a highlight.
 
 ## [0.2.3] - 2026-12-26
 
