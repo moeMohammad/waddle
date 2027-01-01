@@ -141,7 +141,7 @@ enum Preferences {
         case .note: Key.noteColor
         case .textBox: Key.textColor
         case .pen: Key.penColor
-        case .select, .eraser: nil
+        case .hand, .select, .eraser: nil
         }
     }
 

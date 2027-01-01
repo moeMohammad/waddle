@@ -273,7 +273,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate, NSMe
             let t = ToolMode(rawValue: item.tag) ?? .select
             item.state = t == pdfView.tool ? .on : .off
             // Never let a letter key equivalent eat typing in a text field.
-            if window?.firstResponder is NSText { return false }
+            if !t.key.isEmpty, window?.firstResponder is NSText { return false }
             return hasPDF && (pdfView.commentingAllowed || !t.editsAnnotations)
         case #selector(toggleDarkPages(_:)):
             item.state = pdfView.darkPages ? .on : .off

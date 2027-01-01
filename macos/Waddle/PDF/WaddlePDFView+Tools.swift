@@ -3,6 +3,61 @@ import PDFKit
 
 /// Tool handlers: markup, notes, text boxes, pen, eraser, and moving annotations.
 extension WaddlePDFView {
+    // MARK: Hand (pan)
+
+    func beginPan(at p: NSPoint) {
+        pan = (start: p, last: p, dragged: false)
+        NSCursor.closedHand.set()
+    }
+
+    func continuePan(to p: NSPoint) {
+        guard var state = pan else { return }
+        if !state.dragged, hypot(p.x - state.start.x, p.y - state.start.y) >= 3 {
+            state.dragged = true
+        }
+        panScroll(from: state.last, to: p)
+        state.last = p
+        pan = state
+        NSCursor.closedHand.set()
+    }
+
+    private func panScroll(from prev: NSPoint, to current: NSPoint) {
+        guard let scrollView = documentView?.enclosingScrollView else { return }
+        let clipView = scrollView.contentView
+        let prevInClip = clipView.convert(prev, from: self)
+        let currInClip = clipView.convert(current, from: self)
+        var origin = clipView.bounds.origin
+        origin.x -= currInClip.x - prevInClip.x
+        origin.y -= currInClip.y - prevInClip.y
+        let constrained = clipView.constrainBoundsRect(NSRect(origin: origin, size: clipView.bounds.size)).origin
+        clipView.scroll(to: constrained)
+        scrollView.reflectScrolledClipView(clipView)
+    }
+
+    func endPan(at p: NSPoint, event e: NSEvent? = nil, followLinks: Bool = true) {
+        guard let state = pan else { return }
+        pan = nil
+        if followLinks, !state.dragged, (e?.clickCount ?? 1) == 1 {
+            followLink(at: p)
+        }
+        updateHandCursor(at: p)
+    }
+
+    func updateHandCursor(at p: NSPoint) {
+        if tool == .hand {
+            if pan != nil {
+                NSCursor.closedHand.set()
+            } else if linkAnnotation(at: p) != nil {
+                NSCursor.pointingHand.set()
+            } else {
+                NSCursor.openHand.set()
+            }
+        } else {
+            window?.invalidateCursorRects(for: self)
+            toolCursor?.set()
+        }
+    }
+
     // MARK: Hit testing
 
     /// The topmost editable annotation under view point `p`.

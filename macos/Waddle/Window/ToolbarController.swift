@@ -59,10 +59,10 @@ final class ToolbarController: NSObject, NSToolbarDelegate {
                 labels: tools.map(\.title), target: self, action: #selector(toolClicked(_:)))
             group.label = "Tools"
             for (sub, tool) in zip(group.subitems, tools) {
-                sub.toolTip = "\(tool.title) (\(tool.key.uppercased()))"
+                sub.toolTip = tool.key.isEmpty ? tool.title : "\(tool.title) (\(tool.key.uppercased()))"
                 sub.autovalidates = false               // it would enable the tools that `update` disables
             }
-            group.selectedIndex = owner?.tool.rawValue ?? 0
+            group.selectedIndex = owner?.tool.rawValue ?? ToolMode.select.rawValue
             toolGroup = group
             return group
         case ID.color:

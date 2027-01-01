@@ -18,6 +18,7 @@ final class WaddlePDFView: PDFView {
             drag = nil
             stroke = nil
             band = nil
+            pan = nil
             overlay.reset()
             selected = nil
             window?.invalidateCursorRects(for: self)
@@ -87,6 +88,7 @@ final class WaddlePDFView: PDFView {
     }
 
     var drag: (start: NSPoint, original: NSRect, moved: Bool)?
+    var pan: (start: NSPoint, last: NSPoint, dragged: Bool)?
     var stroke: ActiveStroke?
     var band: (page: PDFPage, start: NSPoint)?
     var erased: [AnnotationEditor.Removed] = []
@@ -345,6 +347,7 @@ final class WaddlePDFView: PDFView {
         if mods.isEmpty {
             if e.keyCode == 53 {                                           // Esc
                 registerInterruptedGesture()
+                pan = nil
                 if stroke != nil {
                     stroke = nil
                     overlay.clearStroke()
@@ -375,8 +378,9 @@ final class WaddlePDFView: PDFView {
 
     // MARK: Cursor
 
-    private var toolCursor: NSCursor? {
+    var toolCursor: NSCursor? {
         switch tool {
+        case .hand: pan != nil ? .closedHand : .openHand
         case .highlight, .underline, .strikeOut: .iBeam
         case .pen, .textBox: .crosshair
         case .note, .eraser: .arrow
@@ -389,6 +393,10 @@ final class WaddlePDFView: PDFView {
     }
 
     override func mouseMoved(with e: NSEvent) {
+        if tool == .hand {
+            updateHandCursor(at: convert(e.locationInWindow, from: nil))
+            return
+        }
         super.mouseMoved(with: e)
         toolCursor?.set()
     }
@@ -399,6 +407,8 @@ final class WaddlePDFView: PDFView {
         window?.makeFirstResponder(self)
         let p = convert(e.locationInWindow, from: nil)
         switch tool {
+        case .hand:
+            beginPan(at: p)
         case .select:
             if !beginAnnotationDrag(at: p, event: e) {
                 selected = nil
@@ -424,6 +434,8 @@ final class WaddlePDFView: PDFView {
     override func mouseDragged(with e: NSEvent) {
         let p = convert(e.locationInWindow, from: nil)
         switch tool {
+        case .hand:
+            continuePan(to: p)
         case .select:
             if drag != nil { continueAnnotationDrag(to: p) } else { super.mouseDragged(with: e) }
         case .highlight, .underline, .strikeOut:
@@ -440,7 +452,10 @@ final class WaddlePDFView: PDFView {
     }
 
     override func mouseUp(with e: NSEvent) {
+        let p = convert(e.locationInWindow, from: nil)
         switch tool {
+        case .hand:
+            endPan(at: p, event: e)
         case .select:
             if drag != nil { endAnnotationDrag() } else { super.mouseUp(with: e) }
         case .highlight, .underline, .strikeOut:
@@ -455,6 +470,22 @@ final class WaddlePDFView: PDFView {
         case .note:
             break
         }
+    }
+
+    override func otherMouseDown(with e: NSEvent) {
+        guard e.buttonNumber == 2 else { super.otherMouseDown(with: e); return }
+        window?.makeFirstResponder(self)
+        beginPan(at: convert(e.locationInWindow, from: nil))
+    }
+
+    override func otherMouseDragged(with e: NSEvent) {
+        guard e.buttonNumber == 2, pan != nil else { super.otherMouseDragged(with: e); return }
+        continuePan(to: convert(e.locationInWindow, from: nil))
+    }
+
+    override func otherMouseUp(with e: NSEvent) {
+        guard e.buttonNumber == 2, pan != nil else { super.otherMouseUp(with: e); return }
+        endPan(at: convert(e.locationInWindow, from: nil), followLinks: false)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

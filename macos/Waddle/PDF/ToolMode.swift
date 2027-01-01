@@ -1,8 +1,9 @@
 enum ToolMode: Int, CaseIterable {
-    case select, highlight, underline, strikeOut, note, textBox, pen, eraser
+    case hand, select, highlight, underline, strikeOut, note, textBox, pen, eraser
 
     var title: String {
         switch self {
+        case .hand: "Hand"
         case .select: "Select"
         case .highlight: "Highlight"
         case .underline: "Underline"
@@ -16,6 +17,7 @@ enum ToolMode: Int, CaseIterable {
 
     var symbolName: String {
         switch self {
+        case .hand: "hand.raised"
         case .select: "cursorarrow"
         case .highlight: "highlighter"
         case .underline: "underline"
@@ -27,9 +29,10 @@ enum ToolMode: Int, CaseIterable {
         }
     }
 
-    /// The single-letter shortcut, active unless a text field has focus.
+    /// The single-letter shortcut, active unless a text field has focus. Empty when the tool has none.
     var key: String {
         switch self {
+        case .hand: ""
         case .select: "s"
         case .highlight: "h"
         case .underline: "u"
@@ -41,10 +44,13 @@ enum ToolMode: Int, CaseIterable {
         }
     }
 
-    static func forKey(_ key: String) -> ToolMode? { allCases.first { $0.key == key } }
+    static func forKey(_ key: String) -> ToolMode? {
+        guard !key.isEmpty else { return nil }
+        return allCases.first { $0.key == key }
+    }
 
     /// Tools that create or remove annotations, disabled when the PDF forbids commenting.
-    var editsAnnotations: Bool { self != .select }
+    var editsAnnotations: Bool { self != .hand && self != .select }
 
-    var hasColor: Bool { self != .select && self != .eraser }
+    var hasColor: Bool { self != .hand && self != .select && self != .eraser }
 }

@@ -325,6 +325,10 @@ final class FeatureTests: XCTestCase {
                 with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: win.windowNumber,
                 context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0)))
         }
+        let handItem = try XCTUnwrap(menu.items.first { $0.tag == ToolMode.hand.rawValue })
+        XCTAssertEqual(handItem.keyEquivalent, "")
+        XCTAssertNil(ToolMode.forKey(""))
+
         for (letter, tool) in [("s", ToolMode.select), ("h", .highlight), ("u", .underline), ("k", .strikeOut),
                                ("n", .note), ("t", .textBox), ("p", .pen), ("e", .eraser)] {
             let item = try XCTUnwrap(menu.items.first { $0.tag == tool.rawValue })
@@ -892,6 +896,126 @@ final class FeatureTests: XCTestCase {
                 XCTAssertEqual(opened, [])
             }
         }
+    }
+
+    // MARK: Hand (pan) tool
+
+    @MainActor func testHandToolPansAndFollowsLinks() throws {
+        let pdf = TestPDF.blank(pages: 4)
+        let page0 = try XCTUnwrap(pdf.page(at: 0))
+        let linkRect = NSRect(x: 100, y: 500, width: 160, height: 40)
+        let link = PDFAnnotation(bounds: linkRect, forType: .link, withProperties: nil)
+        link.action = PDFActionURL(url: URL(string: "https://example.com")!)
+        page0.addAnnotation(link)
+
+        let (doc, view, _) = try open(pdf)
+        let docPage0 = try XCTUnwrap(doc.pdf?.page(at: 0))
+        view.displayMode = .singlePageContinuous
+        view.zoomMode = .custom
+        view.autoScales = false
+        view.scaleFactor = 2.0
+        view.layoutSubtreeIfNeeded()
+        view.go(to: docPage0)
+        view.layoutSubtreeIfNeeded()
+
+        let scrollView = try XCTUnwrap(view.documentView?.enclosingScrollView)
+        let clipView = scrollView.contentView
+
+        func mouse(_ type: NSEvent.EventType, at p: NSPoint, button: Int = 0, clicks: Int = 1) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(
+                with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: 0,
+                windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0,
+                clickCount: clicks, pressure: type == .leftMouseUp || type == .otherMouseUp ? 0 : 1))
+        }
+
+        // Hand tool metadata and cursor.
+        XCTAssertFalse(ToolMode.hand.editsAnnotations)
+        XCTAssertFalse(ToolMode.hand.hasColor)
+        view.tool = .hand
+        XCTAssertEqual(view.tool, .hand)
+        XCTAssertEqual(view.toolCursor, .openHand)
+
+        // Move to a middle position so both horizontal and vertical panning have room.
+        let maxX = max(0, (view.documentView?.frame.width ?? 0) - clipView.bounds.width)
+        let maxY = max(0, (view.documentView?.frame.height ?? 0) - clipView.bounds.height)
+        XCTAssertGreaterThan(maxX, 100)
+        XCTAssertGreaterThan(maxY, 200)
+        let midOrigin = NSPoint(x: maxX / 2, y: maxY / 2)
+        clipView.scroll(to: midOrigin)
+        scrollView.reflectScrolledClipView(clipView)
+
+        // Dragging in Hand tool pans the scroll view 1:1 with the cursor and uses the closed-hand cursor.
+        let start = NSPoint(x: 300, y: 300)
+        let end = NSPoint(x: 240, y: 380)   // drag left 60 pt, up 80 pt
+        let startPage = try XCTUnwrap(view.page(for: start, nearest: true))
+        let grabbedInPage = view.convert(start, to: startPage)
+        view.mouseDown(with: try mouse(.leftMouseDown, at: start))
+        XCTAssertNotNil(view.pan)
+        XCTAssertEqual(view.toolCursor, .closedHand)
+        view.mouseDragged(with: try mouse(.leftMouseDragged, at: end))
+        view.mouseUp(with: try mouse(.leftMouseUp, at: end))
+        XCTAssertNil(view.pan)
+        XCTAssertEqual(view.toolCursor, .openHand)
+
+        let movedInView = view.convert(grabbedInPage, from: startPage)
+        XCTAssertEqual(movedInView.x, end.x, accuracy: 1.5, "grabbed page point follows cursor horizontally 1:1")
+        XCTAssertEqual(movedInView.y, end.y, accuracy: 1.5, "grabbed page point follows cursor vertically 1:1")
+
+        // Plain click on a link in Hand tool follows the link; dragging across it does not.
+        view.go(to: docPage0)
+        view.layoutSubtreeIfNeeded()
+        var opened: [URL] = []
+        view.openExternalURL = { opened.append($0) }
+        let linkCenter = view.convert(NSPoint(x: linkRect.midX, y: linkRect.midY), from: docPage0)
+
+        view.mouseDown(with: try mouse(.leftMouseDown, at: linkCenter))
+        view.mouseUp(with: try mouse(.leftMouseUp, at: linkCenter))
+        XCTAssertEqual(opened.map(\.absoluteString), ["https://example.com"])
+
+        // Double click does not follow the link a second time.
+        opened = []
+        view.mouseDown(with: try mouse(.leftMouseDown, at: linkCenter, clicks: 2))
+        view.mouseUp(with: try mouse(.leftMouseUp, at: linkCenter, clicks: 2))
+        XCTAssertEqual(opened, [])
+
+        // Dragging from a link pans instead of following it.
+        opened = []
+        let dragEnd = NSPoint(x: linkCenter.x, y: linkCenter.y + 40)
+        view.mouseDown(with: try mouse(.leftMouseDown, at: linkCenter))
+        view.mouseDragged(with: try mouse(.leftMouseDragged, at: dragEnd))
+        view.mouseUp(with: try mouse(.leftMouseUp, at: dragEnd))
+        XCTAssertEqual(opened, [])
+
+        // Middle-mouse drag pans in Select mode without following links.
+        view.tool = .select
+        clipView.scroll(to: midOrigin)
+        scrollView.reflectScrolledClipView(clipView)
+        let midPage = try XCTUnwrap(view.page(for: start, nearest: true))
+        let midGrabbed = view.convert(start, to: midPage)
+        let mDown = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .otherMouseDown, location: view.convert(start, to: nil), modifierFlags: [], timestamp: 0,
+            windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        let mDrag = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .otherMouseDragged, location: view.convert(end, to: nil), modifierFlags: [], timestamp: 0,
+            windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        let mUp = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .otherMouseUp, location: view.convert(end, to: nil), modifierFlags: [], timestamp: 0,
+            windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
+        if mDown.buttonNumber == 2 {
+            view.otherMouseDown(with: mDown)
+            view.otherMouseDragged(with: mDrag)
+            view.otherMouseUp(with: mUp)
+            let midMoved = view.convert(midGrabbed, from: midPage)
+            XCTAssertEqual(midMoved.x, end.x, accuracy: 1.5)
+            XCTAssertEqual(midMoved.y, end.y, accuracy: 1.5)
+        }
+
+        // Esc in Hand tool returns to Select tool.
+        view.tool = .hand
+        view.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+            characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53)))
+        XCTAssertEqual(view.tool, .select)
     }
 }
 
