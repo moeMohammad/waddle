@@ -247,6 +247,7 @@ private slots:
     void selectionFollowsThePage_data();
     void selectionFollowsThePage();
     void selectionAcrossPages();
+    void selectionInScans_data();
     void selectionInScans();
     void highlightShowsWhileDragging();
     void clickedMarkupCanBeRemoved();
@@ -3059,9 +3060,18 @@ void WaddleTests::selectionAcrossPages()
     QCOMPARE(doc->annotations(0).size(), 1);
 }
 
+void WaddleTests::selectionInScans_data()
+{
+    QTest::addColumn<int>("turn");
+    QTest::newRow("upright") << 0;
+    QTest::newRow("lines run down the page") << 90;
+    QTest::newRow("lines run up the page") << -90;
+}
+
 // A page that is only a picture, and not quite straight.
 void WaddleTests::selectionInScans()
 {
+    QFETCH(int, turn);
     QImage scan(1654, 2339, QImage::Format_RGB32);   // A4 at 200 dpi
     scan.fill(QColor(238, 235, 228));
     {
@@ -3083,25 +3093,36 @@ void WaddleTests::selectionInScans()
         w.setResolution(72);
         w.setPageSize(QPageSize(QPageSize::A4));
         w.setPageMargins({});
+        if (turn) w.setPageOrientation(QPageLayout::Landscape);
         QPainter p(&w);
-        p.drawImage(QRectF(0, 0, 595, 842), scan);
+        p.drawImage(turn ? QRectF(0, 0, 842, 595) : QRectF(0, 0, 595, 842), turn ? scan.transformed(QTransform().rotate(turn)) : scan);
     }
     auto doc = openDoc(path);
-    const auto quads = doc->highlightSelection(0, QPointF(55, 128), QPointF(300, 163));   // rows 2 to 4
+    // From the upright page to the turned one.
+    const QTransform onPage = turn > 0   ? QTransform(0, 1, -1, 0, 842, 0)
+                              : turn < 0 ? QTransform(0, -1, 1, 0, 0, 595)
+                                         : QTransform();
+    const auto at = [&](double x, double y) { return onPage.map(QPointF(x, y)); };
+    const auto upright = [&](const QuadF& q) {
+        const QTransform back = onPage.inverted();
+        return QRectF(back.map(q.ul), back.map(q.lr));   // the corners must be the right ones, for underlines
+    };
+    const auto quads = doc->highlightSelection(0, at(55, 128), at(300, 163));   // rows 2 to 4
     QCOMPARE(quads.size(), 3);
     for (int i = 0; i < 3; ++i) {
-        const QRectF r = quads[i].bounds();
+        const QRectF r = upright(quads[i]);
         QVERIFY2(std::abs(r.center().y() - (129 + 16 * i + 1.5)) < 3.5, qPrintable(QString::number(r.center().y())));
         QVERIFY(r.left() > 50 && r.left() < 66 && r.right() > 200 && r.right() < 300);
         QVERIFY(r.height() > 8 && r.height() < 18);
     }
-    QVERIFY(doc->copySelection(0, QPointF(55, 128), QPointF(300, 163)).isEmpty());
-    QPointF a(100, 97), b = a;
+    QVERIFY(doc->copySelection(0, at(55, 128), at(300, 163)).isEmpty());
+    QPointF a = at(100, 97), b = a;
     doc->snapSelection(0, a, b, FZ_SELECT_WORDS);   // "scanned"
     const auto word = doc->highlightSelection(0, a, b);
     QCOMPARE(word.size(), 1);
-    QVERIFY2(word[0].bounds().width() > 35 && word[0].bounds().width() < 60, qPrintable(QString::number(word[0].bounds().width())));
-    QVERIFY(doc->highlightSelection(0, QPointF(55, 800), QPointF(56, 800)).size() <= 1);
+    const double width = upright(word[0]).width();
+    QVERIFY2(width > 35 && width < 60, qPrintable(QString::number(width)));
+    QVERIFY(doc->highlightSelection(0, at(55, 800), at(56, 800)).size() <= 1);
 }
 
 void WaddleTests::highlightShowsWhileDragging()

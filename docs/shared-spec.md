@@ -34,7 +34,7 @@ Waddle is one product built as separate native apps that share no code. This fil
 | Highlight, underline, strike-out | Yes | Yes | Yes |
 | Select and mark what is dragged over, whatever order the file stores it in (see [Marking text](#marking-text)) | Yes | PDFKit decides | Yes |
 | Select and mark text across pages | Yes | PDFKit decides | No, one page at a time |
-| Mark text on scanned pages | Yes | No | Yes |
+| Mark text on scanned pages | Yes | No | Yes, except scans turned by 90° |
 | Highlight, underline or strike out selected text from its context menu | Yes | No | Yes |
 | Click a highlight to remove it or change its colour | Yes | No, with Delete or the context menu | Yes |
 | Sticky notes, text boxes | Yes | Yes | Yes |
@@ -146,7 +146,7 @@ How highlighting, underlining and striking out work, where the feature table say
 - Beside the text, the line at the height of the pointer counts. A drag goes on to another column only once it reaches it.
 - A drag can go on to other pages. It then takes the rest of the first page, all of the pages between, and the last page down to the pointer. In the margin above or below the text of a page there is nothing of it yet. Each page gets its own annotation, and all of them are one undo step.
 - There is one quad per line in `/QuadPoints`, about as high as the font size, whatever height the font states.
-- On a page without text, or away from it, the lines of writing in the page's picture are marked instead. Nothing is recognised as text, so there is nothing to copy or quote.
+- On a page without text, or away from it, the lines of writing in the page's picture are marked instead. The lines can also run up or down the page, as in a landscape page scanned upright. Nothing is recognised as text, so there is nothing to copy or quote.
 - With the select tool, the context menu of selected text has **Highlight**, **Underline** and **Strike Out** after Copy. They use the colours of those tools, are one undo step each, and end the selection. Formats that can't be annotated don't have them.
 - A click on a highlight, underline or strike-out, with one of their tools or the select tool, opens a small bar next to it with six colours and **Remove Highlight** (or Underline, Strike-out). Delete removes it too, and Esc or a click elsewhere closes the bar. A click never marks anything, and a double click on marked text doesn't mark it again.
 - The text quoted in the annotation list and the export is what is under the quads.

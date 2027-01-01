@@ -19,6 +19,7 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 - Windows: the mouse cursor hides during a presentation while the mouse isn't moving.
 - Linux: select, copy, highlight, underline and strike out text across pages in one drag.
 - Linux, Windows: scanned pages can be highlighted, underlined and struck out. Waddle finds the lines in the picture. Their text still can't be copied or searched.
+- Linux: that also works on scans that are turned by 90° on the page.
 
 ### Changed
 

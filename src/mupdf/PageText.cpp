@@ -613,13 +613,105 @@ std::vector<Blob> findBlobs(const QImage& gray, double scale)
     }
     return blobs;
 }
+
+// Whether the lines run down or up the page, as in a landscape page scanned upright: letters are
+// closer to the next one in their line than to the line above or below.
+bool linesAreTurned(const std::vector<Blob>& blobs, double scale)
+{
+    constexpr double kReach = 20;   // points
+    std::vector<Blob> letters;
+    for (const Blob& b : blobs) {
+        const double size = std::max(b.width(), b.height()) / scale;
+        if (b.pixels >= 4 && size >= 3 && size <= 60) letters.push_back(b);
+    }
+    if (letters.size() > 20000) return false;   // noise
+    std::sort(letters.begin(), letters.end(), [](const Blob& a, const Blob& b) { return a.x0 < b.x0; });
+    const size_t n = letters.size();
+    std::vector<double> aside(n, kReach * scale), below(n, kReach * scale);   // the nearest one
+    for (size_t i = 0; i < n; ++i) {
+        const Blob& a = letters[i];
+        for (size_t j = i + 1; j < n && letters[j].x0 <= a.x1 + kReach * scale; ++j) {
+            const Blob& b = letters[j];
+            const double x = overlap(a.x0, a.x1 + 1, b.x0, b.x1 + 1), y = overlap(a.y0, a.y1 + 1, b.y0, b.y1 + 1);
+            const auto note = [&](std::vector<double>& nearest, double gap) {
+                nearest[i] = std::min(nearest[i], std::max(gap, 0.0));
+                nearest[j] = std::min(nearest[j], std::max(gap, 0.0));
+            };
+            if (y >= 0.5 * std::min(a.height(), b.height())) note(aside, -x);
+            if (x >= 0.5 * std::min(a.width(), b.width())) note(below, -y);
+        }
+    }
+    int across = 0, along = 0;
+    for (size_t i = 0; i < n; ++i) {
+        across += aside[i] < below[i];
+        along += below[i] < aside[i];
+    }
+    return along > 2 * across;
+}
+
+// Which way up the lines are, from the boxes in them, sorted from left to right:
+// - Full stops and commas are at the bottom, in most scripts. Unlike the dot of an i, they have no
+//   letter above them.
+// - More letters reach above the small ones, like b and d, than below, like p. Not in Cyrillic or Arabic.
+// - More lines begin at the same place than end there. Not in Arabic or Hebrew.
+bool isUpsideDown(const std::vector<std::vector<QRectF>>& rows)
+{
+    int low = 0, high = 0, above = 0, below = 0, starts = 0, ends = 0;
+    std::vector<QRectF> lines;
+    for (const std::vector<QRectF>& row : rows) {
+        QRectF line;
+        for (const QRectF& box : row) line |= box;
+        lines.push_back(line);
+        const auto isLetter = [&line](const QRectF& box) { return box.height() > 0.35 * line.height(); };
+        std::vector<double> tops, bottoms;
+        for (const QRectF& box : row) {
+            if (!isLetter(box)) continue;
+            tops.push_back(box.top());
+            bottoms.push_back(box.bottom());
+        }
+        const double top = median(tops), bottom = median(bottoms), out = 0.15 * (bottom - top);
+        double read = std::numeric_limits<double>::lowest();   // how far the boxes before reach
+        for (size_t i = 0; i < row.size(); ++i) {
+            const QRectF& box = row[i];
+            if (isLetter(box)) {
+                const bool up = box.top() < top - out, down = box.bottom() > bottom + out;
+                above += up && !down;   // brackets do both
+                below += down && !up;
+            } else if (box.left() >= read && (i + 1 == row.size() || row[i + 1].left() >= box.right())) {
+                low += box.center().y() > bottom - 2 * out;
+                high += box.center().y() < top + 2 * out;
+            }
+            read = std::max(read, box.right());
+        }
+    }
+    std::sort(lines.begin(), lines.end(), [](const QRectF& a, const QRectF& b) { return a.top() < b.top(); });
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const double height = lines[i].height();
+        for (size_t j = i + 1; j < lines.size() && lines[j].top() < lines[i].top() + 3 * height; ++j) {
+            if (lines[j].top() < lines[i].top() + 0.6 * height) continue;
+            const bool start = std::abs(lines[j].left() - lines[i].left()) < 0.15 * height;
+            const bool end = std::abs(lines[j].right() - lines[i].right()) < 0.15 * height;
+            starts += start && !end;
+            ends += end && !start;
+        }
+    }
+    const auto lean = [](int a, int b) { return (a - b) / (a + b + 3.0); };   // -1 to 1, near 0 if there are few
+    return 2.5 * lean(low, high) + lean(above, below) + lean(starts, ends) < 0;
+}
 }
 
 PageText::PageText(const QImage& gray, double scale, QPointF origin, const PageText& known)
     : m_picture(true)
 {
+    std::vector<Blob> blobs = findBlobs(gray, scale);
+    // Turned lines are read as if they ran up the page. That is, along x after this.
+    const bool turned = linesAreTurned(blobs, scale);
+    const QPointF right = turned ? QPointF(0, -1) : QPointF(1, 0), down = turned ? QPointF(1, 0) : QPointF(0, 1);
+    if (turned)
+        for (Blob& b : blobs) b = {-b.y1 - 1, b.x0, -b.y0 - 1, b.x1, b.pixels};
+
     std::vector<Blob> letters, dots;
-    for (const Blob& b : findBlobs(gray, scale)) {
+    for (const Blob& b : blobs) {
         const double w = b.width() / scale, h = b.height() / scale;
         if (b.pixels < 4 || h > 60 || w > 250 || w > 25 * h) continue;   // dust, pictures, rules
         (h >= 3 ? letters : dots).push_back(b);
@@ -661,24 +753,43 @@ PageText::PageText(const QImage& gray, double scale, QPointF origin, const PageT
     }
     const double slope = slopes.size() < 3 ? 0 : median(slopes);
     const double angle = std::abs(slope) < 0.002 || std::abs(slope) > 0.2 ? 0 : std::atan(slope);
-    m_directions = {QPointF(std::cos(angle), std::sin(angle))};
+    m_directions = {right * std::cos(angle) + down * std::sin(angle)};
 
     const auto toBox = [&](const Blob& b) {
-        const QPointF middle = toFrame(origin + QPointF(b.x0 + b.x1 + 1, b.y0 + b.y1 + 1) / (2 * scale), 0);
+        const QPointF middle =
+            toFrame(origin + (right * (b.x0 + b.x1 + 1) + down * (b.y0 + b.y1 + 1)) / (2 * scale), 0);
         const QPointF half(b.width() / (2 * scale), b.height() / (2 * scale));
         return QRectF(middle - half, middle + half);
     };
     std::vector<QRectF> marks;   // dots, commas and dashes: part of a line, but not enough for one
-    for (const Blob& b : dots) marks.push_back(toBox(b));
-    for (const std::vector<Blob>& row : rows) {
+    const auto findMarks = [&] {
+        marks.clear();
+        for (const Blob& b : dots) marks.push_back(toBox(b));
+    };
+    const auto boxesOf = [&](const std::vector<Blob>& row) {   // from left to right
         QRectF bounds;
-        for (const Blob& b : row) bounds |= toBox(b);
         std::vector<QRectF> boxes;
-        for (const Blob& b : row) boxes.push_back(toBox(b));
+        for (const Blob& b : row) {
+            boxes.push_back(toBox(b));
+            bounds |= boxes.back();
+        }
         const double reach = 0.5 * bounds.height();
         for (const QRectF& m : marks)
             if (bounds.adjusted(-reach, 0, reach, 0).contains(m.center())) boxes.push_back(m);
         std::sort(boxes.begin(), boxes.end(), [](const QRectF& a, const QRectF& b) { return a.left() < b.left(); });
+        return std::pair(bounds, boxes);
+    };
+    findMarks();
+    if (turned) {
+        std::vector<std::vector<QRectF>> lines;
+        for (const std::vector<Blob>& row : rows) lines.push_back(boxesOf(row).second);
+        if (isUpsideDown(lines)) {
+            m_directions[0] = -m_directions[0];
+            findMarks();
+        }
+    }
+    for (const std::vector<Blob>& row : rows) {
+        const auto [bounds, boxes] = boxesOf(row);
         const double pad = 0.08 * bounds.height(), top = bounds.top() - pad, bottom = bounds.bottom() + pad;
         Line line;
         for (const QRectF& box : boxes) {

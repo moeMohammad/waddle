@@ -20,7 +20,7 @@ Differences between the apps are listed in [docs/shared-spec.md](docs/shared-spe
 - Marking text as on Linux (see [Marking text](docs/shared-spec.md#marking-text)):
   - Check PDFs that store their text in another order than they show it, two columns, and fonts with a wrong height. PDFKit chooses the text and the height of the marks there. If it gets them wrong, choose by position, as `PageText` does on Linux.
   - The selection in the tool's colour while dragging. PDFKit shows it in the system's selection colour.
-  - Marking lines on scanned pages (`PageText` finds them on Linux). Check first whether macOS's own text recognition already makes them selectable.
+  - Marking lines on scanned pages, also those turned by 90° inside the page (`PageText` finds them on Linux). Check first whether macOS's own text recognition already makes them selectable.
   - **Highlight**, **Underline** and **Strike Out** in the context menu of text selected with the select tool. `pageMenu` in `WaddlePDFView` is the place, and `commitMarkup` already marks the current selection.
   - A click on a highlight, underline or strike-out opens a bar with colours and Remove, with their tools too. Now that takes the select tool and Delete.
 - Smooth drawing as on Linux (see [Pen](docs/shared-spec.md#pen)):
@@ -36,8 +36,9 @@ Differences between the apps are listed in [docs/shared-spec.md](docs/shared-spe
 
 ## Linux
 
-- Marking text: scans turned by 90° inside the page aren't recognised.
+Nothing open.
 
 ## Windows
 
 - Selecting and marking text across pages, as on Linux (see [Marking text](docs/shared-spec.md#marking-text)). A selection ends at the page's edge. `SelectionController` and `PageText::onFrom` and `upTo` do it on Linux, and `Document::addMarkup` marks several pages in one undo step.
+- Marking lines on scans that are turned by 90° inside the page, as on Linux (`linesAreTurned` and `isUpsideDown` in `PageText.cpp`).
