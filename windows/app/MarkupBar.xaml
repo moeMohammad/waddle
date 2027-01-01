@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Waddle.MarkupBar"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Border
+        Padding="4"
+        Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+        BorderBrush="{ThemeResource SurfaceStrokeColorDefaultBrush}"
+        BorderThickness="1"
+        CornerRadius="{ThemeResource OverlayCornerRadius}">
+        <StackPanel Orientation="Horizontal" Spacing="2">
+            <StackPanel x:Name="Colors" Orientation="Horizontal" />
+            <!--  The page keeps the focus, so that Delete and Escape still work.  -->
+            <Button
+                x:Name="RemoveButton"
+                Padding="8,4"
+                AllowFocusOnInteraction="False"
+                Background="Transparent"
+                BorderThickness="0"
+                Click="OnRemove"
+                IsTabStop="False">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon FontSize="14" Glyph="&#xE74D;" />
+                    <TextBlock x:Name="RemoveLabel" />
+                </StackPanel>
+            </Button>
+        </StackPanel>
+    </Border>
+</UserControl>

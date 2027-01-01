@@ -18,6 +18,14 @@ public sealed partial class DocumentView
     private const double ClickBoxLines = 2.2;
     private const double ClickBoxCharacters = 16;
 
+    private const double MarkupBarDistance = 16;   // leaves the line that was clicked in view
+    private const double MarkupBarMargin = 4;
+
+    private MarkupBar? _markupBar;          // made when first needed
+    private PagePoint _markupBarAt;         // where the mark was clicked
+    private int _markedPage = -1;           // where a double click marked a word, and the page's version since then
+    private long _markedVersion;
+
     private AnnotationInfo? _selectedAnnotation;
     private int _selectedPage = -1;
     private bool _moving;
@@ -66,20 +74,60 @@ public sealed partial class DocumentView
 
     // ---- Markup and notes ----------------------------------------------------------------
 
-    private void AddMarkupFromSelection()
-    {
-        if (HasTextSelection) MarkSelection(_tool);
-        else ClearSelection();
-    }
-
-    private void MarkSelection(ToolMode tool)
+    /// <param name="replaceLast">Takes the place of the annotation that was added to the page last.</param>
+    /// <returns>False if there is no text to mark, or it failed.</returns>
+    private bool MarkSelection(ToolMode tool, bool replaceLast = false)
     {
         var page = _selectionPage;
         var quads = _selectionQuads;
         ClearSelection();
-        if (Edit(page, () => _document.AddMarkup(page, tool.MarkupKind(), quads, RgbColor.Parse(tool.Color()))))
-            _recentMarks.AddRange(MarkupLook(page, tool, quads));
+        if (quads.Length == 0) return false;
+        if (!Edit(page, () => _document.AddMarkup(page, tool.MarkupKind(), quads, RgbColor.Parse(tool.Color()), replaceLast))) return false;
+        if (replaceLast && _recentMarks.Count > 0) _recentMarks.RemoveAll(mark => mark.Page == page && mark.Version == _markedVersion);
+        _recentMarks.AddRange(MarkupLook(page, tool, quads));
+        return true;
     }
+
+    /// <summary>Selects a highlight, underline or strike-out, and shows a bar there to change or remove it.</summary>
+    private void OpenMarkup(int page, int index, PagePoint at)
+    {
+        SelectAnnotation(page, index);
+        if (_selectedAnnotation is not { } markup) return;
+        if (_markupBar == null) {
+            _markupBar = new MarkupBar();
+            _markupBar.RemoveClicked += DeleteSelectedAnnotation;
+            _markupBar.ColorChosen += color => {
+                if (_selectedAnnotation is not { } selected) return;
+                var (markedPage, place) = (_selectedPage, _markupBarAt);
+                if (Edit(markedPage, () => _document.SetAnnotationColor(markedPage, selected.Index, RgbColor.Parse(color))))
+                    OpenMarkup(markedPage, selected.Index, place);
+            };
+            _markupBar.SizeChanged += (_, _) => PositionMarkupBar();
+            Overlay.Children.Add(_markupBar);
+        }
+        _markupBarAt = at;
+        _markupBar.Show(RemoveText(markup.Type), markup.Color);
+        _markupBar.Visibility = Visibility.Visible;
+        PositionMarkupBar();
+    }
+
+    private void PositionMarkupBar()
+    {
+        if (_markupBar is not { Visibility: Visibility.Visible } bar || _selectedPage < 0) return;
+        var (x, y) = Transform(_selectedPage).ToView(_markupBarAt);
+        var left = Math.Clamp(x - bar.ActualWidth / 2, MarkupBarMargin, Math.Max(MarkupBarMargin, ViewportWidth - bar.ActualWidth - MarkupBarMargin));
+        var above = y - MarkupBarDistance - bar.ActualHeight;
+        Canvas.SetLeft(bar, left);
+        Canvas.SetTop(bar, above >= MarkupBarMargin ? above : y + MarkupBarDistance);
+    }
+
+    /// <summary>What to call deleting an annotation of this type.</summary>
+    private static string RemoveText(int type) => type switch {
+        AnnotationType.Highlight => "Remove Highlight",
+        AnnotationType.Underline or AnnotationType.Squiggly => "Remove Underline",
+        AnnotationType.StrikeOut => "Remove Strike-out",
+        _ => "Delete Annotation",
+    };
 
     private async Task CreateNoteAsync(int page, PagePoint point)
     {
@@ -91,22 +139,37 @@ public sealed partial class DocumentView
 
     // ---- Selecting and moving ------------------------------------------------------------
 
-    private bool TrySelectAnnotation(int page, PagePoint point, bool moveOnly = true)
+    /// <summary>Selects what was pressed, and starts moving it. The text under a mark stays selectable: the
+    /// first click only opens its bar, and then it can be moved.</summary>
+    private bool TryGrabAnnotation(int page, PagePoint point)
     {
         if (!IsPdf) return false;
         var index = AnnotationAt(page, point, HitToleranceDips);
         if (index < 0) return false;
-
-        var alreadySelected = _selectedPage == page && _selectedAnnotation?.Index == index;
-        if (!alreadySelected) SelectAnnotation(page, index);
+        if (_selectedPage != page || _selectedAnnotation?.Index != index) {
+            if (IsMarkup(page, index)) {
+                _pressedMarkup = index;
+                return false;
+            }
+            SelectAnnotation(page, index);
+        }
         if (_selectedAnnotation == null) return false;
         ClearSelection();
-        if (moveOnly && _selectedAnnotation.Movable) {
+        if (_selectedAnnotation.Movable) {
             _moving = true;
             _moveStart = point;
             _moveDelta = default;
         }
         return true;
+    }
+
+    private bool IsMarkup(int page, int index)
+    {
+        try {
+            return Array.Exists(_document.GetAnnotations(page), item => item.Index == index && AnnotationType.IsMarkup(item.Type));
+        } catch (EngineException) {
+            return false;
+        }
     }
 
     /// <returns>The topmost annotation's index, or -1.</returns>
@@ -125,6 +188,7 @@ public sealed partial class DocumentView
         _selectedAnnotation = null;
         _moving = false;
         _moveDelta = default;
+        if (_markupBar != null) _markupBar.Visibility = Visibility.Collapsed;
         if (page >= 0 && index >= 0) {
             _selectedAnnotation = Array.Find(_document.GetAnnotations(page), item => item.Index == index);
             if (_selectedAnnotation != null) _selectedPage = page;
@@ -163,6 +227,7 @@ public sealed partial class DocumentView
         var delta = _moveDelta;
         _moveDelta = default;
         if (!_dragged) {   // just a click on it
+            if (_selectedAnnotation is { } clicked && AnnotationType.IsMarkup(clicked.Type)) OpenMarkup(_selectedPage, clicked.Index, _moveStart);
             if (_selectedAnnotation?.Type == AnnotationType.Text) _ = EditSelectedAsync();
             PageCanvas.Invalidate();
             return;
@@ -196,7 +261,7 @@ public sealed partial class DocumentView
         if (selected.Type == AnnotationType.FreeText)
             Add(menu, "Font Size…", () => _ = ChangeFontSizeAsync(page, index, selected.FontSize));
         menu.Items.Add(new MenuFlyoutSeparator());
-        Add(menu, "Delete", () => DeleteAnnotation(page, index));
+        Add(menu, RemoveText(selected.Type), () => DeleteAnnotation(page, index));
     }
 
     private async Task ChangeColorAsync(int page, int index, string current)

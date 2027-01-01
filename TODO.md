@@ -51,7 +51,5 @@ Differences between the apps are listed in [docs/shared-spec.md](docs/shared-spe
   - Bold, italic, underline, bulleted and numbered lists, with toolbar buttons that only show while a box is open or selected, and `Ctrl+B`, `Ctrl+I`, `Ctrl+U` while typing. They go in `/RC` and `/DS` as the spec says (`RichText` on Linux reads, writes and measures them). Until then, changing the text, color or size of a formatted box from Linux removes its formatting, because MuPDF's setters delete `/RC`. After an undo, MuPDF's font cache must be cleared (`forgetEmbeddedFonts` on Linux), or the next formatted box is garbled.
   - One undo step for everything changed while the box was open. Removing all the text deletes the box.
   - Text that looks the same while typing as on the page, in a box that grows with it. A click beside the box only finishes it.
-- Marking text as on Linux (see [Marking text](docs/shared-spec.md#marking-text)):
-  - A click on a highlight, underline or strike-out opens a bar with colours and Remove (`MarkupBar` on Linux), with their tools too.
 - MuPDF 1.26 crashes (in `flush_actualtext`) when it reads the text of `shaper-demo.pdf` from TeX Live's luaotfload, so searching or selecting there would end the app. The cause isn't known yet. Report it, and check newer versions.
 - Polish: a resizable sidebar, remembering the window size, hiding the cursor during presentations, and a way to cancel a print.

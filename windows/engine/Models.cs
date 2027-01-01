@@ -86,6 +86,9 @@ public static class AnnotationType
     public const int StrikeOut = 11;
     public const int Ink = 15;
 
+    /// <summary>Highlights and the like, which have quads on lines of text.</summary>
+    public static bool IsMarkup(int type) => type is Highlight or Underline or Squiggly or StrikeOut;
+
     public static string DisplayName(int type) => type switch {
         Highlight => "Highlight",
         Underline => "Underline",

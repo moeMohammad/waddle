@@ -386,6 +386,7 @@ public sealed partial class DocumentView : UserControl, IDisposable
         HorizontalBar.Value = _scrollX;
         _updatingBars = false;
         PositionTextEditor();
+        PositionMarkupBar();
         if (_inkPage >= 0) InkCanvas.Invalidate();
 
         var page = currentPage ?? _layout.PageAtCentre(_scrollY - OffsetY, ViewportHeight);

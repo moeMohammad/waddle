@@ -99,6 +99,7 @@ windows/
     DocumentView.Annotations.cs  markup, notes, pen, eraser, text boxes, move, delete
     Sidebar.xaml*              thumbnails, outline, bookmarks, annotation list
     SearchBar.xaml*            the find bar
+    MarkupBar.xaml*            the bar at a clicked highlight, underline or strike-out: colours and Remove
     PresentationWindow.cs      full-screen presentation
     DocumentPrinter.cs         modern Windows print dialog with live print preview via Win2D
     Dialogs.cs                 every dialog; queues them, because WinUI can only show one
@@ -163,6 +164,12 @@ The rules are in `core/src/MuContext.h`: never `return` out of `fz_try`, don't k
 - Anything that runs on a page change runs during scrolling, so it must not wait for the document lock. `DocumentTab.CanUndo` and `CanRedo` are cached for that reason.
 - `PagesAhead` renders beyond the visible pages, so a glide reaches sharp pages. It waits until the visible pages are sharp, so zooming and resizing don't render neighbours at sizes that are only passed through. It also stops at what fits in `BitmapCache` beside the visible pages, or the images would push each other out and rendering would never end.
 - The current page is the one in the middle of the view, except after `GoToPage`: then it's the page asked for, until the user scrolls. Otherwise a short page would never be the current one, and reopening a file would move ahead each time.
+
+### Clicks on a page
+- `Press`, `Move` and `Release` in `DocumentView.Input.cs` hold the pointer logic, without pointer events, so the test driver can call them.
+- Pressing a highlight, underline or strike-out doesn't grab it, because the text under it must stay selectable. A click opens the `MarkupBar` (`OpenMarkup`), and after that it can be dragged. Other annotations can be dragged at once.
+- The bar's buttons take no focus, so Delete and Esc still reach the page.
+- With a marking tool, a double click marks the word and a triple click replaces that with the line, in one undo step each.
 
 ### The pen
 - `UpdateInk` smooths the whole stroke again for each new point, in screen pixels. The same line is stored when the pen is lifted, so don't smooth it again there. How it is smoothed is in [shared-spec.md](shared-spec.md#pen).

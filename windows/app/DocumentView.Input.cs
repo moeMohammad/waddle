@@ -35,6 +35,9 @@ public sealed partial class DocumentView
     private Point _lastClickPosition;
     private int _clickCount;
     private string? _pressedLink;
+    private int _pressedMarkup = -1;   // the mark under the press, which a click opens
+    private bool _selectedByClicks;    // the press was a double or triple click on text
+    private bool _replaceMark;         // the word that the double click has marked
 
     // Text selection, on one page at a time.
     private int _selectionPage = -1;
@@ -43,6 +46,10 @@ public sealed partial class DocumentView
     private Quad[] _selectionQuads = [];
     private string? _selectionText;   // only when it's the whole page
     private bool _selecting;
+
+#if DEBUG
+    internal string TestSelectedText => HasTextSelection ? _selectionText ?? _document.CopySelection(_selectionPage, _selectionStart, _selectionEnd) : "";
+#endif
 
     public bool HasTextSelection => _selectionQuads.Length > 0;
 
@@ -233,23 +240,16 @@ public sealed partial class DocumentView
     private void PressOnPage(int page, PagePoint point)
     {
         _pressedLink = null;
+        _pressedMarkup = -1;
+        if (_clickCount >= 2 && TrySelectByClicks(page, point)) return;
         if (_tool == ToolMode.Select) {
             if (LinkAt(page, point) is { } link) {
                 _pressedLink = link.Uri;
                 return;
             }
-            if (TrySelectAnnotation(page, point)) return;
-        }
-
-        if (_clickCount >= 2 && !_tool.IsMarkup()) {
-            var mode = _clickCount == 2 ? SnapMode.Words : SnapMode.Lines;
-            try {
-                var (a, b) = _document.SnapSelection(page, point, point, mode);
-                SetSelection(page, a, b);
-            } catch (EngineException) {
-                ClearSelection();
-            }
-            return;
+            if (TryGrabAnnotation(page, point)) return;
+        } else if (AnnotationAt(page, point, HitToleranceDips) is >= 0 and var index && IsMarkup(page, index)) {
+            _pressedMarkup = index;
         }
 
         ClearAnnotationSelection();
@@ -257,6 +257,27 @@ public sealed partial class DocumentView
         _selecting = true;
         _selectionPage = page;
         _selectionStart = _selectionEnd = point;
+    }
+
+    /// <summary>A double click selects the word, and a triple click the line. With a marking tool they are marked on release.</summary>
+    /// <returns>False if this isn't a click on text, such as on a note.</returns>
+    private bool TrySelectByClicks(int page, PagePoint point)
+    {
+        // The first click has opened the mark there. Marking it again would only make it darker.
+        if (_tool.IsMarkup() && _selectedPage == page) return true;
+        if (_tool == ToolMode.Select && _selectedPage == page && _selectedAnnotation is { } selected && !AnnotationType.IsMarkup(selected.Type)) return false;
+        if (_tool == ToolMode.Select && LinkAt(page, point) != null) return false;
+        ClearAnnotationSelection();
+        try {
+            var (a, b) = _document.SnapSelection(page, point, point, _clickCount == 2 ? SnapMode.Words : SnapMode.Lines);
+            SetSelection(page, a, b);
+        } catch (EngineException) {
+            ClearSelection();
+        }
+        _selectedByClicks = true;
+        // The double click has marked the word: the line takes its place.
+        _replaceMark = _clickCount > 2 && page == _markedPage && _versions[page] == _markedVersion;
+        return true;
     }
 
     private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
@@ -290,6 +311,7 @@ public sealed partial class DocumentView
             _moveDelta = new PagePoint(at.X - _moveStart.X, at.Y - _moveStart.Y);
             PageCanvas.Invalidate();
         } else if (_selecting) {
+            if (!_dragged) return;
             SetSelection(_selectionPage, _selectionStart, PointOnPage(_selectionPage, position));
         } else if (_tool == ToolMode.Eraser && PageAt(position) is { } hit) {
             EraseAt(hit.Page, hit.Point);
@@ -328,7 +350,16 @@ public sealed partial class DocumentView
             if (!_dragged && PageAt(position) is { } hit) _ = CreateNoteAsync(hit.Page, hit.Point);
         } else if (_selecting) {
             _selecting = false;
-            if (_tool.IsMarkup()) AddMarkupFromSelection();
+            var page = _selectionPage;
+            if (_tool.IsMarkup()) MarkSelection(_tool);
+            else if (!HasTextSelection) ClearSelection();
+            if (!_dragged && _pressedMarkup >= 0) OpenMarkup(page, _pressedMarkup, PointOnPage(page, position));
+        } else if (_selectedByClicks) {
+            _selectedByClicks = false;
+            if (_tool.IsMarkup()) {
+                var page = _selectionPage;
+                (_markedPage, _markedVersion) = MarkSelection(_tool, _replaceMark) ? (page, _versions[page]) : (-1, 0);
+            }
         } else if (_pressedLink is { } link && !_dragged) {
             _ = FollowLinkAsync(link);
         }
@@ -427,21 +458,29 @@ public sealed partial class DocumentView
         if (PageAt(position) is not { } hit) return false;
         var menu = new MenuFlyout();
 
-        if (TrySelectAnnotation(hit.Page, hit.Point, moveOnly: false)) {
-            AddAnnotationMenu(menu);
-        } else if (HasTextSelection) {
+        if (HasTextSelection) {
             Add(menu, "Copy", CopySelection);
             if (IsPdf) {
                 menu.Items.Add(new MenuFlyoutSeparator());
-                Add(menu, "Highlight", () => MarkSelection(ToolMode.Highlight));
-                Add(menu, "Underline", () => MarkSelection(ToolMode.Underline));
-                Add(menu, "Strike Out", () => MarkSelection(ToolMode.StrikeOut));
+                Add(menu, "Highlight", () => MarkFromMenu(ToolMode.Highlight));
+                Add(menu, "Underline", () => MarkFromMenu(ToolMode.Underline));
+                Add(menu, "Strike Out", () => MarkFromMenu(ToolMode.StrikeOut));
             }
-        } else {
-            return false;
         }
+        if (IsPdf && AnnotationAt(hit.Page, hit.Point, HitToleranceDips) is >= 0 and var index) {
+            SelectAnnotation(hit.Page, index);
+            if (menu.Items.Count > 0) menu.Items.Add(new MenuFlyoutSeparator());
+            AddAnnotationMenu(menu);
+        }
+        if (menu.Items.Count == 0) return false;
         menu.ShowAt(PageCanvas, position);
         return true;
+    }
+
+    private void MarkFromMenu(ToolMode tool)
+    {
+        ClearAnnotationSelection();
+        MarkSelection(tool);
     }
 
     private static void Add(MenuFlyout menu, string text, Action action)
