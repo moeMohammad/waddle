@@ -38,7 +38,7 @@ Waddle is one product built as separate native apps that share no code. This fil
 | Click a highlight to remove it or change its colour | Yes | No, with Delete or the context menu | No, with Delete or the context menu |
 | Sticky notes, text boxes | Yes | Yes | Yes |
 | Pen with stylus pressure, eraser | Yes | Yes | Yes |
-| Pen line smoothed while drawing, no page flicker after a stroke (see [Pen](#pen)) | Yes | No | No |
+| Pen line smoothed while drawing, no page flicker after a stroke (see [Pen](#pen)) | Yes | No | Yes |
 | Select, move and delete annotations | Yes | Yes | Yes |
 | Change colour, line width or font size of an existing annotation | Yes | Yes | Yes |
 | Edit an existing text box in place, by clicking it with the text box tool | Yes | Yes | No, the tool makes a new box; a dialog edits the text |
@@ -149,7 +149,7 @@ How highlighting, underlining and striking out work, currently on Linux only whe
 
 ### Pen
 
-How drawing works, currently on Linux only where the feature table says so:
+How drawing works, where the feature table says so:
 
 - The line under the pen is already the smoothed one, in its final colour and width. Lifting the pen doesn't change it.
 - Nothing else on the page changes when a stroke or text markup is added: the page stays sharp, and the new annotation is there from the first moment.

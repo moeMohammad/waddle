@@ -1050,43 +1050,141 @@ public class NavigationHistoryTests
 
 public class InkSmoothingTests
 {
-    [Fact]
-    public void ASinglePointBecomesADot()
-    {
-        var tap = new PagePoint(5, 5);
-        var dot = InkSmoothing.Smooth([tap]);
+    private static double Distance(PagePoint a, PagePoint b) => Math.Sqrt(Math.Pow(a.X - b.X, 2) + Math.Pow(a.Y - b.Y, 2));
 
-        Assert.Equal(2, dot.Length);
-        Assert.Equal(tap, dot[0]);
-        Assert.NotEqual(tap, dot[1]);   // a line without any length wouldn't show
-        Assert.Equal(tap.X, dot[1].X, 0.5f);
-        Assert.Equal(tap.Y, dot[1].Y, 0.5f);
+    private static PagePoint OnCircle(double angle) => new((float)(100 + 60 * Math.Cos(angle)), (float)(100 + 60 * Math.Sin(angle)));
+
+    /// <summary>A circle on whole pixels, as a slow mouse gives it.</summary>
+    private static List<PagePoint> RawCircle()
+    {
+        var raw = new List<PagePoint>();
+        for (var i = 0; i <= 300; ++i) {
+            var exact = OnCircle(i * 0.02);
+            var point = new PagePoint(MathF.Round(exact.X), MathF.Round(exact.Y));
+            if (raw.Count == 0 || raw[^1] != point) raw.Add(point);
+        }
+        return raw;
+    }
+
+    /// <summary>How far the line is from the circle at most. The ends stay on whole pixels.</summary>
+    private static double Roughness(IReadOnlyList<PagePoint> line) =>
+        line.Skip(10).SkipLast(10).Max(point => Math.Abs(Distance(point, new PagePoint(100, 100)) - 60));
+
+    /// <summary>The angles between each two pieces of the line, in degrees.</summary>
+    private static double[] Bends(PagePoint[] line)
+    {
+        var bends = new double[line.Length - 2];
+        for (var i = 1; i + 1 < line.Length; ++i) {
+            var turn = Math.Atan2(line[i + 1].Y - line[i].Y, line[i + 1].X - line[i].X) - Math.Atan2(line[i].Y - line[i - 1].Y, line[i].X - line[i - 1].X);
+            bends[i - 1] = Math.IEEERemainder(turn, 2 * Math.PI) * 180 / Math.PI;
+        }
+        return bends;
     }
 
     [Fact]
-    public void SmoothingKeepsTheEnds()
+    public void JitterGoesAndTheEndsStay()
     {
-        PagePoint[] points = [new(0, 0), new(10, 40), new(20, 0), new(30, 40), new(40, 0)];
-        var smoothed = InkSmoothing.Smooth(points);
+        var raw = RawCircle();
+        var line = InkSmoothing.Smooth(raw, 1);
+        Assert.True(Roughness(line) < 0.6 * Roughness(raw));
+        // A circle bends the same everywhere, so what changes from point to point is wobble.
+        var bends = Bends(line)[10..^10];
+        Assert.True(bends.Zip(bends.Skip(1), (a, b) => Math.Abs(a - b)).Average() < 0.6);
+        Assert.Equal((raw[0], raw[^1]), (line[0], line[^1]));
+    }
 
-        Assert.Equal(points[0], smoothed[0]);
-        Assert.Equal(points[4], smoothed[4]);
-        Assert.Equal(new PagePoint(10, 20), smoothed[1]);
+    [Fact]
+    public void AFastPenGivesACurveNotAPolygon()
+    {
+        var line = InkSmoothing.Smooth([.. Enumerable.Range(0, 13).Select(i => OnCircle(i * 0.5))], 1);
+        Assert.All(Bends(line), bend => Assert.InRange(bend, -6, 6));
+    }
+
+    [Fact]
+    public void ANewPointOnlyChangesTheEndOfTheLine()
+    {
+        var raw = RawCircle();
+        var line = InkSmoothing.Smooth(raw, 1);
+        var shorter = InkSmoothing.Smooth(raw[..^1], 1);
+        Assert.Equal(shorter[..^30], line[..(shorter.Length - 30)]);
+    }
+
+    [Fact]
+    public void FarFewerPointsGiveTheSameLine()
+    {
+        var line = InkSmoothing.Smooth(RawCircle(), 1);
+        var stored = InkSmoothing.Simplify(line, 0.05);
+        Assert.True(stored.Length < line.Length / 2);
+        Assert.Equal((line[0], line[^1]), (stored[0], stored[^1]));
+        Assert.All(line, point => Assert.True(stored.Zip(stored.Skip(1), (a, b) => {
+            var (x, y) = (b.X - a.X, b.Y - a.Y);
+            var fraction = Math.Clamp(((point.X - a.X) * x + (point.Y - a.Y) * y) / (x * x + y * y), 0, 1);
+            return Distance(point, new PagePoint(a.X + x * fraction, a.Y + y * fraction));
+        }).Min() < 0.051));
+    }
+
+    [Fact]
+    public void SmallLettersKeepTheirSize()
+    {
+        var loops = Enumerable.Range(0, 200).Select(i => new PagePoint((float)(i * 0.3 + 4 * Math.Cos(i * 0.25)), (float)(4 * Math.Sin(i * 0.25))));
+        var line = InkSmoothing.Smooth([.. loops], 1);
+        Assert.True(line.Max(point => point.Y) - line.Min(point => point.Y) > 0.88 * 8);
     }
 
     [Fact]
     public void ShortStrokesAreLeftAlone()
     {
-        PagePoint[] points = [new(0, 0), new(10, 40), new(20, 0)];
-        Assert.Equal(points, InkSmoothing.Smooth(points));
+        Assert.Equal([new(1, 2)], InkSmoothing.Smooth([new(1, 2)], 1));
+        Assert.Equal([new(1, 2)], InkSmoothing.Smooth([new(1, 2), new(1, 2), new(1, 2)], 1));
+        Assert.Equal([new(1, 2), new(5, 2)], InkSmoothing.Smooth([new(1, 2), new(5, 2)], 1));
+    }
+
+    [Fact]
+    public void ASinglePointBecomesADot()
+    {
+        var dot = InkSmoothing.Simplify([new(10, 20)], 0.05);
+        Assert.Equal(2, dot.Length);
+        Assert.Equal(new PagePoint(10, 20), dot[0]);
+        Assert.True(Distance(dot[0], dot[1]) < 0.2);
     }
 
     [Fact]
     public void PressureSetsTheWidthWithinLimits()
     {
-        Assert.Equal(2, InkSmoothing.Width(2, 0.5));
-        Assert.Equal(0.6, InkSmoothing.Width(2, 0), 6);
-        Assert.Equal(4, InkSmoothing.Width(2, 1));
+        Assert.Equal(2, InkSmoothing.Width(2, 0.5), 3);   // a mouse
+        Assert.Equal(0.6, InkSmoothing.Width(2, 0), 3);
+        Assert.Equal(4, InkSmoothing.Width(2, 1), 3);
+    }
+}
+
+public class ImageVersionsTests
+{
+    private static RenderRequest Request(long version, int page = 0) => new(1, page, new PageBounds(0, 0, 612, 792), 1, 0, false, Version: version);
+
+    [Fact]
+    public void TheNewestImageStandsInForTheNextOne()
+    {
+        var versions = new ImageVersions();
+        Assert.Null(versions.Newest(Request(5)));
+        Assert.True(versions.Add(Request(5), out var outdated));
+        Assert.Null(outdated);
+        Assert.Equal(Request(5), versions.Newest(Request(9)));
+        Assert.Null(versions.Newest(Request(9, page: 1)));
+        Assert.Null(versions.Newest(Request(9) with { Scale = 2 }));
+
+        Assert.True(versions.Add(Request(9), out outdated));
+        Assert.Equal(Request(5), outdated);
+    }
+
+    [Fact]
+    public void ALateRenderDoesntReplaceANewerOne()
+    {
+        var versions = new ImageVersions();
+        Assert.True(versions.Add(Request(9), out _));
+        Assert.False(versions.Add(Request(5), out _));
+        Assert.Equal(Request(9), versions.Newest(Request(9)));
+        Assert.True(versions.Add(Request(9), out var outdated));   // the same again, after the cache had dropped it
+        Assert.Null(outdated);
     }
 }
 
@@ -1312,6 +1410,50 @@ public class PageTransformTests
         Assert.True(transform.Contains(100, 50));
         Assert.False(transform.Contains(99, 50));
         Assert.False(transform.Contains(500, 650));
+    }
+
+    /// <summary>Where the edges of the red square are in the image, to a part of a pixel.</summary>
+    private static double Edge(RenderedImage image, bool across, bool start)
+    {
+        var (length, lines) = across ? (image.Width, image.Height) : (image.Height, image.Width);
+        for (var k = 0; k < lines; k += 10) {
+            var line = new double[length];   // how red each pixel is
+            for (var i = 0; i < length; ++i) {
+                var (x, y) = across ? (i, k) : (k, i);
+                line[i] = (255 - image.Pixels[(y * image.Width + x) * 4]) / 255.0;
+            }
+            if (line.Max() < 1) continue;
+            var inside = Array.IndexOf(line, 1);
+            return start ? inside - line[..inside].Sum() : inside + line[inside..].Sum();
+        }
+        throw new InvalidOperationException("no square");
+    }
+
+    [Theory]
+    [InlineData(0, 1.337)]
+    [InlineData(90, 1.337)]
+    [InlineData(180, 1.337)]
+    [InlineData(270, 1.337)]
+    [InlineData(0, 0.913)]
+    [InlineData(90, 0.913)]
+    [InlineData(180, 0.913)]
+    [InlineData(270, 0.913)]
+    public void WhatIsDrawnOverTheImageFitsToAPartOfAPixel(int rotation, double scale)
+    {
+        const double dpiScale = 1.5;
+        using var folder = new TempFolder();
+        using var document = PdfDocument.Open(folder.Write("a.pdf", TestPdf.Create([(401, 303)])));
+        var bounds = document.GetPageBounds(0);
+        var image = document.Render(new RenderRequest(document.Uid, 0, bounds, scale * dpiScale, rotation, false));
+        var transform = PageTransform.OfImage(bounds, rotation, scale, dpiScale, 10.4, 20.9);
+
+        var a = transform.ToView(new PagePoint(TestPdf.SquareX, 303 - TestPdf.SquareY));
+        var b = transform.ToView(new PagePoint(TestPdf.SquareX + TestPdf.SquareSize, 303 - TestPdf.SquareY - TestPdf.SquareSize));
+        var (left, top) = (Math.Round(10.4 * dpiScale), Math.Round(20.9 * dpiScale));   // where the image is drawn
+        Assert.Equal(left + Edge(image, across: true, start: true), Math.Min(a.X, b.X) * dpiScale, 0.1);   // the image has 17 shades across an edge
+        Assert.Equal(left + Edge(image, across: true, start: false), Math.Max(a.X, b.X) * dpiScale, 0.1);   // the image has 17 shades across an edge
+        Assert.Equal(top + Edge(image, across: false, start: true), Math.Min(a.Y, b.Y) * dpiScale, 0.1);   // the image has 17 shades across an edge
+        Assert.Equal(top + Edge(image, across: false, start: false), Math.Max(a.Y, b.Y) * dpiScale, 0.1);   // the image has 17 shades across an edge
     }
 
     [Fact]

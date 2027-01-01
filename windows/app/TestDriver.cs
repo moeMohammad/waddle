@@ -12,6 +12,16 @@ namespace Waddle;
 /// Release build that gets installed. Each line sent to the pipe is one command, with positions as
 /// fractions of a page:
 ///   drag PAGE X0 Y0 X1 Y1
+///   press PAGE X Y       the start of a drag, to look at it halfway: then move, then release PAGE X Y
+///   right PAGE X Y       opens the context menu there
+///   tool PAGE NAME       picks a tool, such as Pen
+///   zoom PAGE FACTOR     dark PAGE 1|0    rotate PAGE DEGREES    undo PAGE    redo PAGE
+///   idle PAGE            replies with idle, or with busy while a page image is being rendered or drawn
+///   visible PAGE         replies with the part of the page that is in view: X0 Y0 X1 Y1
+///   draws PAGE           replies with how often the pages were drawn and the largest part of the ink canvas drawn at
+///                        once, and starts again at 0
+///   then PAGE FILE COMMAND...   runs that command, then saves what the view shows at once, before anything new has rendered
+///   save PAGE FILE       saves what the view shows
 ///   click PAGE X Y
 ///   move PAGE X Y
 ///   glide PAGE DIPS      starts a smooth scroll
@@ -72,6 +82,48 @@ internal static class TestDriver
         double Number(int i) => double.Parse(parts[i], System.Globalization.CultureInfo.InvariantCulture);
 
         switch (parts[0]) {
+        case "then":
+            var reply = Run(window, string.Join(' ', parts[3..]));
+            _ = view.TestCaptureAsync(parts[2]);
+            return reply;
+        case "save":
+            _ = view.TestCaptureAsync(parts[2]);
+            break;
+        case "tool":
+            window.TestTool(Enum.Parse<ToolMode>(parts[2]));
+            break;
+        case "zoom":
+            view.TestZoom(Number(2));
+            break;
+        case "dark":
+            view.SetDarkPages(Number(2) != 0);
+            break;
+        case "rotate":
+            view.Rotate(int.Parse(parts[2]));
+            break;
+        case "undo":
+            window.TestUndo(redo: false);
+            break;
+        case "redo":
+            window.TestUndo(redo: true);
+            break;
+        case "idle":
+            return view.TestIsIdle ? "idle" : "busy";
+        case "visible":
+            return view.TestVisiblePart(page);
+        case "draws":
+            var draws = $"pages={view.TestPageDraws} ink={view.TestLargestInkShare:F4}";
+            (view.TestPageDraws, view.TestLargestInkShare) = (0, 0);
+            return draws;
+        case "press":
+            view.Press(view.ViewPosition(page, Number(2), Number(3)), false, Pressure);
+            break;
+        case "release":
+            view.Release(view.ViewPosition(page, Number(2), Number(3)));
+            break;
+        case "right":
+            view.ShowContextMenu(view.ViewPosition(page, Number(2), Number(3)));
+            break;
         case "click": {
             var at = view.ViewPosition(page, Number(2), Number(3));
             view.Press(at, false, Pressure);

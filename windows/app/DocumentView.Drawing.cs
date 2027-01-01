@@ -34,11 +34,28 @@ public sealed partial class DocumentView
         if (args.Reason != CanvasCreateResourcesReason.FirstTime) _generation.Advance();
     }
 
-    private void OnDraw(CanvasControl sender, CanvasDrawEventArgs args)
+    private void OnDraw(CanvasControl sender, CanvasDrawEventArgs args) => Draw(args.DrawingSession, sender.Dpi / 96);
+
+#if DEBUG
+    /// <summary>Whether every visible page has been drawn from its current image.</summary>
+    internal bool TestIsIdle => _testDrawn && _inFlight.Count == 0;
+    private bool _testDrawn;
+
+    /// <summary>Saves what the next frame will show of the pages, without waiting for anything that still renders.</summary>
+    internal async Task TestCaptureAsync(string path)
+    {
+        using var target = new CanvasRenderTarget(PageCanvas, (float)ViewportWidth, (float)ViewportHeight, PageCanvas.Dpi);
+        using (var session = target.CreateDrawingSession()) {
+            session.Clear(PageCanvas.ClearColor);
+            Draw(session, PageCanvas.Dpi / 96);
+        }
+        await target.SaveAsync(path, CanvasBitmapFileFormat.Png);
+    }
+#endif
+
+    private void Draw(CanvasDrawingSession session, float dpiScale)
     {
         if (_layout == null) return;
-        var session = args.DrawingSession;
-        var dpiScale = sender.Dpi / 96;
         var top = _scrollY - OffsetY;
         var (first, last) = _layout.VisibleRange(top, top + ViewportHeight);
 
@@ -53,7 +70,11 @@ public sealed partial class DocumentView
             ready &= DrawPage(session, page, dpiScale, ref room);
             DrawPageOverlays(session, page);
         }
-        DrawLiveStroke(session);
+        if (_strokePage < 0) HideInk();   // the page has the stroke now
+#if DEBUG
+        ++TestPageDraws;
+        _testDrawn = ready;
+#endif
 
         // Render ahead too, so scrolling reaches pages that are already sharp. Not before the visible
         // pages are done: while the zoom changes, that work would be for sizes that are never shown.
@@ -91,16 +112,32 @@ public sealed partial class DocumentView
         }
 
         room -= PdfDocument.ImageBytes(width, height);
-        if (BitmapCache.Sharp(request) is { } sharp) {
-            // Pixel for pixel, so nothing is resampled.
-            var size = new Rect(x, y, sharp.SizeInPixels.Width / dpiScale, sharp.SizeInPixels.Height / dpiScale);
-            session.DrawImage(sharp, size, sharp.Bounds, 1, CanvasImageInterpolation.NearestNeighbor);
-            return true;
-        }
-        DrawFallback(session, request, destination);
+        // After an edit, the image from before it stays until the new one is there.
+        var (sharp, version) = NewestImage(request);
+        if (sharp != null) DrawSharp(session, sharp, x, y, dpiScale);
+        else DrawFallback(session, request, destination);
+        DrawMarks(session, page, version, sharp, destination);
+        ForgetMarks(page, version);
+        if (version == request.Version) return true;
         Request(request, RenderPriority.Visible, dpiScale);
         return _failed.Contains(request);   // a page that can't render mustn't hold up the others
     }
+
+    /// <summary>The sharp image of this version of the page, or of an older one. The version is 0 if there is none.</summary>
+    private (CanvasBitmap? Image, long Version) NewestImage(RenderRequest request)
+    {
+        if (BitmapCache.Sharp(request) is { } exact) return (exact, request.Version);
+        return _imageVersions.Newest(request) is { } newest && BitmapCache.Sharp(newest) is { } image ? (image, newest.Version) : (null, 0);
+    }
+
+    /// <summary>Pixel for pixel, so nothing is resampled.</summary>
+    private static void DrawSharp(CanvasDrawingSession session, CanvasBitmap image, double x, double y, double dpiScale)
+    {
+        var size = new Rect(x, y, image.SizeInPixels.Width / dpiScale, image.SizeInPixels.Height / dpiScale);
+        session.DrawImage(image, size, image.Bounds, 1, CanvasImageInterpolation.NearestNeighbor);
+    }
+
+    private void ForgetMarks(int page, long version) => _recentMarks.RemoveAll(mark => mark.Page == page && mark.Version <= version);
 
     /// <summary>The page's last image, scaled, so it doesn't flash white while the new one renders.</summary>
     private static void DrawFallback(CanvasDrawingSession session, RenderRequest request, Rect destination)
@@ -114,12 +151,11 @@ public sealed partial class DocumentView
     {
         room -= PdfDocument.ImageBytes(TileBaseSize, TileBaseSize);
         var baseRequest = whole with { Scale = whole.Scale * TileBaseSize / Math.Max(width, height) };
-        if (BitmapCache.Sharp(baseRequest) is { } image)
-            session.DrawImage(image, destination, image.Bounds, 1, CanvasImageInterpolation.Linear);
-        else {
-            DrawFallback(session, baseRequest, destination);
-            Request(baseRequest, RenderPriority.Visible, dpiScale);
-        }
+        var (image, baseVersion) = NewestImage(baseRequest);
+        if (image != null) session.DrawImage(image, destination, image.Bounds, 1, CanvasImageInterpolation.Linear);
+        else DrawFallback(session, baseRequest, destination);
+        if (baseVersion != whole.Version) Request(baseRequest, RenderPriority.Visible, dpiScale);
+        var oldest = whole.Version;
 
         var visibleLeft = Math.Max(0, -x * dpiScale);
         var visibleTop = Math.Max(0, -y * dpiScale);
@@ -131,15 +167,17 @@ public sealed partial class DocumentView
                 var tile = new PixelRect(column * TileSize, row * TileSize, TileSize, TileSize);
                 var request = whole with { Tile = tile };
                 room -= PdfDocument.ImageBytes(TileSize, TileSize);
-                if (BitmapCache.Sharp(request) is { } bitmap) {
-                    var size = new Rect(x + tile.X / dpiScale, y + tile.Y / dpiScale,
-                                        bitmap.SizeInPixels.Width / dpiScale, bitmap.SizeInPixels.Height / dpiScale);
-                    session.DrawImage(bitmap, size, bitmap.Bounds, 1, CanvasImageInterpolation.NearestNeighbor);
-                } else {
-                    Request(request, RenderPriority.Visible, dpiScale);
-                }
+                var (left, top) = (x + tile.X / dpiScale, y + tile.Y / dpiScale);
+                var (bitmap, version) = NewestImage(request);
+                if (bitmap != null) DrawSharp(session, bitmap, left, top, dpiScale);
+                var (tileWidth, tileHeight) = request.OutputSize();
+                DrawMarks(session, whole.Page, bitmap != null ? version : baseVersion, bitmap,
+                          new Rect(left, top, tileWidth / dpiScale, tileHeight / dpiScale));
+                if (version != request.Version) Request(request, RenderPriority.Visible, dpiScale);
+                oldest = Math.Min(oldest, version);
             }
         }
+        ForgetMarks(whole.Page, oldest);
     }
 
     private void DrawPageOverlays(CanvasDrawingSession session, int page)
@@ -151,7 +189,7 @@ public sealed partial class DocumentView
             foreach (var quad in Search.Matches[index].Quads) FillQuad(session, transform, quad, color);
         }
 
-        if (_selectionPage == page)
+        if (_selectionPage == page && !_tool.IsMarkup())   // DrawMarks shows it otherwise
             foreach (var quad in _selectionQuads) FillQuad(session, transform, quad, s_selection);
 
         if (_selectedAnnotation is { } selected && _selectedPage == page) {
@@ -187,28 +225,6 @@ public sealed partial class DocumentView
         session.DrawRectangle(new Rect(left, top, width, height), s_outline, 1.5f, style);
     }
 
-    private void DrawLiveStroke(CanvasDrawingSession session)
-    {
-        if (_strokePage < 0) return;
-        var transform = Transform(_strokePage);
-        using var builder = new CanvasPathBuilder(session);
-        var first = transform.ToView(_stroke[0]);
-        builder.BeginFigure((float)first.X, (float)first.Y);
-        foreach (var point in _stroke.Skip(1)) {
-            var (x, y) = transform.ToView(point);
-            builder.AddLine((float)x, (float)y);
-        }
-        builder.EndFigure(CanvasFigureLoop.Open);
-        using var geometry = CanvasGeometry.CreatePath(builder);
-        using var style = new CanvasStrokeStyle {
-            StartCap = CanvasCapStyle.Round,
-            EndCap = CanvasCapStyle.Round,
-            LineJoin = CanvasLineJoin.Round,
-        };
-        var width = InkSmoothing.Width(App.Settings.Tools.PenWidth, StrokePressure) * _zoom * PageLayout.DipsPerPoint;
-        session.DrawGeometry(geometry, ToColor(ToolMode.Pen.Color()), (float)Math.Max(1, width), style);
-    }
-
     private void Prepare(int page, double dpiScale, ref long room)
     {
         var request = PageRequest(page, dpiScale);
@@ -237,6 +253,9 @@ public sealed partial class DocumentView
     private void OnRendered(RenderRequest request, RenderedImage? image, float dpi)
     {
         _inFlight.Remove(request);
+#if DEBUG
+        _testDrawn = false;
+#endif
         if (_disposed) return;
         if (image == null) {
             _failed.Add(request);   // don't ask again on every paint
@@ -244,7 +263,10 @@ public sealed partial class DocumentView
             return;
         }
         if (!PageCanvas.ReadyToDraw) return;
-        BitmapCache.Add(request, image, PageCanvas, dpi);
+        if (_imageVersions.Add(request, out var outdated)) {
+            BitmapCache.Add(request, image, PageCanvas, dpi);
+            if (outdated is { } old) BitmapCache.Remove(old);
+        }
         PageCanvas.Invalidate();
     }
 

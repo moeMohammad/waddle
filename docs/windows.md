@@ -82,7 +82,8 @@ windows/
     AppSettings.cs             settings.json: per-file state, recent files, session, tool options, update check
     Updates.cs                 update feed, version compare, notes, SHA256SUMS, download and checks, install helper
     NavigationHistory.cs       back and forward
-    InkSmoothing.cs            pen stroke smoothing and pressure
+    InkSmoothing.cs            the smooth line of a pen stroke, the points it needs, and pressure
+    ImageVersions.cs           the newest image of each page, which stays on screen after an edit
     SmoothScroller.cs          the easing behind smooth scrolling
     PrintJob.cs                a GDI printer job (fallback and headless print tests)
     PrintLayout.cs             page fitting and custom page-range expansion for printing
@@ -93,6 +94,7 @@ windows/
     DocumentTab.xaml*          one tab: save, Save As, prompts, reload on change, export, bookmarks
     DocumentView.xaml.cs       layout, scrolling, zoom, navigation
     DocumentView.Drawing.cs    rendering, tiles, overlays
+    DocumentView.Marks.cs      pen strokes and text markup drawn by Waddle until the page's image has them
     DocumentView.Input.cs      pointer and keyboard input, selection, links, cursors
     DocumentView.Annotations.cs  markup, notes, pen, eraser, text boxes, move, delete
     Sidebar.xaml*              thumbnails, outline, bookmarks, annotation list
@@ -142,7 +144,9 @@ The rules are in `core/src/MuContext.h`: never `return` out of `fz_try`, don't k
 ### Rendering & HiDPI
 - `logical scale = zoom * 96/72`, and `physical scale = logical scale * Dpi/96`. A bitmap is created at the window's DPI, then drawn pixel for pixel at a position snapped to physical pixels, so text stays sharp at 125% and 150%.
 - `RenderRequest` is the cache key. It includes the document's `Uid`, which is never reused, and the page's `Version`, which must **never repeat for a document**, or old images get drawn. `PageChanged` and `AllPagesChanged` in `DocumentView` are what change it.
-- While a sharp image renders, `BitmapCache.Fallback` draws the page's last image scaled. It ignores the version on purpose, so an edited page doesn't flash white.
+- **An edit must not make the page flicker.** It gives the page a new version, which has no image yet. Until it has, `NewestImage` finds the last sharp image of an older version (`ImageVersions`), and `DrawMarks` draws the strokes and text markup on top that it doesn't have yet. `ForgetMarks` drops those once the image on screen has them. Their shapes are copied from MuPDF's `pdf-appearance.c`, and highlights are multiplied with the image, so nothing moves when the new one arrives. Text that is being marked is drawn by the same code.
+- If there is no sharp image at this size, as after a zoom, `BitmapCache.Fallback` draws the page's last image scaled.
+- **Draw over a page only through `Transform(page)`.** It follows the image to a part of a pixel, as `PageTransform.OfImage` explains.
 - Pages larger than 4096 physical pixels render as 1024-pixel tiles over a blurry base image.
 - `RenderGeneration.Advance()` (zoom, rotation, dark mode, DPI change, scrolling far) makes queued jobs drop out. A job dropped as stale still reports back, so the view can ask again if the page is still on screen.
 - Every bitmap belongs to the GPU device, so a lost device clears `BitmapCache`. Closing a tab removes its document's bitmaps (`BitmapCache.Forget`).
@@ -159,6 +163,10 @@ The rules are in `core/src/MuContext.h`: never `return` out of `fz_try`, don't k
 - Anything that runs on a page change runs during scrolling, so it must not wait for the document lock. `DocumentTab.CanUndo` and `CanRedo` are cached for that reason.
 - `PagesAhead` renders beyond the visible pages, so a glide reaches sharp pages. It waits until the visible pages are sharp, so zooming and resizing don't render neighbours at sizes that are only passed through. It also stops at what fits in `BitmapCache` beside the visible pages, or the images would push each other out and rendering would never end.
 - The current page is the one in the middle of the view, except after `GoToPage`: then it's the page asked for, until the user scrolls. Otherwise a short page would never be the current one, and reopening a file would move ahead each time.
+
+### The pen
+- `UpdateInk` smooths the whole stroke again for each new point, in screen pixels. The same line is stored when the pen is lifted, so don't smooth it again there. How it is smoothed is in [shared-spec.md](shared-spec.md#pen).
+- The line is drawn on `InkCanvas`, a `CanvasVirtualControl` above the pages, because that can redraw only the part around the pen. `PageCanvas` isn't drawn at all during a stroke. Afterwards the line stays there until `PageCanvas` has drawn it too, or it would blink.
 
 ### Printing
 `DocumentPrinter.cs` uses `PrintManagerInterop` (`GetForWindow` and `ShowPrintUIForWindowAsync`) with Win2D's `CanvasPrintDocument`, which gives the native Windows print dialog with live print preview, orientation and custom page ranges in an unpackaged app. Each page is rendered by MuPDF on a worker thread (capped at 150 DPI for preview and 300 DPI for printing), fitted and centred upright inside the printer's printable area by `PrintLayout.FitPage`. Annotations print, and dark pages don't. `Print.cpp` (GDI via `PrintDlgEx`) stays as a fallback if `PrintManager.IsSupported()` is false, and for the headless `PrintingTests`.
@@ -245,6 +253,7 @@ Each of these has already cost time here:
   - Capture **the app's window only**, with `PrintWindow` and the `PW_RENDERFULLCONTENT` flag. Never use `CopyFromScreen`: it captures whatever is on the user's screen.
 - **Tests must only print to `Microsoft Print to PDF`,** with an output path, so nothing reaches a real printer. Without that printer they are skipped. To check the print dialog, open it and only ever close it. On Windows 11 it runs in its own `ApplicationFrameWindow` titled `<file name> - Print` (hosted by `PrintDialog.exe`), so looking for it inside Waddle finds nothing. Check the print queue is empty afterwards.
 - **To test typing,** post `WM_KEYDOWN` and `WM_KEYUP` to the `InputSiteWindowClass` child window. Windows makes the character, so don't post `WM_CHAR` too. The driver's `ctrl` command holds Ctrl for that thread, and `state` reports the focus, tool, typed text and annotations.
+- **To check that an edit doesn't flicker,** the driver's `then` command saves the view right after another command, before anything new has rendered. Compare that with `save` once `idle` says so. `draws` tells how much was redrawn.
 - The driver can also measure scrolling: `glide` starts one, and `frames` gives the longest frame. A display refresh is about 7 to 17 ms, so frames should stay near that.
 - Check these by hand when relevant, because the driver skips the real pointer events: a real mouse and keyboard, focus after a real click, Ctrl/Win+wheel zoom, touch and stylus pressure, drag and drop, the file pickers, opening from Explorer, presentation keys, and moving the window between monitors with different scales.
 

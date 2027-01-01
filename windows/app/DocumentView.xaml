@@ -23,6 +23,10 @@
             RightTapped="OnRightTapped"
             SizeChanged="OnCanvasSizeChanged"
             Tapped="OnTapped" />
+        <canvas:CanvasVirtualControl
+            x:Name="InkCanvas"
+            IsHitTestVisible="False"
+            RegionsInvalidated="OnInkRegionsInvalidated" />
         <Canvas x:Name="Overlay" />
         <primitives:ScrollBar
             x:Name="VerticalBar"

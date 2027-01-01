@@ -10,7 +10,8 @@ namespace Waddle;
 
 public sealed partial class DocumentView
 {
-    private const float MinStrokeStep = 0.5f;
+    private const double MinStrokeStep = 0.5;   // DIPs
+    private const double StoredLineError = 0.02;   // points, or less when zoomed in
     private const float NoteOffset = 10;       // half the note icon, to centre it on the click
     private const double MinBoxWidth = 10;
     private const double MinBoxHeight = 6;
@@ -76,7 +77,8 @@ public sealed partial class DocumentView
         var page = _selectionPage;
         var quads = _selectionQuads;
         ClearSelection();
-        Edit(page, () => _document.AddMarkup(page, tool.MarkupKind(), quads, RgbColor.Parse(tool.Color())));
+        if (Edit(page, () => _document.AddMarkup(page, tool.MarkupKind(), quads, RgbColor.Parse(tool.Color()))))
+            _recentMarks.AddRange(MarkupLook(page, tool, quads));
     }
 
     private async Task CreateNoteAsync(int page, PagePoint point)
@@ -223,26 +225,35 @@ public sealed partial class DocumentView
         _stroke.Clear();
         _stroke.Add(point);
         _pressureSum = pressure;
-        PageCanvas.Invalidate();
+        UpdateInk();
     }
 
     private void ExtendStroke(PagePoint point, double pressure)
     {
         var last = _stroke[^1];
-        if (Math.Abs(point.X - last.X) + Math.Abs(point.Y - last.Y) < MinStrokeStep) return;   // near-duplicate
+        var distance = Math.Sqrt(Math.Pow(point.X - last.X, 2) + Math.Pow(point.Y - last.Y, 2));
+        if (distance * DipsPerPagePoint < MinStrokeStep) return;   // near-duplicate
         _stroke.Add(point);
         _pressureSum += pressure;
-        PageCanvas.Invalidate();
+        UpdateInk();
     }
+
+    /// <summary>The line is the smooth one from the start, so it doesn't change when the pen is lifted.</summary>
+    private void UpdateInk() => ShowInk(_strokePage, InkSmoothing.Smooth(_stroke, 1 / DipsPerPagePoint),
+                                        InkSmoothing.Width(App.Settings.Tools.PenWidth, StrokePressure));
 
     private void EndStroke()
     {
         var page = _strokePage;
-        var points = InkSmoothing.Smooth(_stroke);
-        var width = (float)InkSmoothing.Width(App.Settings.Tools.PenWidth, StrokePressure);
+        var points = InkSmoothing.Simplify(_inkLine, Math.Min(0.05 / DipsPerPagePoint, StoredLineError));
+        var width = InkSmoothing.Width(App.Settings.Tools.PenWidth, StrokePressure);
+        var color = ToolMode.Pen.Color();
         _strokePage = -1;
         _stroke.Clear();
-        Edit(page, () => _document.AddInk(page, points, width, RgbColor.Parse(ToolMode.Pen.Color())));
+        // The ink canvas is cleared once the page has been drawn with the line on it, or it would blink.
+        if (Edit(page, () => _document.AddInk(page, points, (float)width, RgbColor.Parse(color))))
+            _recentMarks.Add(new Mark(page, _versions[page], ToColor(color), points, width) { IsPen = true });
+        else HideInk();
     }
 
     private void CancelStroke()
@@ -250,7 +261,7 @@ public sealed partial class DocumentView
         if (_strokePage < 0) return;
         _strokePage = -1;
         _stroke.Clear();
-        PageCanvas.Invalidate();
+        HideInk();
     }
 
     private void EraseAt(int page, PagePoint point)

@@ -49,6 +49,8 @@ internal static class BitmapCache
         if (request.Tile.IsEmpty) s_fallback.Add(FallbackKey(request), shared.Retain(), shared.Bytes);
     }
 
+    public static void Remove(RenderRequest request) => s_sharp.Remove(request);
+
     public static CanvasBitmap? Sharp(RenderRequest request) =>
         s_sharp.TryGet(request, out var shared) ? shared.Bitmap : null;
 

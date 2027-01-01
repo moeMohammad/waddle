@@ -72,6 +72,12 @@ public sealed partial class MainWindow : Window
 #if DEBUG
     internal DocumentView? ActiveView => CurrentView;
     internal void TestPrint() => _ = PrintAsync();
+    internal void TestTool(ToolMode tool) => SetTool(tool);
+    internal void TestUndo(bool redo)
+    {
+        if (redo) CurrentTab?.Redo();
+        else CurrentTab?.Undo();
+    }
 #endif
     private IEnumerable<TabViewItem> AllTabs => Tabs.TabItems.OfType<TabViewItem>();
     internal XamlRoot DialogRoot => Root.XamlRoot;

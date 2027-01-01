@@ -261,6 +261,10 @@ public sealed partial class DocumentView
 
     private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
     {
+        if (_strokePage >= 0) {   // a fast pen moves several times between two events, and the newest comes first
+            foreach (var step in e.GetIntermediatePoints(PageCanvas).Reverse()) Move(step.Position, step.Properties.Pressure);
+            return;
+        }
         var point = e.GetCurrentPoint(PageCanvas);
         Move(point.Position, point.Properties.Pressure);
     }
@@ -414,8 +418,13 @@ public sealed partial class DocumentView
 
     private void OnRightTapped(object sender, Microsoft.UI.Xaml.Input.RightTappedRoutedEventArgs e)
     {
-        var position = e.GetPosition(PageCanvas);
-        if (PageAt(position) is not { } hit) return;
+        e.Handled = ShowContextMenu(e.GetPosition(PageCanvas));
+    }
+
+    /// <returns>False if there is nothing to offer there.</returns>
+    internal bool ShowContextMenu(Point position)
+    {
+        if (PageAt(position) is not { } hit) return false;
         var menu = new MenuFlyout();
 
         if (TrySelectAnnotation(hit.Page, hit.Point, moveOnly: false)) {
@@ -429,10 +438,10 @@ public sealed partial class DocumentView
                 Add(menu, "Strike Out", () => MarkSelection(ToolMode.StrikeOut));
             }
         } else {
-            return;
+            return false;
         }
         menu.ShowAt(PageCanvas, position);
-        e.Handled = true;
+        return true;
     }
 
     private static void Add(MenuFlyout menu, string text, Action action)

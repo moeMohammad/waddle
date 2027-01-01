@@ -7,6 +7,26 @@ namespace Waddle.Engine;
 /// <param name="Left">Where the rotated page's left edge is, in view DIPs.</param>
 public readonly record struct PageTransform(PageBounds Bounds, int Rotation, double Left, double Top, double Width, double Height)
 {
+    /// <summary>
+    /// The transform that the page's image has on screen. The image starts on a whole pixel and its size is a
+    /// whole number of them, so what is drawn over it has to follow, or it's off by a part of a pixel.
+    /// </summary>
+    /// <param name="scale">Points to DIPs.</param>
+    /// <param name="dpiScale">DIPs to physical pixels.</param>
+    public static PageTransform OfImage(PageBounds bounds, int rotation, double scale, double dpiScale, double left, double top)
+    {
+        var sideways = rotation is 90 or 270;
+        var width = (sideways ? bounds.Height : bounds.Width) * scale * dpiScale;
+        var height = (sideways ? bounds.Width : bounds.Height) * scale * dpiScale;
+        // The core turns the page around its origin, then moves the edge that is left of or above it to 0. That
+        // edge is first rounded outwards, as fz_round_rect does.
+        static double Rounding(double size) => Math.Ceiling(size - 0.001) - size;
+        var right = rotation is 90 or 180 ? Rounding(width) : 0;
+        var down = rotation is 180 or 270 ? Rounding(height) : 0;
+        return new PageTransform(bounds, rotation, (Math.Round(left * dpiScale) + right) / dpiScale,
+                                 (Math.Round(top * dpiScale) + down) / dpiScale, width / dpiScale, height / dpiScale);
+    }
+
     public (double X, double Y) ToView(PagePoint point)
     {
         var u = (point.X - Bounds.X0) / Bounds.Width;

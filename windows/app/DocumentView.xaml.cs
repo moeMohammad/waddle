@@ -78,6 +78,14 @@ public sealed partial class DocumentView : UserControl, IDisposable
     internal double LongestGlideFrameSeconds { get; set; }
     internal bool IsGliding => _gliding;
     internal void TestGlide(double dy) => GlideBy(0, dy);
+    internal void TestZoom(double zoom) => SetZoom(zoom);
+    internal string TestVisiblePart(int page)
+    {
+        var transform = Transform(page);
+        double Across(double x) => Math.Clamp((x - transform.Left) / transform.Width, 0, 1);
+        double Down(double y) => Math.Clamp((y - transform.Top) / transform.Height, 0, 1);
+        return FormattableString.Invariant($"{Across(0):F5} {Down(0):F5} {Across(ViewportWidth):F5} {Down(ViewportHeight):F5}");
+    }
 #endif
 
     public PdfDocument Document => _document;
@@ -270,6 +278,7 @@ public sealed partial class DocumentView : UserControl, IDisposable
         _generation.Advance();
         Search.Dispose();
         PageCanvas.RemoveFromVisualTree();
+        InkCanvas.RemoveFromVisualTree();
         BitmapCache.Forget(_document.Uid);
         _document.Dispose();
     }
@@ -377,6 +386,7 @@ public sealed partial class DocumentView : UserControl, IDisposable
         HorizontalBar.Value = _scrollX;
         _updatingBars = false;
         PositionTextEditor();
+        if (_inkPage >= 0) InkCanvas.Invalidate();
 
         var page = currentPage ?? _layout.PageAtCentre(_scrollY - OffsetY, ViewportHeight);
         if (page != CurrentPage) {
@@ -425,7 +435,7 @@ public sealed partial class DocumentView : UserControl, IDisposable
     private PageTransform Transform(int page)
     {
         var rect = _layout![page];
-        return new PageTransform(_pages[page], _rotation, rect.X - _scrollX + OffsetX, rect.Y - _scrollY + OffsetY, rect.Width, rect.Height);
+        return PageTransform.OfImage(_pages[page], _rotation, DipsPerPagePoint, PageCanvas.Dpi / 96, rect.X - _scrollX + OffsetX, rect.Y - _scrollY + OffsetY);
     }
 
     private void ShowCurrentMatch()
