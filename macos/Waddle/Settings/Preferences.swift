@@ -16,6 +16,7 @@ enum Preferences {
         static let restoreSession = "restoreSession"
         static let sessionPaths = "sessionPaths"
         static let sessionActiveIndex = "sessionActiveIndex"
+        static let wheelSpeedPercent = "wheelSpeedPercent"
         static let lastPages = "lastPages"
         static let fileStates = "fileStates"
         static let fileStatesOrder = "fileStatesOrder"
@@ -53,6 +54,9 @@ enum Preferences {
     }
 
     static let maxRememberedFiles = 500
+    static let minWheelSpeed = 25
+    static let maxWheelSpeed = 300
+    static let defaultWheelSpeed = 100
     private static var defaults: UserDefaults { .standard }
 
     static func registerDefaults(in defaults: UserDefaults = .standard) {
@@ -67,6 +71,7 @@ enum Preferences {
             Key.penWidth: 2.0,
             Key.rememberLastPage: true,
             Key.restoreSession: true,
+            Key.wheelSpeedPercent: defaultWheelSpeed,
             Key.checkForUpdatesAutomatically: true,
         ])
     }
@@ -89,6 +94,17 @@ enum Preferences {
         let paths = defaults.stringArray(forKey: Key.sessionPaths) ?? []
         let activeIndex = defaults.integer(forKey: Key.sessionActiveIndex)
         return SessionRestore.normalized(paths: paths, activeIndex: activeIndex)
+    }
+
+    /// Scroll speed multiplier for discrete mouse wheel notches, clamped to 25...300%.
+    static var wheelSpeedPercent: Int {
+        get {
+            guard defaults.object(forKey: Key.wheelSpeedPercent) != nil else { return defaultWheelSpeed }
+            return min(max(defaults.integer(forKey: Key.wheelSpeedPercent), minWheelSpeed), maxWheelSpeed)
+        }
+        set {
+            defaults.set(min(max(newValue, minWheelSpeed), maxWheelSpeed), forKey: Key.wheelSpeedPercent)
+        }
     }
 
     static var darkPages: Bool {

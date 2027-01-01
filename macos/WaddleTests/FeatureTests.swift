@@ -1017,6 +1017,102 @@ final class FeatureTests: XCTestCase {
             characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53)))
         XCTAssertEqual(view.tool, .select)
     }
+
+    // MARK: Mouse wheel scroll speed
+
+    @MainActor func testWheelSpeedSettingAndScaling() throws {
+        defer { UserDefaults.standard.removeObject(forKey: Preferences.Key.wheelSpeedPercent) }
+
+        // Default and clamping (25...300%).
+        UserDefaults.standard.removeObject(forKey: Preferences.Key.wheelSpeedPercent)
+        XCTAssertEqual(Preferences.wheelSpeedPercent, 100)
+        Preferences.wheelSpeedPercent = 0
+        XCTAssertEqual(Preferences.wheelSpeedPercent, 25)
+        Preferences.wheelSpeedPercent = 500
+        XCTAssertEqual(Preferences.wheelSpeedPercent, 300)
+        Preferences.wheelSpeedPercent = 175
+        XCTAssertEqual(Preferences.wheelSpeedPercent, 175)
+        UserDefaults.standard.set(10, forKey: Preferences.Key.wheelSpeedPercent)
+        XCTAssertEqual(Preferences.wheelSpeedPercent, 25)
+        UserDefaults.standard.set(450, forKey: Preferences.Key.wheelSpeedPercent)
+        XCTAssertEqual(Preferences.wheelSpeedPercent, 300)
+
+        let (_, view, _) = try open(TestPDF.blank(pages: 6))
+        view.displayMode = .singlePageContinuous
+        view.zoomMode = .custom
+        view.autoScales = false
+        view.scaleFactor = 2.0
+        view.layoutSubtreeIfNeeded()
+
+        let scrollView = try XCTUnwrap(view.documentView?.enclosingScrollView)
+        let clipView = scrollView.contentView
+        let maxX = max(0, (view.documentView?.frame.width ?? 0) - clipView.bounds.width)
+        let maxY = max(0, (view.documentView?.frame.height ?? 0) - clipView.bounds.height)
+        let midOrigin = NSPoint(x: maxX / 2, y: maxY / 2)
+
+        func resetToMiddle() {
+            clipView.scroll(to: midOrigin)
+            scrollView.reflectScrolledClipView(clipView)
+        }
+
+        func wheel(dy: Int32, dx: Int32 = 0, units: CGScrollEventUnit = .line, flags: CGEventFlags = []) throws -> NSEvent {
+            let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: units,
+                                           wheelCount: dx == 0 ? 1 : 2, wheel1: dy, wheel2: dx, wheel3: 0))
+            cg.flags = flags
+            cg.location = CGPoint(x: 200, y: CGDisplayBounds(CGMainDisplayID()).height - 150)
+            return try XCTUnwrap(NSEvent(cgEvent: cg))
+        }
+
+        // At 100%, discrete wheel events pass through untouched.
+        Preferences.wheelSpeedPercent = 100
+        XCTAssertFalse(view.handleScrollWheel(try wheel(dy: -2)))
+
+        // Measure native AppKit scroll direction for wheel down (dy = -2).
+        resetToMiddle()
+        scrollView.scrollWheel(with: try wheel(dy: -2))
+        let nativeDownSign = (clipView.bounds.origin.y - midOrigin.y) > 0 ? 1.0 : -1.0
+        XCTAssertNotEqual(clipView.bounds.origin.y, midOrigin.y)
+
+        // Trackpad / precision scrolling is NEVER intercepted, even at 300% or 25%.
+        for pct in [25, 300] {
+            Preferences.wheelSpeedPercent = pct
+            let precise = try wheel(dy: -20, units: .pixel)
+            XCTAssertTrue(precise.hasPreciseScrollingDeltas)
+            XCTAssertFalse(view.handleScrollWheel(precise), "precise scroll must pass through at \(pct)%")
+        }
+
+        // Discrete wheel scales proportionally across 50%, 200%, 300% and matches native direction.
+        func measureVerticalDelta(percent: Int, dy: Int32) throws -> CGFloat {
+            Preferences.wheelSpeedPercent = percent
+            resetToMiddle()
+            let event = try wheel(dy: dy)
+            XCTAssertFalse(event.hasPreciseScrollingDeltas)
+            XCTAssertTrue(view.handleScrollWheel(event))
+            return clipView.bounds.origin.y - midOrigin.y
+        }
+
+        let down50 = try measureVerticalDelta(percent: 50, dy: -2)
+        let down200 = try measureVerticalDelta(percent: 200, dy: -2)
+        let down300 = try measureVerticalDelta(percent: 300, dy: -2)
+        let up200 = try measureVerticalDelta(percent: 200, dy: 2)
+
+        XCTAssertGreaterThan(down200 * nativeDownSign, 0, "wheel down matches AppKit's scroll direction")
+        XCTAssertEqual(up200, -down200, accuracy: 0.5, "wheel up reverses wheel down")
+        XCTAssertEqual(down200 / down50, 4.0, accuracy: 0.05)
+        XCTAssertEqual(down300 / down50, 6.0, accuracy: 0.05)
+
+        // Shift+wheel scrolls horizontally.
+        Preferences.wheelSpeedPercent = 200
+        resetToMiddle()
+        XCTAssertTrue(view.handleScrollWheel(try wheel(dy: -2, flags: .maskShift)))
+        XCTAssertEqual(clipView.bounds.origin.y, midOrigin.y, accuracy: 0.01)
+        XCTAssertGreaterThan(clipView.bounds.origin.x, midOrigin.x)
+
+        // ⌘+wheel still zooms rather than scrolling when wheel speed != 100%.
+        let beforeZoom = view.scaleFactor
+        XCTAssertTrue(view.handleScrollWheel(try wheel(dy: 2, flags: .maskCommand)))
+        XCTAssertGreaterThan(view.scaleFactor, beforeZoom)
+    }
 }
 
 /// Observes key paths given by name, the way NSPrintPanel does.

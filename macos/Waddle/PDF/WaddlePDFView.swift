@@ -267,7 +267,8 @@ final class WaddlePDFView: PDFView, NSMenuItemValidation {
         return hit === self || hit.isDescendant(of: self)
     }
 
-    /// Handles ⌘+scroll to zoom around the cursor. Returns true when the event was consumed.
+    /// Handles ⌘+scroll to zoom around the cursor and scales non-precise mouse wheel scrolling.
+    /// Returns true when the event was consumed.
     func handleScrollWheel(_ event: NSEvent) -> Bool {
         guard document != nil else { return false }
         if event.phase == .began { zoomingScrollGesture = false }
@@ -284,12 +285,44 @@ final class WaddlePDFView: PDFView, NSMenuItemValidation {
             return consumed
         }
         let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        guard mods.contains(.command) else { return false }
-        if event.phase != [] { zoomingScrollGesture = true }
-        let dy = event.scrollingDeltaY
-        guard dy != 0 else { return true }
-        let steps = event.hasPreciseScrollingDeltas ? dy / 50.0 : dy
-        zoom(by: pow(1.1, steps), around: convert(event.locationInWindow, from: nil))
+        if mods.contains(.command) {
+            if event.phase != [] { zoomingScrollGesture = true }
+            let dy = event.scrollingDeltaY
+            guard dy != 0 else { return true }
+            let steps = event.hasPreciseScrollingDeltas ? dy / 50.0 : dy
+            zoom(by: pow(1.1, steps), around: convert(event.locationInWindow, from: nil))
+            return true
+        }
+        return scaleMouseWheelScroll(event, modifiers: mods)
+    }
+
+    /// Scales discrete mouse wheel events by `Preferences.wheelSpeedPercent`.
+    /// Precision scrolling (trackpads, Magic Mouse) and 100% speed pass straight through to AppKit.
+    private func scaleMouseWheelScroll(_ event: NSEvent, modifiers mods: NSEvent.ModifierFlags) -> Bool {
+        guard !event.hasPreciseScrollingDeltas else { return false }
+        let speedPercent = Preferences.wheelSpeedPercent
+        guard speedPercent != Preferences.defaultWheelSpeed else { return false }
+        guard mods.subtracting(.shift).isEmpty else { return false }
+        var dx = event.scrollingDeltaX
+        var dy = event.scrollingDeltaY
+        if mods.contains(.shift), dx == 0 {
+            dx = dy
+            dy = 0
+        }
+        guard dx != 0 || dy != 0 else { return false }
+        guard let scrollView = documentView?.enclosingScrollView else { return false }
+        let clipView = scrollView.contentView
+        let factor = CGFloat(speedPercent) / 100.0
+        let stepX = dx * max(scrollView.horizontalLineScroll, 10) * factor
+        let stepY = dy * max(scrollView.verticalLineScroll, 10) * factor
+        let zeroInClip = clipView.convert(NSPoint.zero, from: self)
+        let deltaInClip = clipView.convert(NSPoint(x: stepX, y: -stepY), from: self)
+        var origin = clipView.bounds.origin
+        origin.x -= deltaInClip.x - zeroInClip.x
+        origin.y -= deltaInClip.y - zeroInClip.y
+        let constrained = clipView.constrainBoundsRect(NSRect(origin: origin, size: clipView.bounds.size)).origin
+        clipView.scroll(to: constrained)
+        scrollView.reflectScrolledClipView(clipView)
         return true
     }
 

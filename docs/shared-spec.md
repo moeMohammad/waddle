@@ -59,7 +59,7 @@ Waddle is one product built as separate native apps that share no code. This fil
 | Presentation mode on a chosen display | Yes | Yes | Yes |
 | Hand (pan) tool | Yes | Yes | Yes |
 | Smooth wheel and key scrolling | Yes, with a fixed distance per notch and direct touchpad scrolling | Yes | Yes |
-| Mouse wheel speed in the preferences, 25 to 300% | Yes | No | Yes |
+| Mouse wheel speed in the preferences, 25 to 300% | Yes | Yes | Yes |
 | Print | Yes | Yes | Yes |
 | Print preview | Yes (in Print dialog) | Yes (in Print sheet) | Yes (in Print dialog) |
 | EPUB, XPS, CBZ and FB2, read-only | Yes | No, PDF only | Yes |

@@ -23,6 +23,7 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 - macOS: Waddle asks before opening links that aren't web or mail addresses.
 - macOS: reopen the previous tabs and active tab when starting without files (can be turned off in Settings ▸ General).
 - macOS: a Hand (pan) tool in the toolbar and Tools menu, plus middle-mouse drag panning.
+- macOS: set how far the mouse wheel scrolls with **Mouse wheel speed** in **Settings ▸ General**, from 25% to 300% (trackpad scrolling is unchanged).
 
 ### Changed
 

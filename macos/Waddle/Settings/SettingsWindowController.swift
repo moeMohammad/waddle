@@ -19,6 +19,7 @@ struct SettingsView: View {
     @AppStorage(Preferences.Key.rememberLastPage) private var rememberLastPage = true
     @AppStorage(Preferences.Key.restoreSession) private var restoreSession = true
     @AppStorage(Preferences.Key.checkForUpdatesAutomatically) private var checkForUpdates = true
+    @AppStorage(Preferences.Key.wheelSpeedPercent) private var wheelSpeedPercent = Preferences.defaultWheelSpeed
     @AppStorage(Preferences.Key.penWidth) private var penWidth = 2.0
     @AppStorage(Preferences.Key.presentationScreen) private var presentationScreen = ""
     // Preferences.registerDefaults has the default colours.
@@ -37,6 +38,10 @@ struct SettingsView: View {
                 Toggle("Reopen files where you left off", isOn: $rememberLastPage)
                 Toggle("Reopen the previous tabs when Waddle starts without files", isOn: $restoreSession)
                 Toggle("Check for updates automatically", isOn: $checkForUpdates)
+                Stepper(value: $wheelSpeedPercent, in: Preferences.minWheelSpeed...Preferences.maxWheelSpeed, step: 25) {
+                    Text("Mouse wheel speed: \(wheelSpeedPercent)%")
+                }
+                .help("How far the document moves per mouse wheel notch. The default is 100%.")
             }
             Section("Annotations") {
                 ColorPicker("Highlight", selection: color($highlight), supportsOpacity: false)
