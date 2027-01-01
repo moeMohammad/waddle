@@ -4,6 +4,8 @@ All notable changes to Waddle are listed here. The format follows [Keep a Change
 
 ## [Unreleased]
 
+## [0.3.0] - 2027-01-02
+
 ### Added
 
 - Text boxes have handles to resize them and a frame to move them, while you type or when they're selected.
